@@ -7,6 +7,19 @@ import { env } from "../../src/shared/config/env";
 const app = createApp();
 
 describe("Swagger docs", () => {
+  it("serves identical OpenAPI bytes and cache validators at both JSON URLs", async () => {
+    const original = await request(app).get("/docs.json").expect(200);
+    const alias = await request(app).get("/openapi.json").expect(200);
+    expect(alias.text).toBe(original.text);
+    for (const header of ["content-type", "etag", "cache-control"]) {
+      expect(alias.headers[header]).toBe(original.headers[header]);
+    }
+    await request(app)
+      .get("/openapi.json")
+      .set("If-None-Match", String(original.headers.etag))
+      .expect(304);
+  });
+
   it("should serve /docs/ HTML and swagger-ui static assets (no 5xx at app layer)", async () => {
     const page = await request(app).get("/docs/");
     expect([200, 301, 302]).toContain(page.status);

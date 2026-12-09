@@ -11,7 +11,7 @@
 4. [socket/socket_relay_protocol.md](socket/socket_relay_protocol.md) — relay `relay:*`.
 5. [configuration.md](configuration.md) + [`src/shared/config/env.ts`](../src/shared/config/env.ts) — defaults.
 
-HTTP vivo: OpenAPI em `GET /docs` / `GET /docs.json`. Prefixo canonico `/api/v1`
+HTTP vivo: Swagger UI em `GET /docs/`. Com `SWAGGER_ENABLED=true`, `GET /docs.json` e `GET /openapi.json` entregam o mesmo documento OpenAPI. Prefixo canonico `/api/v1`
 (aliases `/auth/*`). Metrics: `/metrics` e `/api/v1/metrics` (JWT `role=admin`).
 
 O contrato conferido no hub é gerado do mesmo OpenAPI em

@@ -35,6 +35,7 @@ describe("Swagger disabled (SWAGGER_ENABLED=false)", () => {
 
     const spec = await request(app).get("/docs.json");
     expect(spec.status).toBe(404);
+    await request(app).get("/openapi.json").expect(404);
 
     const fallback = await request(app).get("/docs/swagger-onload-fallback.js");
     expect(fallback.status).toBe(404);

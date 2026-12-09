@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- A especificação REST também está disponível em `GET /openapi.json`, com o mesmo conteúdo e ETag de `GET /docs.json` quando o Swagger está habilitado.
+
 ### Fixed — interferência do medidor nos benchmarks REST e Socket
 
 - O coordenador REST libera o timer de 120 segundos assim que o turno termina.

@@ -139,7 +139,7 @@ server {
         add_header Cache-Control "public, max-age=2592000, immutable";
     }
 
-    location = /docs.json {
+    location ~ ^/(docs|openapi)\.json$ {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

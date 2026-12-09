@@ -1333,7 +1333,7 @@ export const setupSwagger = (app: Express): void => {
     }),
   );
 
-  app.get("/docs.json", (request, response) => {
+  const serveSpec = (request: Request, response: Response): void => {
     const ifNoneMatch = request.headers["if-none-match"];
     if (typeof ifNoneMatch === "string" && ifNoneMatch === swaggerEtag) {
       response.status(304).end();
@@ -1343,5 +1343,7 @@ export const setupSwagger = (app: Express): void => {
     response.setHeader("Cache-Control", "public, max-age=300");
     response.setHeader("ETag", swaggerEtag);
     response.status(200).send(swaggerJson);
-  });
+  };
+  app.get(openApiSpecUrl, serveSpec);
+  app.get("/openapi.json", serveSpec);
 };
