@@ -1,5 +1,6 @@
 import { performance, monitorEventLoopDelay } from "node:perf_hooks";
 import { createHash } from "node:crypto";
+import { getHeapStatistics } from "node:v8";
 import { env } from "../../src/shared/config/env";
 
 import { percentile } from "../../src/shared/utils/percentile";
@@ -131,11 +132,11 @@ const repeatMeasured = async (
   for (let index = 0; index < repeats; index += 1) {
     global.gc?.();
     const delay = monitorEventLoopDelay({ resolution: 1 });
-    let rssPeakBytes = process.memoryUsage().rss;
-    observedScenarioHeapPeakBytes = process.memoryUsage().heapUsed;
+    let rssPeakBytes = process.memoryUsage.rss();
+    observedScenarioHeapPeakBytes = getHeapStatistics().used_heap_size;
     const sampler = setInterval(() => {
       sampleHeap();
-      rssPeakBytes = Math.max(rssPeakBytes, process.memoryUsage().rss);
+      rssPeakBytes = Math.max(rssPeakBytes, process.memoryUsage.rss());
     }, 10);
     delay.enable();
     const cpuStart = process.cpuUsage();
@@ -151,7 +152,7 @@ const repeatMeasured = async (
       runs.push({
         ...result,
         heapUsedPeakBytes,
-        rssPeakBytes: Math.max(rssPeakBytes, process.memoryUsage().rss),
+        rssPeakBytes: Math.max(rssPeakBytes, process.memoryUsage.rss()),
         cpuUserMs: cpu.user / 1000,
         cpuSystemMs: cpu.system / 1000,
         eventLoopDelayP95Ms: delay.count > 0 ? delay.percentile(95) / 1_000_000 : 0,
@@ -172,7 +173,7 @@ const sampleHeap = (): void => {
   if (!sampleHeapEnabled) {
     return;
   }
-  const heap = process.memoryUsage().heapUsed;
+  const heap = getHeapStatistics().used_heap_size;
   observedHeapPeakBytes = Math.max(observedHeapPeakBytes, heap);
   observedScenarioHeapPeakBytes = Math.max(observedScenarioHeapPeakBytes, heap);
 };
@@ -442,7 +443,7 @@ export const runSocketBridgeBench = async (options?: {
   await runLoopbackRelayBench(Math.max(2, Math.floor(warmup / 8)), streamChunks, false);
   await runLoopbackRelayBench(Math.max(2, Math.floor(warmup / 8)), streamChunks, true);
   global.gc?.();
-  measuredHeapBaselineBytes = process.memoryUsage().heapUsed;
+  measuredHeapBaselineBytes = getHeapStatistics().used_heap_size;
   observedHeapPeakBytes = measuredHeapBaselineBytes;
   sampleHeapEnabled = true;
   const scenarios = [
@@ -462,7 +463,7 @@ export const runSocketBridgeBench = async (options?: {
   ];
   resetBenchState();
   return {
-    harnessVersion: 5,
+    harnessVersion: 6,
     // Hash only runtime numeric/boolean settings; never include URLs, signing keys or credentials.
     configFingerprint: createHash("sha256")
       .update(

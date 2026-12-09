@@ -1,4 +1,5 @@
-import { setTimeout as delay } from "node:timers/promises";
+import { createHook } from "node:async_hooks";
+import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -76,6 +77,17 @@ describe("REST benchmark paired repetitions", () => {
 
   it("should authenticate loopback turns and finish before either worker cleans up", async () => {
     const server = await startRestBenchCoordinator("base");
+    const deadlines = new Set<number>();
+    const hook = createHook({
+      init(id, type, _trigger, resource: object) {
+        if (type === "Timeout" && Reflect.get(resource, "_idleTimeout") === 120_000) {
+          deadlines.add(id);
+        }
+      },
+      destroy(id) {
+        deadlines.delete(id);
+      },
+    });
     try {
       const invalid = await fetch(`${server.url}/turn?label=base&stage=catalog:warmup`);
       expect(invalid.status).toBe(400);
@@ -88,6 +100,7 @@ describe("REST benchmark paired repetitions", () => {
       vi.stubEnv("REST_BENCH_COORDINATOR_LABEL", "head");
       const head = createRestBenchTurnWaiter();
       let measured = 0;
+      hook.enable();
       await Promise.all(
         [base, head].map(async (wait) => {
           await wait("catalog:warmup");
@@ -98,7 +111,11 @@ describe("REST benchmark paired repetitions", () => {
         }),
       );
       expect(server.coordinator.completed).toBe(true);
+      await nextTurn();
+      await nextTurn();
+      expect(deadlines.size).toBe(0);
     } finally {
+      hook.disable();
       await server.close();
     }
   });
