@@ -106,7 +106,9 @@ export const runRestApiBench = async (): Promise<{
   const scenarioProfiles: Readonly<
     Record<string, { readonly warmup: number; readonly iterations: number }>
   > = {
-    catalog_small: { warmup: 128, iterations: 256 },
+    // First route in a fresh worker. The identical-source control still gained
+    // throughput across nine 256-request blocks after the old 128-request warmup.
+    catalog_small: { warmup: 2304, iterations: 256 },
     catalog_many: { warmup: 256, iterations: 1024 },
     registry_page: { warmup: 256, iterations: 1024 },
     refresh_mixed: { warmup: 128, iterations: 256 },
@@ -553,7 +555,7 @@ export const runRestApiBench = async (): Promise<{
     // Neither worker may disconnect shared services while its peer is still timed.
     await waitForTurn("complete");
     return {
-      harnessVersion: 11,
+      harnessVersion: 12,
       versions,
       config,
       configFingerprint: createHash("sha256").update(JSON.stringify(config)).digest("hex"),

@@ -19,6 +19,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 - O substituto do serviço de auditoria no benchmark Socket libera os eventos
   após o envio. Antes, o histórico do spy do Vitest mantinha cada evento no heap
   medido. Um teste com referência fraca verifica a liberação após GC explícito.
+- O REST 12 aquece o primeiro cenário, `catalog_small`, com 2.304 pedidos.
+  A comparação preserva as nove repetições de 256 pedidos por worker.
 
 ### Security — dependências de transporte e ferramentas
 
