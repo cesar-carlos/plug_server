@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { getHeapStatistics } from "node:v8";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { Server } from "socket.io";
@@ -113,7 +114,7 @@ export const runLoopbackRelayBench = async (
   let duplicateChunks = 0;
   let chunksLost = 0;
   let orderOk = true;
-  let peakHeap = process.memoryUsage().heapUsed;
+  let peakHeap = getHeapStatistics().used_heap_size;
   try {
     agent = await connectSocket(`${url}/agents`);
     consumer = await connectSocket(`${url}/consumers`);
@@ -215,7 +216,7 @@ export const runLoopbackRelayBench = async (
           if (index !== seen.size) orderOk = false;
           seen.add(index);
           order.push("chunk");
-          peakHeap = Math.max(peakHeap, process.memoryUsage().heapUsed);
+          peakHeap = Math.max(peakHeap, getHeapStatistics().used_heap_size);
           if (seen.size < chunkCount) void pull().catch(reject);
         };
         const complete = (): void => {
