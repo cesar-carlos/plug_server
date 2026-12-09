@@ -6,6 +6,14 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+### Fixed — interferência do medidor nos benchmarks REST e Socket
+
+- O coordenador REST libera o timer de 120 segundos assim que o turno termina.
+  O teste com dois workers reproduziu seis timers pendentes e verifica a liberação.
+- O benchmark Socket consulta o heap do V8 em cada ponto de amostragem e mede RSS
+  no amostrador de memória. As versões de medição são REST 11 e Socket 6.
+  A CI usa o mesmo medidor nas duas revisões, com os limites existentes.
+
 ### Security — dependências de transporte e ferramentas
 
 - Atualiza as resoluções de cross-spawn, Engine.IO, ws, glob e minimatch. O cliente
