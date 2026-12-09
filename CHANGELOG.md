@@ -6,6 +6,13 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+### Security — dependências de transporte e ferramentas
+
+- Atualiza as resoluções de cross-spawn, Engine.IO, ws, glob e minimatch. O cliente
+  Engine.IO dos testes também usa a versão corrigida de ws.
+- Alterações no manifesto ou lockfile npm passam a acionar o benchmark Socket
+  nos pull requests, além do benchmark REST, com os limites existentes.
+
 ### Fixed — prazos do gerador de carga REST
 
 - Libera o timer de prazo de cada requisição do benchmark ao concluir ou falhar,

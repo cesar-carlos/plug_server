@@ -64,7 +64,7 @@ jobs:
                 ;;
             esac
             case "$file" in
-              .github/workflows/ci.yml|src/presentation/socket/*|tests/performance/*|tests/fixtures/performance/*|scripts/socket-bridge-bench*|vitest.perf.config.mjs)
+              .github/workflows/ci.yml|package.json|package-lock.json|src/presentation/socket/*|tests/performance/*|tests/fixtures/performance/*|scripts/socket-bridge-bench*|vitest.perf.config.mjs)
                 bench=true
                 ;;
             esac
