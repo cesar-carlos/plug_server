@@ -108,7 +108,8 @@ export const createSocketServer = (httpServer: HttpServer): Server => {
     perMessageDeflate: env.socketIoPerMessageDeflate,
     transports: env.socketIoTransports,
     serveClient: env.socketIoServeClient,
-    httpCompression: env.socketIoHttpCompression,
+    // The former boolean true allowed compression for polling payloads of any size.
+    httpCompression: env.socketIoHttpCompression ? { threshold: 0 } : false,
     ...(websocketOnly ? { allowUpgrades: false } : {}),
     ...(env.socketIoPingIntervalMs !== undefined
       ? { pingInterval: env.socketIoPingIntervalMs }
