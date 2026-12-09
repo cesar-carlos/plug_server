@@ -193,10 +193,17 @@ export const createRestBenchTurnWaiter = (): ((stage: string) => Promise<void>) 
     const turn = new URL("/turn", url);
     turn.searchParams.set("label", label);
     turn.searchParams.set("stage", stage);
-    const response = await fetch(turn, {
-      headers: { "x-benchmark-token": token },
-      signal: AbortSignal.timeout(120_000),
-    });
-    if (response.status !== 204) throw new Error(`REST benchmark turn refused: ${response.status}`);
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 120_000).unref();
+    try {
+      const response = await fetch(turn, {
+        headers: { "x-benchmark-token": token },
+        signal: controller.signal,
+      });
+      if (response.status !== 204)
+        throw new Error(`REST benchmark turn refused: ${response.status}`);
+    } finally {
+      clearTimeout(deadline);
+    }
   };
 };
