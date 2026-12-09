@@ -2,6 +2,20 @@
 
 ## Objetivo
 
+### Comparação de dependências em 2026-12-09
+
+O [controle REST com fontes idênticas](https://github.com/cesar-carlos/plug_server/actions/runs/48373512279)
+registrou p95 de 1,0725 e 1,1553 ms em `catalog_small` nos mesmos fontes, lockfile
+e CPU. Nos oito processos, o throughput da primeira repetição variou de 1.247 a
+1.342 pedidos/s e o da última, de 1.649 a 1.845 pedidos/s. A versão 12 aquece
+essa primeira rota com 2.304 pedidos antes das nove repetições de 256 pedidos.
+O relatório conserva as amostras individuais e o limite de p95 de 5%.
+
+No Socket, a CI alterna três rodadas por revisão em processos novos e salva os
+seis relatórios em `tmp/socket-trials`. A comparação usa a mediana das três
+rodadas. A coleta de heap usa o V8, e o teste verifica que a auditoria simulada
+libera cada evento após a entrega. O limite de crescimento de heap é de 10%.
+
 ### Diagnóstico do REST bench (2026-11-23)
 
 A CI `45187700859` reprovou em duas tentativas ao comparar `66b7985` com
