@@ -16,6 +16,9 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 - A comparação Socket distribui as três rodadas de cada revisão em pares
   base/candidato, candidato/base e base/candidato, com um processo novo por
   rodada. Os seis relatórios individuais ficam no artefato da CI.
+- O substituto do serviço de auditoria no benchmark Socket libera os eventos
+  após o envio. Antes, o histórico do spy do Vitest mantinha cada evento no heap
+  medido. Um teste com referência fraca verifica a liberação após GC explícito.
 
 ### Security — dependências de transporte e ferramentas
 

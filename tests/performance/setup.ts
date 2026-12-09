@@ -4,5 +4,6 @@ import { vi } from "vitest";
 // Measure protocol work independently of database availability and audit batching.
 vi.mock("../../src/application/services/socket_audit.service", async (importOriginal) => ({
   ...(await importOriginal<typeof SocketAuditModule>()),
-  recordSocketAuditEvent: vi.fn(async (): Promise<void> => undefined),
+  // A Vitest spy retains every event and result for the lifetime of the worker.
+  recordSocketAuditEvent: async (): Promise<void> => undefined,
 }));
