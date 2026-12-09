@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   SOCKET_BRIDGE_BENCH_CI_OPTIONS,
+  aggregateSocketBridgeRuns,
+  runSocketBridgeBench,
   runStableSocketBridgeBench,
   type SocketBridgeBenchReport,
 } from "./socket_bridge_bench_harness";
@@ -43,12 +45,33 @@ const baseline = JSON.parse(
 describe("socket bridge performance bench", () => {
   // Three median runs each execute nine repetitions per scenario.
   it("keeps stream order and stays within relative SLO gates", { timeout: 600_000 }, async () => {
-    const report = await runStableSocketBridgeBench(SOCKET_BRIDGE_BENCH_CI_OPTIONS);
-    mkdirSync(path.join(process.cwd(), "tmp"), { recursive: true });
-    writeFileSync(
-      path.join(process.cwd(), "tmp", "socket-bridge-bench.json"),
-      JSON.stringify(report, null, 2),
-    );
+    const trial = process.env.SOCKET_BRIDGE_BENCH_TRIAL;
+    const directory = process.env.SOCKET_BRIDGE_BENCH_TRIAL_DIR;
+    let report: SocketBridgeBenchReport;
+    if (trial === undefined) {
+      report = await runStableSocketBridgeBench(SOCKET_BRIDGE_BENCH_CI_OPTIONS);
+    } else {
+      if (!directory || !["1", "2", "3"].includes(trial) || (baselinePath && trial !== "3")) {
+        throw new Error("Invalid scheduled Socket benchmark trial");
+      }
+      const file = (index: number): string => path.join(directory, `trial-${index}.json`);
+      report = await runSocketBridgeBench(SOCKET_BRIDGE_BENCH_CI_OPTIONS);
+      writeFileSync(file(Number(trial)), JSON.stringify(report), { flag: "wx" });
+      if (trial === "3") {
+        report = aggregateSocketBridgeRuns(
+          [1, 2, 3].map(
+            (index) => JSON.parse(readFileSync(file(index), "utf8")) as SocketBridgeBenchReport,
+          ),
+        );
+      }
+    }
+    if (!trial || trial === "3") {
+      mkdirSync(path.join(process.cwd(), "tmp"), { recursive: true });
+      writeFileSync(
+        path.join(process.cwd(), "tmp", "socket-bridge-bench.json"),
+        JSON.stringify(report, null, 2),
+      );
+    }
     // A committed fixture cannot account for competing processes on a developer
     // workstation. CI supplies a fresh base-commit report from the same runner.
     const comparable =

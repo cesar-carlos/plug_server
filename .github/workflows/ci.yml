@@ -233,7 +233,7 @@ jobs:
           path: bench-base
           persist-credentials: false
 
-      - name: Measure comparison commit when benchmark is available
+      - name: Prepare comparison commit when benchmark is available
         if: steps.base_ref.outputs.available == 'true'
         run: |
           if [ ! -f bench-base/vitest.perf.config.mjs ]; then
@@ -245,13 +245,30 @@ jobs:
           # Compare runtime changes using identical benchmark scenarios on both revisions.
           cp tests/performance/*.ts bench-base/tests/performance/
           cp vitest.perf.config.mjs bench-base/vitest.perf.config.mjs
-          # Both revisions measure the bridge alone in a fresh worker with explicit GC.
-          (cd bench-base && npm run test:perf:socket-bridge -- tests/performance/socket_bridge_bench.test.ts)
-          echo "SOCKET_BRIDGE_BENCH_BASELINE_PATH=$GITHUB_WORKSPACE/bench-base/tmp/socket-bridge-bench.json" >> "$GITHUB_ENV"
+          echo "SOCKET_BRIDGE_BENCH_PAIRED=true" >> "$GITHUB_ENV"
 
       - name: Socket bridge performance bench
         id: bench
-        run: npm run test:perf:socket-bridge -- tests/performance/socket_bridge_bench.test.ts
+        run: |
+          set -euo pipefail
+          if [ "${SOCKET_BRIDGE_BENCH_PAIRED:-}" != true ]; then
+            npm run test:perf:socket-bridge -- tests/performance/socket_bridge_bench.test.ts
+            exit 0
+          fi
+          # A/B, B/A, A/B: each trial starts in a fresh worker. Compare all three
+          # runs per revision with the same median and gates as standalone mode.
+          trials="$GITHUB_WORKSPACE/tmp/socket-trials"
+          mkdir -p "$trials"
+          mkdir "$trials/base" "$trials/head"
+          baseline="$GITHUB_WORKSPACE/bench-base/tmp/socket-bridge-bench.json"
+          echo "SOCKET_BRIDGE_BENCH_BASELINE_PATH=$baseline" >> "$GITHUB_ENV"
+          for slot in base:1 head:1 head:2 base:2 base:3 head:3; do
+            label=${slot%:*}
+            root="$GITHUB_WORKSPACE"
+            if [ "$label" = base ]; then root="$root/bench-base"; fi
+            if [ "$slot" = head:3 ]; then export SOCKET_BRIDGE_BENCH_BASELINE_PATH="$baseline"; fi
+            (cd "$root" && SOCKET_BRIDGE_BENCH_TRIAL="${slot#*:}" SOCKET_BRIDGE_BENCH_TRIAL_DIR="$trials/$label" npm run test:perf:socket-bridge -- tests/performance/socket_bridge_bench.test.ts)
+          done
 
       - name: Columnar and materialization correctness and performance
         if: ${{ !cancelled() && (steps.bench.outcome == 'success' || steps.bench.outcome == 'failure') }}
@@ -277,6 +294,7 @@ jobs:
           path: |
             tmp/socket-bridge-bench.json
             tmp/socket-columnar-bench.json
+            tmp/socket-trials/
             bench-base/tmp/socket-bridge-bench.json
           if-no-files-found: warn
 
