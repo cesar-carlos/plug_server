@@ -509,9 +509,28 @@ export const runStableSocketBridgeBench = async (
   for (let index = 0; index < runCount; index += 1) {
     reports.push(await runSocketBridgeBench(options));
   }
+  return aggregateSocketBridgeRuns(reports);
+};
+
+export const aggregateSocketBridgeRuns = (
+  reports: readonly SocketBridgeBenchReport[],
+): SocketBridgeBenchReport => {
   const first = reports[0];
   if (!first) {
     throw new Error("Socket bridge bench produced no reports");
+  }
+  for (const report of reports) {
+    if (
+      report.harnessVersion !== first.harnessVersion ||
+      report.configFingerprint !== first.configFingerprint ||
+      report.platform !== first.platform ||
+      report.nodeVersion !== first.nodeVersion ||
+      JSON.stringify(report.config) !== JSON.stringify(first.config) ||
+      JSON.stringify(report.env) !== JSON.stringify(first.env) ||
+      report.scenarios.length !== first.scenarios.length
+    ) {
+      throw new Error("Socket benchmark runs use different measurement settings");
+    }
   }
   return {
     ...first,

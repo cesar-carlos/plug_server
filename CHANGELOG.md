@@ -13,6 +13,9 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 - O benchmark Socket consulta o heap do V8 em cada ponto de amostragem e mede RSS
   no amostrador de memória. As versões de medição são REST 11 e Socket 6.
   A CI usa o mesmo medidor nas duas revisões, com os limites existentes.
+- A comparação Socket distribui as três rodadas de cada revisão em pares
+  base/candidato, candidato/base e base/candidato, com um processo novo por
+  rodada. Os seis relatórios individuais ficam no artefato da CI.
 
 ### Security — dependências de transporte e ferramentas
 
