@@ -109,6 +109,23 @@ seis relatórios em `tmp/socket-trials`. A comparação usa a mediana das três
 rodadas. A coleta de heap usa o V8, e o teste verifica que a auditoria simulada
 libera cada evento após a entrega. O limite de crescimento de heap é de 10%.
 
+### Benchmark REST em paralelo
+
+O CI divide os nove cenários entre três máquinas, conforme a
+[lista de grupos](../../tests/performance/rest_api_bench_groups.ts).
+Cada cenário roda quatro vezes na referência e quatro na revisão candidata,
+na mesma máquina e com a mesma afinidade de CPU. Cada grupo tem PostgreSQL
+e Redis próprios. Os grupos que começam por outra rota também aquecem o
+catálogo pequeno antes das medições.
+
+Consulte os artefatos `rest-api-bench-catalog`, `rest-api-bench-registry` e
+`rest-api-bench-refresh`. Cada um contém as revisões, as amostras e o resultado
+do grupo. O check `REST bench` exige aprovação dos três. Compare cada cenário
+com a referência do próprio grupo. As máquinas podem ter velocidades diferentes.
+
+Sem `REST_BENCH_GROUP`, a execução local continua usando todos os cenários
+ou a seleção explícita em `REST_BENCH_SCENARIOS`.
+
 ### Diagnóstico do REST bench (2026-11-23)
 
 A CI `45187700859` reprovou em duas tentativas ao comparar `66b7985` com

@@ -1,3 +1,4 @@
+import { selectRestBenchGroup } from "./rest_api_bench_groups";
 import { createServer } from "node:http";
 import { randomUUID, createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -121,7 +122,9 @@ export const runRestApiBench = async (): Promise<{
     agents: 1000,
     registry: 10000,
     refreshConcurrency: process.env.REST_AGENT_PROFILE_REFRESH_CONCURRENCY ?? "4",
-    scenarioFilter: process.env.REST_BENCH_SCENARIOS ?? "all",
+    scenarioFilter: process.env.REST_BENCH_GROUP
+      ? "group:" + process.env.REST_BENCH_GROUP
+      : (process.env.REST_BENCH_SCENARIOS ?? "all"),
     measurementOrder: process.env.REST_BENCH_COORDINATOR_URL
       ? ("paired-repetitions-v1" as const)
       : ("standalone" as const),
@@ -446,10 +449,21 @@ export const runRestApiBench = async (): Promise<{
       return value;
     };
     const results: ScenarioResult[] = [];
-    for (const scenario of scenarios.filter(
-      (scenario) =>
-        config.scenarioFilter === "all" || config.scenarioFilter.split(",").includes(scenario.name),
-    )) {
+    const names = scenarios.map((s) => s.name);
+    const group = process.env.REST_BENCH_GROUP;
+    const selected = group
+      ? selectRestBenchGroup(group, names)
+      : config.scenarioFilter === "all"
+        ? names
+        : config.scenarioFilter.split(",");
+    // A new worker still needs the shared HTTP/JIT warmup on the small catalog.
+    // Keep it outside the measured samples and coordinate both revisions.
+    if (group && !selected.includes("catalog_small")) {
+      const first = scenarios.find((s) => s.name === "catalog_small")!;
+      await waitForTurn("catalog_small:warmup");
+      for (let i = 0; i < scenarioProfiles.catalog_small!.warmup; i++) await first.run();
+    }
+    for (const scenario of scenarios.filter((s) => selected.includes(s.name))) {
       const profile = config.scenarioProfiles[scenario.name] ?? config;
       await waitForTurn(`${scenario.name}:warmup`);
       for (let index = 0; index < profile.warmup; index++) await scenario.run();
@@ -555,7 +569,7 @@ export const runRestApiBench = async (): Promise<{
     // Neither worker may disconnect shared services while its peer is still timed.
     await waitForTurn("complete");
     return {
-      harnessVersion: 12,
+      harnessVersion: 13,
       versions,
       config,
       configFingerprint: createHash("sha256").update(JSON.stringify(config)).digest("hex"),
