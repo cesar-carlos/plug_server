@@ -1,0 +1,7 @@
+# Homologation only. Apply after docker-compose.audit.example.yml.
+services:
+  hub:
+    environment:
+      SOCKET_AUDIT_BATCH_MAX: "96"
+      SOCKET_AUDIT_BATCH_FLUSH_MS: "400"
+      SOCKET_AUDIT_SPOOL_MAX_FILES: "20000"

@@ -3,7 +3,10 @@ import path from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { describe, expect, it } from "vitest";
-import { recordSocketAuditEvent } from "../../src/application/services/socket_audit.service";
+import {
+  getSocketAuditMetricsSnapshot,
+  recordSocketAuditEvent,
+} from "../../src/application/services/socket_audit.service";
 
 import {
   SOCKET_BRIDGE_BENCH_CI_OPTIONS,
@@ -46,6 +49,7 @@ const baseline = JSON.parse(
 
 describe("socket bridge performance bench", () => {
   it("releases completed audit events before sampling the bridge heap", async () => {
+    expect(getSocketAuditMetricsSnapshot().spoolEnabled).toBe(false);
     const submit = async (): Promise<WeakRef<object>> => {
       const event = { eventType: "relay:rpc.response", requestId: "bench-audit-probe" };
       await recordSocketAuditEvent(event);

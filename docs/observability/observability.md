@@ -473,7 +473,7 @@ confirmação se perde. O arquivo válido só é removido após confirmação.
 - `plug_socket_audit_queued_events` acompanha a memória. O limite
   `SOCKET_AUDIT_MAX_QUEUE` deve ser positivo (padrão 50.000).
 - `plug_socket_audit_spool_files` informa lotes pendentes. O limite
-  `SOCKET_AUDIT_SPOOL_MAX_FILES` aceita 1 a 10.000 arquivos (padrão 512).
+  `SOCKET_AUDIT_SPOOL_MAX_FILES` aceita 1 a 20.000 arquivos (padrão 512).
   Ao esgotar memória ou arquivos, eventos novos podem ser descartados.
   Acompanhe `plug_socket_audit_writes_dropped_overflow_total`.
 - Monitore `plug_socket_audit_spool_errors_total` e
@@ -587,6 +587,50 @@ Nas séries avaliadas com promtool, o primeiro cenário gerou aviso aos
 O segundo gerou alerta de atraso aos 15 s, sem alerta de capacidade ou
 duplicatas na recuperação. O intervalo maior amplia a janela de perda
 antes da persistência. Os padrões continuam em 48 e 200 ms.
+
+#### Homologação opcional com picos e RPC durante a recuperação
+
+Para simular o perfil 96/400 localmente, execute na raiz do hub em PowerShell
+com a configuração de testes em memória. A simulação usa disco temporário
+e Prisma e sockets simulados. O comando Compose apenas valida a configuração.
+
+```powershell
+$env:RUN_AUDIT_PEAK = "951" # Use "1" para repetir o perfil anterior de 288 com 10.000 arquivos
+try { npm test -- tests/unit/presentation/socket/hub/relay_audit_peak.test.ts }
+finally { Remove-Item Env:RUN_AUDIT_PEAK }
+$env:AUDIT_INSTANCE_ID = "homolog-01"
+docker compose --profile hub -f docker-compose.yml -f deploy/docker-compose.audit.example.yml -f deploy/docker-compose.audit.peak.example.yml config --quiet
+```
+
+O exemplo adicional de picos eleva a cota para 20.000 arquivos, mantendo
+512 MiB e 50.000 eventos em memória. O exemplo base continua em 10.000.
+Antes de aplicar a sobreposição, verifique se a versão do hub aceita o novo
+teto, se há inodes livres no volume e se a métrica
+`plug_socket_audit_spool_max_files` após a inicialização informa 20.000.
+
+No perfil de 951, nove ciclos de um evento e um de 951 se repetiram 600 vezes.
+O pico foi 11.400 arquivos (57%), 115.787.400 bytes e 951 eventos em memória.
+Os 40 minutos virtuais levaram 67,77 s reais. O hub recuperou os 576.000
+eventos sem descarte nem duplicação. As 6.407 RPCs receberam resposta única.
+O p95 em ms foi 1,13 na referência (48 chamadas), 0,70 na queda (6.000)
+e 0,76 durante a drenagem (359 em 7,31 s reais). O total confirmado foi
+576.407. A fila terminou vazia. Com a cota anterior, o ensaio independente
+do plug_agente registrou 71.034 descartes de auditoria no mesmo padrão.
+
+No ensaio local de 15/12/2026 com a cota anterior, cada grupo de cinco ciclos de 400 ms recebeu
+48, 48, 48, 48 e 288 eventos. Cada ciclo incluiu uma resposta de
+`agent.getHealth` pelo relay. Os demais eventos foram sintéticos.
+Os 6.000 ciclos de queda virtual levaram 75,43 s reais. A fila chegou a
+8.400 arquivos (84% da cota), 115.784.400 bytes e 288 eventos em memória.
+Todos os 576.000 eventos da queda foram recuperados após 80 falhas de escrita.
+O uso de arquivos cruzou o limiar de aviso de 70% e ficou abaixo de 90%.
+
+Houve 48 RPCs de referência, 6.000 na queda e 546 durante a drenagem de
+11,53 s reais. Os p95 locais foram 1,79 ms, 1,19 ms e 1,22 ms, respectivamente.
+As 6.594 respostas chegaram sem repetição e os 576.594 registros foram
+confirmados sem descarte ou duplicata. A cadência de recuperação depende
+da máquina. O ensaio sincroniza o gravador por ciclo e não certifica vazão
+de produção. Dimensione pelo padrão de picos, além da média de eventos.
 
 ## Tabela PostgreSQL `bridge_latency_traces` (latencia por fase)
 

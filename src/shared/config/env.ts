@@ -1606,7 +1606,7 @@ const envSchema = z.object({
    * `0` disables the cap (legacy unlimited behaviour, OOM risk under DB stalls).
    */
   SOCKET_AUDIT_SPOOL_DIR: z.string().trim().default(""),
-  SOCKET_AUDIT_SPOOL_MAX_FILES: z.coerce.number().int().min(1).max(10000).default(512),
+  SOCKET_AUDIT_SPOOL_MAX_FILES: z.coerce.number().int().min(1).max(20_000).default(512),
   SOCKET_AUDIT_SPOOL_MAX_BYTES: z.coerce
     .number()
     .int()
