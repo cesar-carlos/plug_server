@@ -163,6 +163,7 @@ jobs:
       - name: Tests with critical coverage
         env:
           PWA_DATABASE_TEST: "true"
+          RUN_AUDIT_PEAK: "951"
         run: npm run test:coverage:critical
 
       - name: Audit skipped tests and their execution stages
