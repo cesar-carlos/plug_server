@@ -31,7 +31,8 @@ const rowSchema = z
   })
   .strict();
 type Row = z.infer<typeof rowSchema>;
-const batchSchema = z.array(rowSchema).min(1).max(500);
+const maxStoredRows = 500;
+const batchSchema = z.array(rowSchema).min(1).max(maxStoredRows);
 type Input = {
   eventType: string;
   actorUserId?: string | null;
@@ -101,6 +102,8 @@ class SegmentWriteError extends Error {}
 const pendingName = /^\d{13}-[a-f0-9-]{36}\.(json|tmp|wal)$/;
 export class SocketAuditSpool {
   private active: { name: string; count: number; fd: number } | undefined;
+  private readonly segmentRows: number;
+  private confirmed: { name: string; offset: number } | undefined;
   private readonly directory: string;
   private readonly buffer: Row[] = [];
   private files: string[] | undefined;
@@ -135,6 +138,9 @@ export class SocketAuditSpool {
   private closed = false;
   private rescan = false;
   constructor(private readonly options: Options) {
+    // Reuse the descriptor across full database batches, never across a flush.
+    const capacity = Math.min(maxStoredRows, options.maxQueue);
+    this.segmentRows = Math.max(1, Math.floor(capacity / options.batchSize)) * options.batchSize;
     this.directory = join(
       options.directory,
       createHash("sha256").update(options.instance).digest("hex"),
@@ -194,7 +200,8 @@ export class SocketAuditSpool {
           return this.options.overflow(inputs.length - index);
         const room = Math.min(
           96,
-          this.options.batchSize - (this.active?.count ?? 0),
+          this.options.batchSize,
+          this.segmentRows - (this.active?.count ?? 0),
           this.options.maxQueue,
         );
         if (room < 1) return this.options.overflow(inputs.length - index);
@@ -258,7 +265,7 @@ export class SocketAuditSpool {
     this.files = names.filter((name) => pendingName.test(name)).sort();
     this.rescan = false;
   }
-  // A journal segment is itself the replay batch. No copy/delete transfer window.
+  // One synchronous write per admission, even when the segment spans several batches.
   private append(row: Row): void {
     this.scanImmediate();
     const encoded = Buffer.from(JSON.stringify(row) + "\n");
@@ -285,7 +292,7 @@ export class SocketAuditSpool {
         this.usedBytes += written;
       }
       segment.count += count;
-      if (segment.count >= this.options.batchSize || this.closed) this.seal();
+      if (segment.count >= this.segmentRows || this.closed) this.seal();
     } catch (error) {
       let complete = 0;
       for (let i = 0; i < offset; i++) if (encoded[i] === 10) complete++;
@@ -386,13 +393,23 @@ export class SocketAuditSpool {
         this.options.diskError();
         continue;
       }
-      const ok = await this.options.deliver(
-        rows.map((row) => ({ ...row, createdAt: new Date(row.createdAt) })),
-      );
-      if (!ok) {
-        this.retryAt = performance.now() + 30_000;
-        return;
+      // Keep the entire file until all chunks are acknowledged. After restart
+      // replay from zero with the original IDs and database deduplication.
+      let offset = this.confirmed?.name === name ? this.confirmed.offset : 0;
+      while (offset < rows.length) {
+        if (this.closed) return;
+        const chunk = rows.slice(offset, offset + this.options.batchSize);
+        const ok = await this.options.deliver(
+          chunk.map((row) => ({ ...row, createdAt: new Date(row.createdAt) })),
+        );
+        if (!ok) {
+          this.retryAt = performance.now() + 30_000;
+          return;
+        }
+        offset += chunk.length;
+        this.confirmed = { name, offset };
       }
+      this.confirmed = undefined;
       if (torn) {
         await rename(path, path + ".bad");
         this.files.shift();

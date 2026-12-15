@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -13,6 +14,7 @@ const load = async (
   files = 1,
   bytes = 1048576,
   immediate = false,
+  maxQueue = 2,
 ): Promise<typeof AuditService> => {
   vi.resetModules();
   vi.doMock("../../../../src/shared/config/env", () => ({
@@ -22,7 +24,7 @@ const load = async (
       hubInstanceId: instance,
       socketAuditSpoolMaxFiles: files,
       socketAuditSpoolMaxBytes: bytes,
-      socketAuditMaxQueue: 2,
+      socketAuditMaxQueue: maxQueue,
       socketAuditBatchMax: 2,
       socketAuditBatchFlushMs: 100,
       socketAuditPruneBatchSize: 5000,
@@ -241,6 +243,45 @@ it("rotates immediate segments within quota and deduplicates ambiguous acknowled
   expect(attempts[0].skipDuplicates).toBe(true);
   expect(fresh.getSocketAuditMetricsSnapshot()).toMatchObject({ spoolFiles: 0, spoolBytes: 0 });
 });
+
+it.each([false, true])(
+  "reuses a segment across individual writes and retries bounded chunks (restart=%s)",
+  async (restart) => {
+    const audit = await load("one", root, 1, 1048576, true, 6);
+    for (let i = 1; i <= 5; i++) {
+      const admission = audit.recordSocketAuditEvent(event);
+      // Inspect before yielding even a microtask to the writer.
+      const dir = join(root, readdirSync(root)[0]!);
+      const files = readdirSync(dir);
+      expect(files).toHaveLength(1);
+      const lines = readFileSync(join(dir, files[0]!), "utf8");
+      expect(lines.split("\n")).toHaveLength(i + 1);
+      await admission;
+    }
+    write.mockResolvedValueOnce({ count: 2 }).mockRejectedValueOnce(new Error("ack lost"));
+    await audit.flushPendingSocketAuditEvents();
+    expect(audit.getSocketAuditMetricsSnapshot()).toMatchObject({
+      spoolFiles: 1,
+      writesSucceeded: 2,
+    });
+    vi.clearAllTimers();
+    vi.advanceTimersByTime(31000);
+    const recovered = restart ? await load() : audit;
+    await recovered.flushPendingSocketAuditEvents();
+    const attempts = write.mock.calls.map(([arg]) => arg);
+    expect(attempts.map((arg) => arg.data.length)).toEqual(
+      restart ? [2, 2, 2, 2, 1] : [2, 2, 2, 1],
+    );
+    if (restart) expect(attempts[2]).toEqual(attempts[0]);
+    expect(attempts.at(-2)).toEqual(attempts[1]);
+    expect(attempts.every((arg) => arg.skipDuplicates)).toBe(true);
+    expect(recovered.getSocketAuditMetricsSnapshot()).toMatchObject({
+      spoolFiles: 0,
+      spoolBytes: 0,
+      writesSucceeded: 5,
+    });
+  },
+);
 
 it("rejects an immediate admission above the byte limit without persisting partial data", async () => {
   const audit = await load("one", root, 2, 1, true);

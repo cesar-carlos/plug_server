@@ -498,6 +498,17 @@ Se a última linha ficar incompleta, o hub entrega as linhas completas e
 isola o arquivo em quarentena. Não há sincronização física a cada evento.
 Uma queda de energia ainda pode causar perda.
 
+O modo imediato reutiliza o arquivo aberto até o próximo flush ou até
+atingir o limite do segmento. Para calcular esse limite, use o maior
+múltiplo de `SOCKET_AUDIT_BATCH_MAX` que caiba no menor valor entre 500 e
+`SOCKET_AUDIT_MAX_QUEUE`, com mínimo de um lote. No perfil 96/400 são
+480 linhas por arquivo. Cada chamada individual continua escrevendo sua
+linha antes de retornar. Na recuperação, o hub envia até 96 registros por
+vez nesse perfil. Se um envio falhar, o arquivo inteiro permanece no disco.
+O processo retoma do primeiro bloco sem confirmação. Após reinício, relê
+o arquivo desde o início e deduplica pelos IDs originais. Por isso, o
+contador de escritas confirmadas pode incluir IDs já presentes no banco.
+
 O banco continua assíncrono. Disco lento e varredura inicial do volume podem
 atrasar o relay. Meça p95 e p99 das chamadas durante os picos. Monitore
 descarte, falha de disco e quarentena mesmo com a fila em memória zerada.
@@ -538,7 +549,8 @@ espaço livre no host. O limite de memória é em eventos, não em bytes.
 
 Para dimensionar, meça eventos após amostragem e bytes por segundo no pico.
 Com ciclos de duração `T` em segundos, estime arquivos por segundo como
-`ceil(eventos por ciclo / eventos por lote) / T`. Use o menor tempo entre
+`ceil(eventos por ciclo / eventos por arquivo) / T`. Use o tamanho do lote
+no modo em memória e o limite do segmento no imediato. Use o menor tempo entre
 arquivos restantes divididos pela taxa de arquivos e bytes restantes divididos
 pela taxa de bytes. Se o disco parar de aceitar gravações, a proteção restante
 é a memória livre em eventos dividida pela taxa de entrada.
@@ -641,7 +653,7 @@ Antes de aplicar a sobreposição, verifique se a versão do hub aceita o novo
 teto, se há inodes livres no volume e se a métrica
 `plug_socket_audit_spool_max_files` após a inicialização informa 20.000.
 
-No perfil de 951, nove ciclos de um evento e um de 951 se repetiram 600 vezes.
+No perfil de 951 com escrita em memória, nove ciclos de um evento e um de 951 se repetiram 600 vezes.
 O pico foi 11.400 arquivos (57%), 115.787.400 bytes e 951 eventos em memória.
 Os 40 minutos virtuais levaram 67,77 s reais. O hub recuperou os 576.000
 eventos sem descarte nem duplicação. As 6.407 RPCs receberam resposta única.
@@ -649,6 +661,38 @@ O p95 em ms foi 1,13 na referência (48 chamadas), 0,70 na queda (6.000)
 e 0,76 durante a drenagem (359 em 7,31 s reais). O total confirmado foi
 576.407. A fila terminou vazia. Com a cota anterior, o ensaio independente
 do plug_agente registrou 71.034 descartes de auditoria no mesmo padrão.
+
+Com escrita imediata individual, o mesmo padrão ocupou 6.600 arquivos
+(33%) e 115.776.000 bytes. Para reproduzir a carga, substitua `951` por
+`crash` no comando acima. Meça os 600 picos separadamente das chamadas
+sem concorrência. Cada pico inclui uma RPC e 950 admissões individuais.
+
+Em 15/12/2026, um ensaio local adicional no Windows com Node 26.15.0
+comparou a revisão `1308e12` com a reutilização do arquivo por 480 linhas.
+A ordem foi referência, candidato, candidato e referência. Cada rodada
+começou com 48 RPCs e interrompeu o processo de teste com `SIGKILL` no
+ciclo 3.000, sem flush. Outro processo retomou o mesmo volume temporário.
+Nos 1.200 picos de cada versão, o p95 observado passou de 20,48 para
+10,70 ms e o p99 de 26,01 para 12,64 ms. As duas rodadas do candidato
+recuperaram todos os 576.000 eventos por queda e responderam às 12.509 RPCs
+sem duplicação. Houve carga concorrente na máquina durante parte do ensaio.
+Os tempos são exploratórios e não constituem garantia para outro volume.
+
+O ensaio isolado do `plug_agente` repetiu a mesma ordem, com interrupção
+e 1.200 picos por versão em cada cenário. Tempos em milissegundos.
+
+| Cenário | p95 anterior | p95 novo | p99 anterior | p99 novo |
+| --- | ---: | ---: | ---: | ---: |
+| Uma RPC e 950 gravações individuais | 16,91 | 11,94 | 21,12 | 13,34 |
+| 951 chamadas a `handleAgentRpcResponse` | 42,82 | 19,50 | 81,81 | 30,93 |
+
+No primeiro cenário, o p95 durante a drenagem subiu de 0,58 para 0,69 ms.
+No segundo, a medição cobre o pico inteiro até `setImmediate`, com rotas
+preparadas, limites de 1.024 exclusivos do teste e sem rede. Houve sete
+picos acima de 100 ms na referência e nenhum no candidato. As 1.152.459
+respostas do candidato tiveram IDs únicos. Em outro teste, a interrupção
+antes da confirmação do segundo bloco levou ao reenvio de 192 IDs de
+auditoria. A deduplicação preservou os 951 registros únicos.
 
 No ensaio local de 15/12/2026 com a cota anterior, cada grupo de cinco ciclos de 400 ms recebeu
 48, 48, 48, 48 e 288 eventos. Cada ciclo incluiu uma resposta de

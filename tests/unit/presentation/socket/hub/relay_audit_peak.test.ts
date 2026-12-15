@@ -40,6 +40,9 @@ it.runIf(["1", "951", "restart", "crash", "batch"].includes(process.env.RUN_AUDI
     };
     const batch = process.env.RUN_AUDIT_PEAK === "batch";
     const crash = batch || process.env.RUN_AUDIT_PEAK === "crash";
+    // The immediate journal holds five 96-row chunks. Buffered files hold one.
+    const filesPerExtremePeak = crash ? 2 : 10;
+    const halfwayFiles = 300 * (9 + filesPerExtremePeak);
     vi.stubEnv("SOCKET_AUDIT_SPOOL_IMMEDIATE", String(crash));
     const restart = crash || process.env.RUN_AUDIT_PEAK === "restart";
     const extreme = restart || process.env.RUN_AUDIT_PEAK === "951";
@@ -166,13 +169,20 @@ it.runIf(["1", "951", "restart", "crash", "batch"].includes(process.env.RUN_AUDI
         else await flush();
         const m = metrics();
         expect(m.spoolFiles).toBe(
-          cycle + (extreme ? 9 * Math.floor(cycle / 10) : 2 * Math.floor(cycle / 5)),
+          cycle +
+            (extreme
+              ? (filesPerExtremePeak - 1) * Math.floor(cycle / 10)
+              : 2 * Math.floor(cycle / 5)),
         );
         expect(m.spoolBytes).toBeLessThanOrEqual(m.spoolMaxBytes);
         expect(m.writesDroppedOverflow).toBe(0);
         if (cycle < 6000) vi.advanceTimersByTime(400);
         if (restarting) {
-          expect(m).toMatchObject({ spoolFiles: 5700, queuedEvents: 0, writesAttempted: 288048 });
+          expect(m).toMatchObject({
+            spoolFiles: halfwayFiles,
+            queuedEvents: 0,
+            writesAttempted: 288048,
+          });
           expect(dispatchAgentSocketEmit).toHaveBeenCalledTimes(calls);
           expect(emitToConsumer).toHaveBeenCalledTimes(calls);
           previousCalls = calls;
@@ -191,11 +201,11 @@ it.runIf(["1", "951", "restart", "crash", "batch"].includes(process.env.RUN_AUDI
           ({ dispatchHandlers, inboundHandlers, dispatchAgentSocketEmit, emitToConsumer } =
             fresh.wireHandlers());
           await flush();
-          expect(metrics().spoolFiles).toBe(5700);
+          expect(metrics().spoolFiles).toBe(halfwayFiles);
         }
       }
       const peak = metrics();
-      expect(peak.spoolFiles).toBe(extreme ? 11400 : 8400);
+      expect(peak.spoolFiles).toBe(extreme ? 2 * halfwayFiles : 8400);
       expect(peak.spoolMaxFiles).toBe(limit);
       expect(peak.spoolMaxQueue).toBe(50000);
       expect(peak.spoolMaxBytes).toBe(536870912);
