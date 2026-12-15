@@ -5,6 +5,15 @@ afterEach(() => {
   vi.resetModules();
 });
 
+it("rejects immediate writes without a persistent directory", async () => {
+  vi.resetModules();
+  vi.stubEnv("SOCKET_AUDIT_SPOOL_IMMEDIATE", "true");
+  vi.stubEnv("SOCKET_AUDIT_SPOOL_DIR", "");
+  await expect(import("../../../../src/shared/config/env")).rejects.toThrow(
+    /Immediate audit requires SOCKET_AUDIT_SPOOL_DIR/,
+  );
+});
+
 it.each([
   ["512", 512],
   ["20000", 20000],
