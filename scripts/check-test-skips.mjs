@@ -7,6 +7,7 @@ const owners = {
   "tests/contract/plug_agente_optional.contract.test.ts": "Dart contract matrix",
   "tests/contract/socket_agent_inbound_fixtures.contract.test.ts": "Dart contract matrix",
   "tests/integration/agent_dart_socket_bridge.integration.test.ts": "Dart contract matrix",
+  "tests/integration/agent_session_policy.integration.test.ts": "PostgreSQL agent recovery and provisional cleanup",
   "tests/integration/sql_operation_dart_transport.integration.test.ts": "Dart main SQL transport/recovery step",
   "tests/integration/sql_operation_dart_recovery.integration.test.ts": "Dart main SQL transport/recovery step",
   "tests/integration/desktop_bootstrap.integration.test.ts": "Native agent fixtures (Windows)",
@@ -23,7 +24,7 @@ for (const suite of report.testResults) {
   const path = Object.keys(owners).find((entry) => name === entry || name.endsWith(`/${entry}`));
   for (const test of suite.assertionResults) {
     if (!["pending", "skipped", "todo", "disabled"].includes(test.status)) continue;
-    if (!path || test.status === "todo") {
+    if (process.argv.includes("--require-all") || !path || test.status === "todo") {
       console.error(`Unexpected ${test.status}: ${name}: ${test.fullName}`);
       unexpected++;
     } else {

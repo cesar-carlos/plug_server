@@ -177,6 +177,16 @@ jobs:
           path: tmp/test-results.json
           if-no-files-found: error
 
+      - name: PostgreSQL agent recovery and provisional cleanup
+        env:
+          CONTAINER_PERSISTENCE_MODE: prisma
+          SOCKET_IO_REDIS_ADAPTER_URL: ""
+          REST_SOCKET_EVENT_IDEMPOTENCY_REDIS_URL: ""
+          SOCKET_RATE_LIMIT_REDIS_URL: ""
+        run: |
+          npx vitest run --maxWorkers=1 tests/integration/agent_installation.integration.test.ts tests/integration/agent_session_policy.integration.test.ts
+          node scripts/check-test-skips.mjs tmp/test-results.json --require-all
+
       - name: PostgreSQL read projections (required infrastructure)
         env:
           CONTAINER_PERSISTENCE_MODE: prisma
