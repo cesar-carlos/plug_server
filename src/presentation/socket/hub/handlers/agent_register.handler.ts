@@ -1,4 +1,7 @@
 import { agentRegistry } from "../registries/agent_registry";
+import { attachInstallationLease, leaseCutoffMs } from "../handshake/agent_installation_lease";
+import type { SessionLease } from "../../../../domain/repositories/agent_installation.repository.interface";
+import { AppError } from "../../../../shared/errors/app_error";
 import {
   AGENT_REGISTER_RATE_LIMIT_MESSAGE,
   AGENT_REGISTER_SESSION_ACTIVE_MESSAGE,
@@ -145,6 +148,7 @@ export const handleAgentRegister = async (
   }
 
   let succeeded = false;
+  let lease: SessionLease | null = null;
   try {
     if (socket.data.agentId && socket.data.agentId !== agentId) {
       emitAgentRegisterError(
@@ -252,6 +256,45 @@ export const handleAgentRegister = async (
       return;
     }
 
+    const leaseStart = performance.now();
+    try {
+      lease = await container.agentInstallationService.claim(
+        agentId,
+        userId,
+        socket.data.user?.installation_version ?? 0,
+        env.socketAgentSessionPolicy !== "reject_active",
+      );
+    } catch (error) {
+      const revoked = error instanceof AppError && error.code === "INVALID_TOKEN";
+      await refundAgentRegisterRateLimitAsync(userId, agentId);
+      emitAgentRegisterError(
+        socket,
+        revoked ? "authentication_failed" : "transient_failure",
+        revoked ? "Installation revoked" : "Installation validation unavailable",
+        { agentId, userId },
+      );
+      return;
+    }
+    if (!lease) {
+      await refundAgentRegisterRateLimitAsync(userId, agentId);
+      noteAgentSessionRejectedActive();
+      emitAgentRegisterError(
+        socket,
+        "session_active",
+        AGENT_REGISTER_SESSION_ACTIVE_MESSAGE,
+        { agentId, userId },
+        { code: "same_agent_session_active" },
+      );
+      return;
+    }
+    if (isAgentRegisterSocketDisconnected(socket)) return;
+    if (performance.now() - leaseStart >= leaseCutoffMs) {
+      emitAgentRegisterError(socket, "transient_failure", "Installation validation expired", {
+        agentId,
+        userId,
+      });
+      return;
+    }
     const registration = agentRegistry.registerAgentSession({
       agentId,
       socketId: socket.id,
@@ -338,6 +381,7 @@ export const handleAgentRegister = async (
       return;
     }
 
+    attachInstallationLease(socket, lease, leaseStart);
     completeAgentRegisterSuccess(socket, agentId);
     succeeded = true;
 
@@ -367,6 +411,7 @@ export const handleAgentRegister = async (
     }
   } finally {
     if (!succeeded) {
+      if (lease) await container.agentInstallationService.release(lease);
       completeAgentRegisterFailure(socket);
     }
     resolveAgentRegisterInflight(socket);

@@ -9,6 +9,7 @@ import type { ChangePasswordUseCase } from "../../domain/use_cases/change_passwo
 import type { LoginUseCase } from "../../domain/use_cases/login.use_case";
 import type { LogoutUseCase } from "../../domain/use_cases/logout.use_case";
 import type { RefreshTokenUseCase } from "../../domain/use_cases/refresh_token.use_case";
+import type { AgentInstallationService, InstallationProof } from "./agent_installation.service";
 import type { AgentAccessService } from "./agent_access.service";
 import { env } from "../../shared/config/env";
 import { forbidden, invalidToken, notFound } from "../../shared/errors/http_errors";
@@ -34,7 +35,7 @@ export interface ChangePasswordServiceInput {
   readonly newPassword: string;
 }
 
-export interface AgentLoginServiceInput {
+export interface AgentLoginServiceInput extends InstallationProof {
   readonly email: string;
   readonly password: string;
   readonly agentId: string;
@@ -67,6 +68,10 @@ export class AuthService {
     private readonly refreshTokenRepository: IRefreshTokenRepository,
     private readonly userRepository: IUserRepository,
     private readonly agentAccessService: AgentAccessService,
+    private readonly installations: Pick<
+      AgentInstallationService,
+      "loginVersion" | "assertCurrent"
+    >,
   ) {}
 
   /**
@@ -228,7 +233,14 @@ export class AuthService {
     );
     if (!accessResult.ok) return accessResult;
 
-    const tokens = await issueUserTokens(result.value, this.refreshTokenRepository, input.agentId);
+    const version = await this.installations.loginVersion(result.value.id, input.agentId, input);
+    if (version === null) return err(forbidden("Installation credentials required or invalid"));
+    const tokens = await issueUserTokens(
+      result.value,
+      this.refreshTokenRepository,
+      input.agentId,
+      version,
+    );
     return ok({
       user: {
         id: result.value.id,
@@ -274,11 +286,13 @@ export class AuthService {
 
     const { sub: userId, jti: tokenId, agent_id: agentId } = verifyResult.value;
 
+    const version = verifyResult.value.installation_version ?? 0;
+    if (agentId) await this.installations.assertCurrent(agentId, userId, version);
     const result = await this.refreshTokenUseCase.execute({ tokenId, userId });
     if (!result.ok) return result;
 
     if (typeof agentId === "string" && agentId.trim() !== "") {
-      return ok(await issueUserTokens(result.value, this.refreshTokenRepository, agentId));
+      return ok(await issueUserTokens(result.value, this.refreshTokenRepository, agentId, version));
     }
     return ok(await issueUserTokens(result.value, this.refreshTokenRepository));
   }

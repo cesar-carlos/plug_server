@@ -67,6 +67,7 @@ const makeService = (userRepo: {
       save: userRepo.save ?? vi.fn(),
     } as never,
     {} as never,
+    { loginVersion: async () => 0, assertCurrent: async () => undefined },
   );
 
 describe("AuthService getActiveAccountUser", () => {

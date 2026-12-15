@@ -1,0 +1,28 @@
+export interface InstallationState {
+  readonly userId: string;
+  readonly installationVersion: number;
+  readonly installationId: string | null;
+  readonly installationHash: string | null;
+}
+export interface RotateInstallation {
+  readonly userId: string;
+  readonly agentId: string;
+  readonly expectedInstallationVersion: number;
+  readonly installationId: string;
+  readonly installationHash: string;
+  readonly credentialsUpdatedAt: Date;
+}
+export interface SessionLease {
+  readonly agentId: string;
+  readonly userId: string;
+  readonly version: number;
+  readonly lease: string;
+}
+export interface IAgentInstallationRepository {
+  read(agentId: string): Promise<InstallationState | null>;
+  versions(agentIds: readonly string[]): Promise<Map<string, number>>;
+  rotate(input: RotateInstallation): Promise<boolean>;
+  claim(session: SessionLease, allowLegacyTakeover: boolean): Promise<boolean>;
+  renew(session: SessionLease): Promise<boolean>;
+  release(session: SessionLease): Promise<void>;
+}

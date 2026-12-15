@@ -15,6 +15,7 @@ export interface JwtAccessPayload {
   readonly role?: string;
   readonly principal_type?: "user" | "client";
   readonly agent_id?: string;
+  readonly installation_version?: number;
   readonly credentials_version?: number;
   readonly iat?: number;
   /** JWT standard expiration (unix seconds). Always present in tokens we sign. */
@@ -109,6 +110,7 @@ export interface JwtRefreshPayload {
   readonly tokenType: "refresh";
   readonly principal_type?: "user" | "client";
   readonly agent_id?: string;
+  readonly installation_version?: number;
 }
 
 export const signRefreshToken = (payload: JwtRefreshPayload): string => {
@@ -126,6 +128,8 @@ export const signRefreshToken = (payload: JwtRefreshPayload): string => {
   if (typeof payload.agent_id === "string" && payload.agent_id.trim() !== "") {
     tokenPayload.agent_id = payload.agent_id;
   }
+  if (payload.installation_version !== undefined)
+    tokenPayload.installation_version = payload.installation_version;
   return jwt.sign(tokenPayload, env.jwtRefreshSecret, options);
 };
 

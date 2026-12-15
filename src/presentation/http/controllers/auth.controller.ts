@@ -264,6 +264,8 @@ export const agentLogin = async (
     email: body.email,
     password: body.password,
     agentId: body.agentId,
+    installationId: body.installationId,
+    installationSecret: body.installationSecret,
   });
   if (!result.ok) {
     next(result.error);

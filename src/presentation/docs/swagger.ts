@@ -977,8 +977,9 @@ const swaggerDefinition = {
       },
       UserAgentEnriched: {
         type: "object",
-        required: ["agentId", "name", "status"],
+        required: ["agentId", "name", "status", "installationVersion"],
         properties: {
+          installationVersion: { type: "integer", minimum: 0 },
           agentId: { type: "string", format: "uuid" },
           name: { type: "string" },
           tradeName: { type: "string", nullable: true },

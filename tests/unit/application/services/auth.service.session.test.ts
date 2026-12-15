@@ -67,6 +67,7 @@ const makeService = (): {
       refreshTokenRepository as never,
       userRepository as never,
       agentAccessService as never,
+      { loginVersion: async () => 0, assertCurrent: async () => undefined },
     ),
     loginUseCase,
     changePasswordUseCase,

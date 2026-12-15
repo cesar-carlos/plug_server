@@ -8,6 +8,16 @@ import { encodePayloadFrame } from "../../../../../src/shared/utils/payload_fram
 
 vi.mock("../../../../../src/shared/di/container", () => ({
   container: {
+    agentInstallationService: {
+      claim: vi.fn(async (agentId: string, userId: string) => ({
+        agentId,
+        userId,
+        version: 0,
+        lease: "test",
+      })),
+      release: vi.fn(),
+      renew: vi.fn(async () => true),
+    },
     agentAccessService: {
       bindOwnershipOnRegister: vi.fn(),
     },
@@ -46,6 +56,7 @@ const createAgentSocket = (): AgentHubSocket & { emit: ReturnType<typeof vi.fn> 
   const emit = vi.fn();
   return {
     id: SOCKET_ID,
+    once: vi.fn(),
     data: { user: { sub: USER_ID } },
     emit,
   } as unknown as AgentHubSocket & { emit: ReturnType<typeof vi.fn> };
@@ -252,6 +263,7 @@ describe("handleAgentRegister parallelBatchDispatch adoption", () => {
     const previousEmit = vi.fn();
     const previous = {
       id: "socket-previous",
+      once: vi.fn(),
       data: { user: { sub: USER_ID } },
       emit: previousEmit,
       disconnect: previousDisconnect,

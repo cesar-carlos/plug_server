@@ -30,6 +30,7 @@ export const issueUserTokens = async (
   user: User,
   refreshRepo: Pick<IRefreshTokenRepository, "save">,
   agentId?: string,
+  installationVersion = 0,
 ): Promise<AuthTokensDto> => {
   const jti = randomUUID();
   const expiresAt = parseExpiryToDate(env.jwtRefreshExpiresIn);
@@ -43,6 +44,7 @@ export const issueUserTokens = async (
     credentials_version: credentialsVersion,
     tokenType: "access",
     ...(agentId !== undefined ? { agent_id: agentId } : {}),
+    ...(installationVersion > 0 ? { installation_version: installationVersion } : {}),
   });
   const refreshToken = signRefreshToken({
     sub: user.id,
@@ -50,6 +52,7 @@ export const issueUserTokens = async (
     principal_type: "user",
     tokenType: "refresh",
     ...(agentId !== undefined ? { agent_id: agentId } : {}),
+    ...(installationVersion > 0 ? { installation_version: installationVersion } : {}),
   });
 
   await refreshRepo.save(RefreshToken.create({ id: jti, userId: user.id, expiresAt }));

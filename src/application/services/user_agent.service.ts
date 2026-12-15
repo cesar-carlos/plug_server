@@ -1,8 +1,10 @@
+import type { AgentInstallationService } from "./agent_installation.service";
 import type { Agent } from "../../domain/entities/agent.entity";
 import type { IAgentRepository } from "../../domain/repositories/agent.repository.interface";
 import type { IAgentIdentityRepository } from "../../domain/repositories/agent_identity.repository.interface";
 
 export interface EnrichedAgent {
+  readonly installationVersion: number;
   readonly agentId: string;
   readonly name: string;
   readonly tradeName: string | undefined;
@@ -31,6 +33,7 @@ export class UserAgentService {
   constructor(
     private readonly agentRepository: IAgentRepository,
     private readonly agentIdentityRepository: IAgentIdentityRepository,
+    private readonly installations: Pick<AgentInstallationService, "versions">,
   ) {}
 
   /** Whether the user has an explicit user↔agent binding (does not require agent status active). */
@@ -59,7 +62,10 @@ export class UserAgentService {
   }
 
   private async enrichAgents(agentIds: readonly string[]): Promise<EnrichedAgent[]> {
-    const agents = await this.agentRepository.findByIds([...agentIds]);
+    const [agents, versions] = await Promise.all([
+      this.agentRepository.findByIds([...agentIds]),
+      this.installations.versions(agentIds),
+    ]);
     const agentsById = new Map(agents.map((agent) => [agent.agentId, agent] as const));
 
     return agentIds
@@ -67,6 +73,7 @@ export class UserAgentService {
       .filter((agent): agent is Agent => agent !== undefined)
       .map((agent) => ({
         agentId: agent.agentId,
+        installationVersion: versions.get(agent.agentId) ?? 0,
         name: agent.name,
         tradeName: agent.tradeName,
         document: agent.document,

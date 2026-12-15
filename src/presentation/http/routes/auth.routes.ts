@@ -390,6 +390,7 @@ authRouter.post(
  *       completes `agent:register`. If the catalog row does not exist yet, the server
  *       will create/update it from `agent.getProfile` during the registration sync.
  *       If the `agentId` already belongs to another user, login is rejected.
+ *       After recovery both installation credentials are required on every agent login.
  *     tags: [Auth]
  *     requestBody:
  *       required: true
@@ -412,6 +413,8 @@ authRouter.post(
  *               agentId:
  *                 type: string
  *                 format: uuid
+ *               installationId: {type: string, format: uuid}
+ *               installationSecret: {type: string, pattern: '^[a-f0-9]{64}$', writeOnly: true}
  *     responses:
  *       200:
  *         description: Agent login successful

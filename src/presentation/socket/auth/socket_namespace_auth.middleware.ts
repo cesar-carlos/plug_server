@@ -4,6 +4,7 @@
  */
 
 import type { Socket } from "socket.io";
+import { container } from "../../../shared/di/container";
 
 import { forbidden, unauthorized } from "../../../shared/errors/http_errors";
 import { AppError } from "../../../shared/errors/app_error";
@@ -99,6 +100,12 @@ export const authenticateAgentSocket = async (
 
   try {
     await assertJwtUserAccountActive(user, socket);
+    if (user.agent_id)
+      await container.agentInstallationService.assertCurrent(
+        user.agent_id,
+        user.sub,
+        user.installation_version,
+      );
   } catch (error: unknown) {
     if (
       error instanceof AppError &&

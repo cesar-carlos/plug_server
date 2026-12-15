@@ -69,12 +69,23 @@ export const loginBodySchema = z
 
 export type LoginBody = z.output<typeof loginBodySchema>;
 
+const installationId = z.uuidv4().transform((id) => id.toLowerCase());
+const installationSecret = z.string().regex(/^[a-f0-9]{64}$/);
+export const recoveryBodySchema = z.strictObject({
+  installationId,
+  installationSecret,
+  password: nonEmptyStringSchema,
+  expectedInstallationVersion: z.number().int().nonnegative().max(2147483646),
+});
+export type RecoveryBody = z.output<typeof recoveryBodySchema>;
 export const agentLoginBodySchema = z
   .object({
     email: emailSchema.optional(),
     username: nonEmptyStringSchema.optional(),
     password: nonEmptyStringSchema,
     agentId: uuidSchema,
+    installationId: installationId.optional(),
+    installationSecret: installationSecret.optional(),
   })
   .superRefine((value, ctx) => {
     if (!value.email && !value.username) {
@@ -89,6 +100,10 @@ export const agentLoginBodySchema = z
     email: (value.email ?? value.username ?? "").trim().toLowerCase(),
     password: value.password,
     agentId: value.agentId,
+    ...(value.installationId !== undefined ? { installationId: value.installationId } : {}),
+    ...(value.installationSecret !== undefined
+      ? { installationSecret: value.installationSecret }
+      : {}),
   }));
 
 export type AgentLoginBody = z.output<typeof agentLoginBodySchema>;

@@ -1,4 +1,7 @@
 import { PwaPushService } from "../../application/services/pwa_push.service";
+import { AgentInstallationService } from "../../application/services/agent_installation.service";
+import { PrismaAgentInstallationRepository } from "../../infrastructure/repositories/prisma_agent_installation.repository";
+import { InMemoryAgentInstallationRepository } from "../../infrastructure/repositories/in_memory_agent_installation.repository";
 import { PrismaPwaPushStore } from "../../infrastructure/repositories/prisma_pwa_push_store";
 import { WebPushSender } from "../../infrastructure/notifications/web_push_sender";
 import { readPwaConfig } from "../config/pwa";
@@ -294,7 +297,20 @@ const agentProfileSyncService = new AgentProfileSyncService(agentSelfProfileServ
 const agentAutoUpdateDiagnosticsService = new AgentAutoUpdateDiagnosticsService(
   agentAutoUpdateDiagnosticsRepository,
 );
-const userAgentService = new UserAgentService(agentRepository, agentIdentityRepository);
+const agentInstallationService = new AgentInstallationService(
+  shouldUseInMemoryPersistence
+    ? new InMemoryAgentInstallationRepository()
+    : new PrismaAgentInstallationRepository(),
+  agentIdentityRepository,
+  agentRepository,
+  passwordHasher,
+  resolveClusterHubConnectedAgentIdsStrict,
+);
+const userAgentService = new UserAgentService(
+  agentRepository,
+  agentIdentityRepository,
+  agentInstallationService,
+);
 const clientDelegationService = new ClientDelegationService(
   shouldUseInMemoryPersistence
     ? new InMemoryClientDelegationRepository()
@@ -422,6 +438,7 @@ const authService = new AuthService(
   refreshTokenRepository,
   userRepository,
   agentAccessService,
+  agentInstallationService,
 );
 const userRegistrationService = new UserRegistrationService(
   registerUseCase,
@@ -446,6 +463,7 @@ const pwaOfflineAuthorizationService = new PwaOfflineAuthorizationService(
 );
 
 export const container = {
+  agentInstallationService,
   pwaPushService,
   pwaOfflineAuthorizationService,
   authService,

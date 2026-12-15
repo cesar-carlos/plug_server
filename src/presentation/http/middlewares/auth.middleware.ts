@@ -24,7 +24,17 @@ export const requireAuth = (request: Request, response: Response, next: NextFunc
     return;
   }
 
-  response.locals.authUser = result.value;
+  const user = result.value;
+  if (user.agent_id) {
+    void container.agentInstallationService
+      .assertCurrent(user.agent_id, user.sub, user.installation_version)
+      .then(() => {
+        response.locals.authUser = user;
+        next();
+      }, next);
+    return;
+  }
+  response.locals.authUser = user;
   next();
 };
 

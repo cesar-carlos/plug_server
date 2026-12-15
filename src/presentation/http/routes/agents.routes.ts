@@ -1,4 +1,7 @@
 import { Router } from "express";
+import { recoverAgentInstallation } from "../controllers/agent_installation.controller";
+import { recoveryBodySchema } from "../validators/auth.validator";
+import { loginRateLimit } from "../middlewares/rate_limit.middleware";
 
 import {
   listConnectedAgents,
@@ -27,6 +30,50 @@ import {
 } from "../validators/agent_self_profile.validator";
 
 export const agentsRouter = Router();
+/**
+ * @openapi
+ * /agents/{agentId}/recover-installation:
+ *   post:
+ *     summary: Rotate an offline installation with owner reauthentication
+ *     tags: [Agents]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - {in: path, name: agentId, required: true, schema: {type: string, format: uuid}}
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [password, installationId, installationSecret, expectedInstallationVersion]
+ *             properties:
+ *               password: {type: string, writeOnly: true}
+ *               installationId: {type: string, format: uuid}
+ *               installationSecret: {type: string, pattern: '^[a-f0-9]{64}$', writeOnly: true}
+ *               expectedInstallationVersion: {type: integer, minimum: 0}
+ *     responses:
+ *       200:
+ *         description: Original agentId, installationId and next installationVersion
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [agentId, installationId, installationVersion]
+ *               properties:
+ *                 agentId: {type: string, format: uuid}
+ *                 installationId: {type: string, format: uuid}
+ *                 installationVersion: {type: integer, minimum: 1}
+ *       403: {description: Active ownership and password required}
+ *       409: {description: SESSION_ACTIVE or INSTALLATION_CHANGED}
+ */
+agentsRouter.post(
+  "/:agentId/recover-installation",
+  ...requireAuthAndActiveAccount,
+  loginRateLimit,
+  validateRequest({ params: agentSelfProfileParamsSchema, body: recoveryBodySchema }),
+  asyncHandler(recoverAgentInstallation),
+);
 
 /**
  * @openapi

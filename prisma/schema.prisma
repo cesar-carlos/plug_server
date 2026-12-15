@@ -336,6 +336,11 @@ model ClientAgentAccessApprovalToken {
 }
 
 model AgentIdentity {
+  installationVersion Int @default(0) @map("installation_version")
+  installationId String? @map("installation_id") @db.Uuid
+  installationHash String? @map("installation_hash") @db.VarChar(64)
+  sessionLease String? @map("session_lease") @db.Uuid
+  sessionUntil DateTime? @map("session_until") @db.Timestamptz(3)
   agentId   String   @id @map("agent_id")
   userId    String   @map("user_id")
   agent     Agent    @relation(fields: [agentId], references: [agentId], onDelete: Restrict, onUpdate: Cascade)
