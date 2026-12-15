@@ -2,9 +2,10 @@
 
 ## Ambiente local e valores padrão
 
-O [guia de instalação](../README.md#executar-localmente) usa o Node indicado em
-[`.nvmrc`](../.nvmrc) e na [CI](../.github/actions/setup-node-project/action.yml).
-O intervalo aceito por [`package.json`](../package.json) é `>=24.18.0 <27`.
+Siga o [guia de instalação](../README.md#executar-localmente) para preparar o
+banco e iniciar o servidor. A versão de Node usada pela [CI](../.github/actions/setup-node-project/action.yml)
+vem de [`.nvmrc`](../.nvmrc). O campo `engines.node` do [pacote](../package.json)
+define o intervalo aceito para instalação (`>=24.18.0 <27`).
 
 Use [`.env.example`](../.env.example) como modelo. Os valores da instância
 são lidos na inicialização e validados em [`env.ts`](../src/shared/config/env.ts).
@@ -22,6 +23,35 @@ segredos fora do controle de versão.
 Para investigar falhas, consulte [observabilidade](observability/observability.md)
 e [limites e quotas](limits/limites_acesso_e_quotas.md). Volte ao [índice](README.md)
 para os contratos de cada canal.
+
+## Atualizar o Node do servidor
+
+A troca de Node 24 para 26 no hub preserva os contratos REST e Socket.IO.
+Os clientes e o `plug_agente` podem continuar usando os mesmos formatos de
+autenticação, comandos e respostas.
+
+1. Ative a versão de [`.nvmrc`](../.nvmrc) e confira `node --version`.
+2. Na raiz do projeto, execute `npm ci` para reinstalar as dependências do
+   lockfile. Confira a árvore com `npm ls --all`.
+3. Execute `npm run typecheck`, que gera o cliente Prisma antes de verificar
+   os tipos. Depois, execute `npm run lint`, `npm run contract:check`,
+   `npm test` e `npm run build`. Confira quais testes foram pulados por
+   dependerem de serviços externos ou do agente.
+
+### Manter as versões alinhadas
+
+Ao atualizar a versão no repositório, altere `.nvmrc` e os estágios `deps`,
+`build` e `runtime` do [Dockerfile](../Dockerfile) juntos. Use a mesma imagem
+`node:<versão>-alpine` e o mesmo digest SHA-256 nos três estágios.
+
+- `npm run check:image-pins` verifica os arquivos sem construir a imagem.
+  Se o Windows só reconhecer `python` como Python 3, use
+  `python scripts/check_ci_image_pins.py` para essa verificação.
+- `bash scripts/check-ci-paths.test.sh` verifica se mudanças isoladas em
+  `.nvmrc` ou `Dockerfile` acionam os [testes de compatibilidade e desempenho](performance/performance_hub_agent.md#cobertura-da-ci-para-mudanças-de-node).
+
+Consulte as [condições de publicação](../README.md#histórico-e-publicação)
+antes de planejar uma atualização em produção.
 
 ## Coordenação e sessões
 

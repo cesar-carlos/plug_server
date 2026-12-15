@@ -8,8 +8,9 @@ partes, verifica o acesso e encaminha as mensagens JSON-RPC.
 
 ## Executar localmente
 
-Use Node.js **24.21.0**, versão de [`.nvmrc`](.nvmrc) usada pela CI, npm e
-um PostgreSQL de desenvolvimento. Execute os comandos na raiz do projeto.
+Use Node.js **26.15.0** com npm e um PostgreSQL de desenvolvimento. Na raiz do
+projeto, confira se `node --version` corresponde a [`.nvmrc`](.nvmrc). Se você
+já usava outra versão, siga o [guia de atualização do Node](docs/configuration.md#atualizar-o-node-do-servidor).
 
 1. Copie [`.env.example`](.env.example) para `.env` se o arquivo ainda não existir.
    No PowerShell, use `if (!(Test-Path .env)) { Copy-Item .env.example .env }`.
@@ -49,6 +50,7 @@ ou importe [openapi.json](http://localhost:3000/openapi.json). A rota
 
 | Comando | O que verifica |
 | --- | --- |
+| `npm run check:image-pins` | Versões e hashes das imagens de Node, PostgreSQL e Redis. Requer `python3` |
 | `npm run lint` e `npm run typecheck` | ESLint e tipos TypeScript |
 | `npm test` | Suíte padrão do Vitest, sem E2E |
 | `npm run test:access-flow` | Solicitação, aprovação e consulta de acesso |
@@ -56,35 +58,16 @@ ou importe [openapi.json](http://localhost:3000/openapi.json). A rota
 | `npm run build` | Compilação local para `dist/` |
 
 Para executar `npm run test:e2e`, use um banco isolado em `DATABASE_URL` e
-`E2E_TESTS_ENABLED=true`. Com a opção desativada, o comando pode terminar com
-código zero sem executar a suíte.
+`E2E_TESTS_ENABLED=true`. A suíte inclui o [fluxo de aprovação por link público](tests/e2e/flows/client_access_public_token.e2e.test.ts).
+Com a opção desativada, o comando pode terminar com código zero sem executar testes.
 
 ## Revisões, correções e evidências
 
-As exigências são mantidas em [testing.mdc](.cursor/rules/testing.mdc),
-[performance.mdc](.cursor/rules/performance.mdc) e
-[governance.mdc](.cursor/rules/governance.mdc). Para aplicar essas regras:
-
-1. Identifique o comportamento ou risco revisado e os testes que o exercitam.
-   Em correções de bugs, execute o teste de regressão no comportamento defeituoso
-   e confirme a falha esperada; depois confirme que passa com a correção.
-2. Execute os testes afetados. Use integração ou transporte quando mocks
-   esconderiam a falha e confira REST e Socket quando ambos forem afetados.
-   Melhorias e refatorações podem aproveitar testes existentes se eles comprovarem
-   os resultados e invariantes relevantes.
-3. Execute lint, tipos e suíte completa conforme o alcance definido na governança.
-   Registre falhas, testes ignorados e bloqueios; um comando que termina sem
-   executar a suíte não comprova validação, inclusive no E2E opcional acima.
-4. Para alegações de desempenho, siga o [guia de carga](docs/performance/load_testing.md)
-   e compare baseline e candidata sem alterar limites de aceite.
-
-Na entrega, relacione cada correção ou melhoria ao arquivo/caso de teste,
-comandos executados e resultados. Para bugs, registre a evidência de falha antes
-e sucesso depois; para desempenho, inclua revisões, ambiente, repetições e
-medidas por cenário. Não inclua credenciais ou payloads sensíveis nos registros.
-Revisões sem mudanças podem usar cobertura existente; alterações apenas de
-documentação exigem conferir consistência, referências e formatação, sem
-alegar validação de runtime.
+Consulte a [governança](.cursor/rules/governance.mdc) para definir o alcance
+da verificação e as [regras de testes](.cursor/rules/testing.mdc) para registrar
+a falha original, a correção e os testes executados ou pendentes.
+Para medir desempenho, siga as [regras de medição](.cursor/rules/performance.mdc)
+e o [guia de carga](docs/performance/load_testing.md).
 
 ## Histórico e publicação
 
@@ -99,12 +82,19 @@ O contrato REST e o perfil do agente têm versões próprias.
 persona-v2 antes de prosseguir para imagens, formatação, lint, tipos,
 contratos, testes e build. **O build Docker de produção e a publicação
 persona-v2 continuam bloqueados** pelo [manifesto](contracts/persona-v2-release.json)
-com `ready: false`. Consulte as [decisões de publicação](docs/README.md#decisões-de-publicação-e-segurança).
+com `ready: false`.
 
-## Client-access e base de dados (produção)
+A [governança da publicação](.cursor/rules/governance.mdc) ainda exige Node 24.
+A [autorização de 24/10/2026](docs/decisions/2026-10-24-server-only-dependency-release.md)
+vale apenas para a candidata registrada naquela decisão. Publicar com Node 26
+exige nova validação e autorização.
 
-- Manter a **mesma versão** da API em todos os nós.
-- Configurar `DATABASE_URL` para transações interativas do Prisma (poolers tipo PgBouncer em modo inadequado podem falhar nas operações atómicas de aprovação/recusa).
-- Em falhas ao aprovar ou recusar, a API pode responder **503**; consultar logs estruturados `client_agent_access_txn_failed` e `client_agent_access_txn_prisma_error` (ver também [docs/observability/observability.md](./docs/observability/observability.md)).
-- Detalhes adicionais em `.env.example` junto a `DATABASE_URL`.
-- Para regressão E2E opcional do link público (review HTML + POST approve), ativar `E2E_TESTS_ENABLED=true` e correr `npm run test:e2e` (ficheiro `tests/e2e/flows/client_access_public_token.e2e.test.ts`).
+## Acesso de clientes em produção
+
+Mantenha a mesma versão da API em todos os nós. O banco configurado em
+`DATABASE_URL` deve aceitar transações interativas do Prisma. Confira também
+o modo do pool de conexões, se houver, e as orientações em [`.env.example`](.env.example).
+
+Se a aprovação ou recusa de acesso retornar `503`, procure os eventos
+`client_agent_access_txn_failed` e `client_agent_access_txn_prisma_error`
+nos [logs estruturados](docs/observability/observability.md).

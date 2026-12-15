@@ -5,6 +5,7 @@
 | Quero… | Comece por | Consulte também |
 | --- | --- | --- |
 | Executar o servidor | [Instalação local](../README.md#executar-localmente) | [Configuração](configuration.md) |
+| Atualizar o Node do servidor | [Versão e dependências](configuration.md#atualizar-o-node-do-servidor) | [Cobertura da CI](performance/performance_hub_agent.md#cobertura-da-ci-para-mudanças-de-node) |
 | Entender o fluxo de comandos | [Arquitetura e canais](PROJECT_OVERVIEW.md) | [Integração com o agente](plug_agente/README.md) |
 | Configurar acesso | [Propriedade, aprovação e revogação](api/client_agent_business_rules.md) | [Estados de usuário](api/user_status.md) |
 | Integrar por HTTP | [Ponte REST e exemplos](api/api_rest_bridge.md) | [Contrato versionado do MCP](api/api_rest_bridge.md#contrato-versionado-do-plug_mcp) |
@@ -71,7 +72,7 @@
 
 - [Revisão da comunicação Socket.IO de 27/09/2026](archive/plano_revisao_comunicacao_socket_agentes.md) — achados e desenho originais; não é uma lista atual de pendências.
 - [Aceitação nativa de 15/10/2026](archive/native_acceptance_2026-10-15.md) — evidências datadas de ODBC, recuperação e bootstrap Windows.
-- [Candidata anterior de comunicação](archive/communication_candidate_validation.md) — resultados das revisions f39752f/55da4490, sem representar os testes atuais.
+- [Candidata anterior de comunicação](archive/communication_candidate_validation.md) — resultados das revisões f39752f/55da4490, sem representar os testes atuais.
 
 ## Manutenção
 

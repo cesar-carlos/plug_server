@@ -8,6 +8,13 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 - A especificação REST também está disponível em `GET /openapi.json`, com o mesmo conteúdo e ETag de `GET /docs.json` quando o Swagger está habilitado.
 
+### Changed — Node.js do servidor
+
+- O ambiente local, a CI e os três estágios do Dockerfile passam a usar Node.js
+  26.15.0. Os contratos REST e Socket.IO permanecem iguais.
+- Alterações em `Dockerfile` ou `.nvmrc` acionam os testes do agente Dart,
+  a inicialização nativa no Windows e os benchmarks REST e Socket na CI.
+
 ### Fixed — interferência do medidor nos benchmarks REST e Socket
 
 - O coordenador REST libera o timer de 120 segundos assim que o turno termina.

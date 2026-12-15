@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - .nvmrc
+      - Dockerfile
       - .github/workflows/native-agent-tests.yml
       - .github/actions/setup-node-project/**
       - src/**
@@ -15,6 +17,8 @@ on:
   push:
     branches: [main]
     paths:
+      - .nvmrc
+      - Dockerfile
       - .github/workflows/native-agent-tests.yml
       - .github/actions/setup-node-project/**
       - src/**

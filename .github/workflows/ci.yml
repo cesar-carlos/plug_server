@@ -53,7 +53,15 @@ jobs:
           rest_bench=false
           while IFS= read -r file; do
             case "$file" in
-              .github/workflows/ci.yml|.github/actions/*|package.json|package-lock.json|src/presentation/socket/*|src/shared/constants/socket_events*|src/shared/utils/payload_frame*|tests/fixtures/socket/*|tests/contract/*|tests/integration/agent_dart_socket_bridge*|tests/integration/sql_operation_dart*)
+              Dockerfile|.nvmrc|.github/workflows/ci.yml|package.json|package-lock.json)
+                socket=true
+                bench=true
+                rest_bench=true
+                break
+                ;;
+            esac
+            case "$file" in
+              .github/actions/*|src/presentation/socket/*|src/shared/constants/socket_events*|src/shared/utils/payload_frame*|tests/fixtures/socket/*|tests/contract/*|tests/integration/agent_dart_socket_bridge*|tests/integration/sql_operation_dart*)
                 socket=true
                 ;;
             esac
@@ -64,12 +72,12 @@ jobs:
                 ;;
             esac
             case "$file" in
-              .github/workflows/ci.yml|package.json|package-lock.json|src/presentation/socket/*|tests/performance/*|tests/fixtures/performance/*|scripts/socket-bridge-bench*|vitest.perf.config.mjs)
+              src/presentation/socket/*|tests/performance/*|tests/fixtures/performance/*|scripts/socket-bridge-bench*|vitest.perf.config.mjs)
                 bench=true
                 ;;
             esac
             case "$file" in
-              .github/workflows/ci.yml|src/presentation/http/*|src/application/*|src/infrastructure/repositories/*|src/infrastructure/redis/*|src/shared/*|src/app.ts|src/server.ts|tests/performance/rest_api*|scripts/run-rest-bench-comparison.mjs|vitest.rest-perf.config.mjs|package.json|package-lock.json)
+              src/presentation/http/*|src/application/*|src/infrastructure/repositories/*|src/infrastructure/redis/*|src/shared/*|src/app.ts|src/server.ts|tests/performance/rest_api*|scripts/run-rest-bench-comparison.mjs|vitest.rest-perf.config.mjs)
                 rest_bench=true
                 ;;
             esac
@@ -100,6 +108,7 @@ jobs:
           npm run lint
           npm run typecheck
           npm run check:image-pins
+          bash scripts/check-ci-paths.test.sh
           npm run contract:check
 
       - name: Audit production dependencies

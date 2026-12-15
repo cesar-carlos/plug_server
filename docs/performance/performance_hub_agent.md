@@ -150,10 +150,19 @@ O resultado final exige sucesso dos jobs de benchmark quando executados.
 Veja o [histórico de medições](e2e_benchmark_hub_agent.md#histórico-de-medições)
 para o desenho da comparação REST e Socket.
 
-Quando o filtro de mudanças ativa `socket-dart-contract`, a matriz inclui
-`main`, `v1.8.5` e `v1.8.6` do agente. A execução com transporte Dart de
-produção fica na entrada `main`. Essa cobertura automatizada é distinta
-das [dispensas de validação manual](../decisions/2026-10-24-manual-release-validation-waiver.md).
+### Cobertura da CI para mudanças de Node
+
+Em pull requests, alterar apenas `.nvmrc` ou apenas `Dockerfile` já aciona
+os benchmarks REST e Socket e a matriz de comunicação da [CI](../../.github/workflows/ci.yml).
+Os benchmarks executam as duas revisões com a versão de Node da candidata.
+Essa comparação, por si só, não mede a diferença entre Node 24 e Node 26.
+
+A matriz testa os contratos e a comunicação Socket.IO com o agente em
+`main`, `v1.8.5` e `v1.8.6`. Apenas `main` exercita o transporte Dart de
+produção e a recuperação sintética de operações SQL. O [workflow nativo](../../.github/workflows/native-agent-tests.yml)
+verifica a inicialização e a reinicialização no Windows com o agente de
+`main`. Testes de esquema com as tags históricas não comprovam a execução
+dos binários instalados. Veja as [dispensas de validação manual](../decisions/2026-10-24-manual-release-validation-waiver.md).
 
 ### Snapshots de auth / agent access (opt-in)
 
