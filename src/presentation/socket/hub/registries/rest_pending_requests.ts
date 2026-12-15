@@ -58,6 +58,10 @@ export interface PendingRequest {
 
 const pendingByCorrelationId = new Map<string, PendingRequest>();
 let logicalPendingCount = 0;
+export const hasPendingRestForAgent = (id: string): boolean => {
+  for (const pending of pendingByCorrelationId.values()) if (pending.agentId === id) return true;
+  return false;
+};
 
 export const registerRestPendingRequest = (pending: PendingRequest): void => {
   for (const requestId of pending.correlationIds) {

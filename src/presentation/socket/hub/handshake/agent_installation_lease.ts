@@ -14,6 +14,12 @@ export function attachInstallationLease(
 ): void {
   const service = container.agentInstallationService;
   let stopped = false;
+  let used = false;
+  // Never retire a stub which received RPCs, even after an ambiguous disconnect.
+  if (lease.version === 0)
+    socket.onAnyOutgoing?.((event: string) => {
+      if (event.startsWith("rpc:")) used = true;
+    });
   let timer: NodeJS.Timeout;
   let cutoff: NodeJS.Timeout;
   const stop = (): void => {
@@ -21,7 +27,8 @@ export function attachInstallationLease(
     stopped = true;
     clearTimeout(timer);
     clearTimeout(cutoff);
-    void service.release(lease);
+    if (used) void service.release(lease, true);
+    else void service.release(lease);
   };
   const lost = (): void => {
     if (stopped) return;

@@ -1,3 +1,5 @@
+import { prismaClient } from "../../src/infrastructure/database/prisma/client";
+import { seedAgent, seedAgentBinding } from "./helpers/seed_agent";
 import { randomBytes, randomUUID } from "node:crypto";
 
 import request from "supertest";
@@ -76,6 +78,101 @@ describe("Agent session policy (reject_active)", () => {
     await server.close();
   });
 
+  it.skipIf(process.env.CONTAINER_PERSISTENCE_MODE !== "prisma")(
+    "retires only the proven stub after a document conflict, release and original registration",
+    async () => {
+      const user = await registerApprovedUser(baseUrl, "provisional");
+      const original = randomUUID(),
+        id = randomUUID(),
+        secret = randomBytes(32).toString("hex");
+      const owner = await request(baseUrl).post("/api/v1/auth/login").send(user).expect(200);
+      const post = (path: string): request.Test => request(baseUrl).post("/api/v1/" + path);
+      const login = (agentId: string, extra = {}): request.Test =>
+        post("auth/agent-login").send({ ...user, agentId, ...extra });
+      const first = await login(id, { provisionalSecret: secret }).expect(200);
+      const attach = async (
+        agentId: string,
+        token: string,
+      ): Promise<ReturnType<typeof ioClient>> => {
+        const socket = await connectAgent(baseUrl, token);
+        const ready = waitForEvent(socket, "agent:capabilities");
+        socket.emit(
+          "agent:register",
+          encodePayloadFrame({
+            agentId,
+            capabilities: {
+              protocols: ["jsonrpc-v2"],
+              encodings: ["json"],
+              compressions: ["none"],
+              extensions: { protocolReadyAck: true },
+            },
+            timestamp: new Date().toISOString(),
+          }),
+        );
+        await ready;
+        return socket;
+      };
+      const old = await attach(id, first.body.accessToken);
+      const stub = { agentId: id };
+      const identity = await prismaClient.agentIdentity.findUniqueOrThrow({ where: stub });
+      const document = "59261947000107";
+      await seedAgent({ agentId: original, name: "Original", document, documentType: "cnpj" });
+      await seedAgentBinding(identity.userId, original);
+      const conflict = await request(baseUrl)
+        .patch("/api/v1/agents/" + id + "/profile")
+        .auth(first.body.accessToken, { type: "bearer" })
+        .send({
+          name: "Bad copy",
+          document,
+          documentType: "cnpj",
+          expectedProfileVersion: 0,
+          idempotencyKey: randomUUID(),
+        })
+        .expect(409);
+      expect(conflict.body.code).toBe("AGENT_DOCUMENT_CONFLICT");
+      expect(await prismaClient.agentProfileRevision.count({ where: stub })).toBe(0);
+      expect(await prismaClient.agentProfileWriteIdempotency.count({ where: stub })).toBe(0);
+      const proof = {
+        installationId: randomUUID(),
+        installationSecret: randomBytes(32).toString("hex"),
+      };
+      await post("agents/" + original + "/recover-installation")
+        .auth(owner.body.accessToken, { type: "bearer" })
+        .send({
+          ...proof,
+          password: user.password,
+          expectedInstallationVersion: 0,
+          provisional: { agentId: id, secret },
+        })
+        .expect(200);
+      expect(await prismaClient.agent.count({ where: stub })).toBe(1);
+      const current = await login(original, proof).expect(200);
+      const socket = await attach(original, current.body.accessToken);
+      try {
+        expect(await prismaClient.agent.count({ where: stub })).toBe(1);
+        old.disconnect();
+        await expect
+          .poll(() => prismaClient.agent.count({ where: stub }), { timeout: 5000 })
+          .toBe(0);
+        expect(
+          await prismaClient.auditEvent.count({
+            where: { ...stub, eventType: "agent.provisional.retired" },
+          }),
+        ).toBe(1);
+        await login(id, { provisionalSecret: secret }).expect(403);
+        await post("auth/refresh").send({ refreshToken: first.body.refreshToken }).expect(401);
+        await expect(connectAgent(baseUrl, first.body.accessToken)).rejects.toThrow();
+        await expect(
+          prismaClient.agent.create({ data: { agentId: id, name: "Replay" } }),
+        ).rejects.toThrow();
+        expect(await prismaClient.agent.count({ where: { agentId: original, document } })).toBe(1);
+      } finally {
+        old.disconnect();
+        socket.disconnect();
+      }
+    },
+    30000,
+  );
   it("blocks recovery online, rejects a socket opened before recovery and admits only the new installation", async () => {
     const user = await registerApprovedUser(baseUrl, "recovery");
     const agentId = randomUUID();

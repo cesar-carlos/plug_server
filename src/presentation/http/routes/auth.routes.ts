@@ -414,6 +414,7 @@ authRouter.post(
  *                 type: string
  *                 format: uuid
  *               installationId: {type: string, format: uuid}
+ *               provisionalSecret: {type: string, pattern: '^[a-f0-9]{64}$', writeOnly: true, description: Optional creation proof for a fresh provisional UUID}
  *               installationSecret: {type: string, pattern: '^[a-f0-9]{64}$', writeOnly: true}
  *     responses:
  *       200:

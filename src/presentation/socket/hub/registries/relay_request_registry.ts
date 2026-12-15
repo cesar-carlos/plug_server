@@ -56,6 +56,10 @@ export interface RelayPendingSlotReservation {
 }
 
 const relayRequestsByRequestId = new Map<string, RelayRequestRoute>();
+export const hasPendingRelayForAgent = (id: string): boolean => {
+  for (const route of relayRequestsByRequestId.values()) if (route.agentId === id) return true;
+  return false;
+};
 let relayReservedGlobalCount = 0;
 const relayPendingCountByConversation = new Map<string, number>();
 const relayPendingCountByConsumer = new Map<string, number>();

@@ -264,6 +264,7 @@ export const agentLogin = async (
     email: body.email,
     password: body.password,
     agentId: body.agentId,
+    provisionalSecret: body.provisionalSecret,
     installationId: body.installationId,
     installationSecret: body.installationSecret,
   });

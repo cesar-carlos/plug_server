@@ -472,6 +472,11 @@ export const container = {
   emailSender,
   agentAccessService,
   agentCatalogService,
+  invalidateRetiredAgent: (agentId: string): void => {
+    agentAccessService.invalidateAccessCacheForAgent(agentId);
+    publishAgentCatalogChange();
+    void invalidateConsumerAgentAccessSnapshotsByAgentId({ agentId });
+  },
   agentSelfProfileService,
   agentProfileSyncService,
   agentAutoUpdateDiagnosticsService,

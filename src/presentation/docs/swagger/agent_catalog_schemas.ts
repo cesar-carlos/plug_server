@@ -89,6 +89,7 @@ export const agentCatalogSchemas = {
     type: "object",
     required: ["agentId", "name", "status", "installationVersion"],
     properties: {
+      supportsProvisionalCleanup: { type: "boolean" },
       installationVersion: { type: "integer", minimum: 0 },
       agentId: { type: "string", format: "uuid" },
       name: { type: "string" },

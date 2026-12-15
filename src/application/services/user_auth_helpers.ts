@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { RefreshToken } from "../../domain/entities/refresh_token.entity";
 import type { User } from "../../domain/entities/user.entity";
@@ -31,6 +31,7 @@ export const issueUserTokens = async (
   refreshRepo: Pick<IRefreshTokenRepository, "save">,
   agentId?: string,
   installationVersion = 0,
+  provisionalSecret?: string,
 ): Promise<AuthTokensDto> => {
   const jti = randomUUID();
   const expiresAt = parseExpiryToDate(env.jwtRefreshExpiresIn);
@@ -43,6 +44,9 @@ export const issueUserTokens = async (
     principal_type: "user",
     credentials_version: credentialsVersion,
     tokenType: "access",
+    ...(provisionalSecret && agentId
+      ? { provisional_hash: createHash("sha256").update(provisionalSecret).digest("hex") }
+      : {}),
     ...(agentId !== undefined ? { agent_id: agentId } : {}),
     ...(installationVersion > 0 ? { installation_version: installationVersion } : {}),
   });

@@ -36,6 +36,7 @@ export interface ChangePasswordServiceInput {
 }
 
 export interface AgentLoginServiceInput extends InstallationProof {
+  readonly provisionalSecret?: string | undefined;
   readonly email: string;
   readonly password: string;
   readonly agentId: string;
@@ -240,6 +241,7 @@ export class AuthService {
       this.refreshTokenRepository,
       input.agentId,
       version,
+      version === 0 ? input.provisionalSecret : undefined,
     );
     return ok({
       user: {

@@ -51,6 +51,13 @@ export const agentsRouter = Router();
  *               password: {type: string, writeOnly: true}
  *               installationId: {type: string, format: uuid}
  *               installationSecret: {type: string, pattern: '^[a-f0-9]{64}$', writeOnly: true}
+ *               provisional:
+ *                 type: object
+ *                 description: Optional proof for best-effort cleanup of an unused provisional agent after registration.
+ *                 required: [agentId, secret]
+ *                 properties:
+ *                   agentId: {type: string, format: uuid}
+ *                   secret: {type: string, pattern: '^[a-f0-9]{64}$', writeOnly: true}
  *               expectedInstallationVersion: {type: integer, minimum: 0}
  *     responses:
  *       200:

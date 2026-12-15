@@ -1,4 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import type { SessionLease } from "../../src/domain/repositories/agent_installation.repository.interface";
+import { prismaClient } from "../../src/infrastructure/database/prisma/client";
+import { PrismaAgentInstallationRepository } from "../../src/infrastructure/repositories/prisma_agent_installation.repository";
 import request from "supertest";
 import { expect, it } from "vitest";
 import { Client } from "../../src/domain/entities/client.entity";
@@ -7,6 +10,79 @@ import { approveRegistrationByToken } from "./helpers/approve_registration";
 import { seedAgent, seedAgentBinding } from "./helpers/seed_agent";
 import { container, getTestRepositoryAccess } from "../../src/shared/di/container";
 
+async function verifyCleanupFences(
+  live: SessionLease,
+  other: string,
+  clientId: string,
+): Promise<void> {
+  const repo = new PrismaAgentInstallationRepository();
+  const hash = randomBytes(32).toString("hex");
+  const fresh = async (userId = live.userId): Promise<string> => {
+    const id = randomUUID();
+    await repo.seedProvisional(id, userId, hash);
+    return id;
+  };
+  const protectedStub = async (id: string): Promise<void> => {
+    expect(await repo.retire(live, id, hash)).toBe(false);
+    expect(await prismaClient.agentIdentity.count({ where: { agentId: id } })).toBe(1);
+  };
+  await protectedStub(await fresh(other));
+  const legacy = randomUUID();
+  await seedAgent({ agentId: legacy, name: "Agent " + legacy });
+  await seedAgentBinding(live.userId, legacy);
+  await repo.seedProvisional(legacy, live.userId, hash);
+  await protectedStub(legacy);
+  const linked = await fresh();
+  await getTestRepositoryAccess().clientAgentAccess.addAccess(clientId, linked);
+  await protectedStub(linked);
+  const pending = await fresh();
+  await prismaClient.clientAgentAccessRequest.create({ data: { clientId, agentId: pending } });
+  await protectedStub(pending);
+  const profile = await fresh();
+  await prismaClient.agent.update({ where: { agentId: profile }, data: { notes: "Keep" } });
+  await protectedStub(profile);
+  const history = await fresh();
+  await prismaClient.agentProfileRevision.create({
+    data: {
+      agentId: history,
+      profileVersion: 1,
+      source: "http",
+      changedFields: [],
+      snapshotJson: {},
+    },
+  });
+  await protectedStub(history);
+  const key = await fresh();
+  await prismaClient.agentProfileWriteIdempotency.create({
+    data: {
+      agentId: key,
+      dedupeKey: randomUUID(),
+      patchFingerprint: hash,
+      resultingProfileVersion: 0,
+    },
+  });
+  await protectedStub(key);
+  const diagnostic = await fresh();
+  await prismaClient.agentAutoUpdateDiagnostics.create({
+    data: { agentId: diagnostic, appVersion: "1", checkedAt: new Date(), source: "test" },
+  });
+  await protectedStub(diagnostic);
+  const id = await fresh();
+  expect(await repo.retire(live, id, "0".repeat(64))).toBe(false);
+  expect(await repo.retire({ ...live, lease: randomUUID() }, id, hash)).toBe(false);
+  const session = { agentId: id, userId: live.userId, version: 0, lease: randomUUID() };
+  expect(await repo.claim(session, false, hash)).toBe(true);
+  await protectedStub(id);
+  await repo.release(session, true);
+  await protectedStub(id);
+  const race = await fresh();
+  const [claim, retired] = await Promise.all([
+    repo.claim({ ...session, agentId: race }, false, hash),
+    repo.retire(live, race, hash),
+  ]);
+  expect([claim, retired].filter(Boolean)).toHaveLength(1);
+  expect(await prismaClient.agent.count({ where: { agentId: race } })).toBe(claim ? 1 : 0);
+}
 const app = createApp();
 const post = (path: string): request.Test => request(app).post("/api/v1/" + path);
 const credentials = (): { installationId: string; installationSecret: string } => ({
@@ -117,6 +193,9 @@ it("recovers only the original owner's offline ID, fences stale tokens and prese
   expect(winners).toHaveLength(1);
   const live = winners[0]!;
   expect(await sessions.renew(live)).toBe(true);
+  if (process.env.CONTAINER_PERSISTENCE_MODE === "prisma") {
+    await verifyCleanupFences(live, b.userId, clientId);
+  }
   expect((await recover(a.token, { expectedInstallationVersion: 1 }).expect(409)).body.code).toBe(
     "SESSION_ACTIVE",
   );

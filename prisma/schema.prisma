@@ -335,7 +335,16 @@ model ClientAgentAccessApprovalToken {
   @@map("client_agent_access_approval_tokens")
 }
 
+model RetiredAgentId {
+  agentId String @id @map("agent_id")
+  retiredAt DateTime @default(now()) @map("retired_at")
+  @@map("retired_agent_ids")
+}
+
 model AgentIdentity {
+  provisionalHash String? @map("provisional_hash") @db.VarChar(64)
+  cleanupId String? @map("cleanup_id")
+  cleanupHash String? @map("cleanup_hash") @db.VarChar(64)
   installationVersion Int @default(0) @map("installation_version")
   installationId String? @map("installation_id") @db.Uuid
   installationHash String? @map("installation_hash") @db.VarChar(64)

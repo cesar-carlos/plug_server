@@ -17,6 +17,7 @@ export type InstallationProof = {
   installationSecret?: string | undefined;
 };
 type Recovery = {
+  provisional?: { agentId: string; secret: string } | undefined;
   installationId: string;
   installationSecret: string;
   password: string;
@@ -49,14 +50,37 @@ export class AgentInstallationService {
     private readonly hasher: IPasswordHasher,
     private readonly connected: (ids: readonly string[]) => Promise<ReadonlySet<string>>,
   ) {}
+  get supportsProvisionalCleanup(): boolean {
+    return Boolean(this.repo.retire);
+  }
+  async seedProvisional(id: string, userId: string, hash: string): Promise<void> {
+    if (!/^[a-f0-9]{64}$/.test(hash)) return;
+    await this.repo.seedProvisional?.(id, userId, hash);
+  }
+  async cleanup(s: SessionLease, busy: (id: string) => boolean): Promise<string | null> {
+    if (!s.version || !this.repo.retire) return null;
+    const candidate = await this.repo.takeCleanup?.(s);
+    if (!candidate || candidate.id === s.agentId) return null;
+    const { id, hash } = candidate;
+    // A graceful disconnect may still be releasing its DB lease.
+    for (const delay of [0, 150, 500]) {
+      if (delay) await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      if (busy(id)) return null;
+      if ((await this.connected([id])).has(id)) continue;
+      if (!busy(id) && (await this.repo.retire(s, id, hash))) return id;
+    }
+    return null;
+  }
   async loginVersion(userId: string, id: string, proof: InstallationProof): Promise<number | null> {
     const row = await this.repo.read(id);
+    if (!row && (await this.repo.retired?.(id))) return null;
     if (!row?.installationVersion)
       return proof.installationId || proof.installationSecret ? null : 0;
     return row.userId === userId && matches(row, proof) ? row.installationVersion : null;
   }
   async assertCurrent(id: string, userId: string, version = 0): Promise<void> {
     const row = await this.repo.read(id);
+    if (!row && (await this.repo.retired?.(id))) throw invalidToken("Agent retired");
     if ((row?.installationVersion ?? 0) !== version || (row && row.userId !== userId))
       throw invalidToken("Agent installation revoked");
   }
@@ -88,6 +112,14 @@ export class AgentInstallationService {
       userId: owner.id,
       installationId,
       installationHash: digest(input.installationSecret),
+      ...(input.provisional && input.provisional.agentId !== agentId
+        ? {
+            provisional: {
+              agentId: input.provisional.agentId,
+              hash: digest(input.provisional.secret),
+            },
+          }
+        : {}),
       expectedInstallationVersion: version,
       credentialsUpdatedAt: owner.credentialsUpdatedAt,
     });
@@ -114,18 +146,19 @@ export class AgentInstallationService {
     userId: string,
     version: number,
     takeover: boolean,
+    proof?: string,
   ): Promise<SessionLease | null> {
     const session = { agentId, userId, version, lease: randomUUID() };
-    if (await this.repo.claim(session, takeover && version === 0)) return session;
+    if (await this.repo.claim(session, takeover && version === 0, proof)) return session;
     await this.assertCurrent(agentId, userId, version);
     return null;
   }
   renew(session: SessionLease): Promise<boolean> {
     return this.repo.renew(session);
   }
-  async release(session: SessionLease): Promise<void> {
+  async release(session: SessionLease, used = false): Promise<void> {
     try {
-      await this.repo.release(session);
+      await this.repo.release(session, used);
     } catch {
       logger.warn("agent_installation_release_failed", { agentId: session.agentId });
     }

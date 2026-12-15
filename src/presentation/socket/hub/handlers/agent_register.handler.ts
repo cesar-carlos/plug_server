@@ -1,4 +1,5 @@
 import { agentRegistry } from "../registries/agent_registry";
+import { scheduleProvisionalCleanup } from "../handshake/provisional_cleanup";
 import { attachInstallationLease, leaseCutoffMs } from "../handshake/agent_installation_lease";
 import type { SessionLease } from "../../../../domain/repositories/agent_installation.repository.interface";
 import { AppError } from "../../../../shared/errors/app_error";
@@ -227,6 +228,9 @@ export const handleAgentRegister = async (
       ReturnType<typeof container.agentAccessService.bindOwnershipOnRegister>
     >;
     try {
+      const hash = socket.data.user?.provisional_hash;
+      if (hash && tokenAgentId === agentId)
+        await container.agentInstallationService.seedProvisional(agentId, userId, hash);
       bindResult = await container.agentAccessService.bindOwnershipOnRegister(userId, agentId);
     } catch (error: unknown) {
       logger.warn("agent_register_ownership_bind_failed", {
@@ -263,6 +267,7 @@ export const handleAgentRegister = async (
         userId,
         socket.data.user?.installation_version ?? 0,
         env.socketAgentSessionPolicy !== "reject_active",
+        socket.data.user?.provisional_hash,
       );
     } catch (error) {
       const revoked = error instanceof AppError && error.code === "INVALID_TOKEN";
@@ -384,6 +389,7 @@ export const handleAgentRegister = async (
     attachInstallationLease(socket, lease, leaseStart);
     completeAgentRegisterSuccess(socket, agentId);
     succeeded = true;
+    if (lease.version > 0) scheduleProvisionalCleanup(lease);
 
     const connectedAtMs = Date.parse(registration.agent.connectedAt);
     runAgentHubPresenceSyncSafely({

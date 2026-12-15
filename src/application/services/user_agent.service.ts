@@ -4,6 +4,7 @@ import type { IAgentRepository } from "../../domain/repositories/agent.repositor
 import type { IAgentIdentityRepository } from "../../domain/repositories/agent_identity.repository.interface";
 
 export interface EnrichedAgent {
+  readonly supportsProvisionalCleanup: boolean;
   readonly installationVersion: number;
   readonly agentId: string;
   readonly name: string;
@@ -33,7 +34,10 @@ export class UserAgentService {
   constructor(
     private readonly agentRepository: IAgentRepository,
     private readonly agentIdentityRepository: IAgentIdentityRepository,
-    private readonly installations: Pick<AgentInstallationService, "versions">,
+    private readonly installations: Pick<
+      AgentInstallationService,
+      "versions" | "supportsProvisionalCleanup"
+    >,
   ) {}
 
   /** Whether the user has an explicit user↔agent binding (does not require agent status active). */
@@ -73,6 +77,7 @@ export class UserAgentService {
       .filter((agent): agent is Agent => agent !== undefined)
       .map((agent) => ({
         agentId: agent.agentId,
+        supportsProvisionalCleanup: this.installations.supportsProvisionalCleanup,
         installationVersion: versions.get(agent.agentId) ?? 0,
         name: agent.name,
         tradeName: agent.tradeName,
