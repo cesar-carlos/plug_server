@@ -425,6 +425,169 @@ Isto cobre capacidade, custo de CPU no caminho quente, impacto de auditoria e
 degradacao funcional. Para presets de tuning e rollout, ver
 `docs/performance/performance_hub_agent.md`.
 
+## Recuperação da auditoria Socket
+
+O aviso `socket_audit_table_missing` indica ausência de `public.audit_events`
+na verificação inicial, na gravação individual ou em lote, ou na limpeza.
+Já `socket_audit_table_probe_failed` indica que a consulta de disponibilidade
+falhou. Confira a conexão, as permissões e as migrações do banco configurado.
+
+Em ambos os casos, o hub aguarda 30 segundos antes de consultar a tabela
+novamente. A próxima gravação, descarga de lote ou limpeza após esse prazo
+inicia uma única consulta compartilhada entre chamadas concorrentes do processo.
+Se a tabela estiver disponível, a auditoria volta a gravar sem reiniciar o hub.
+
+No modo padrão, `plug_socket_audit_writes_skipped_table_missing_total` inclui eventos
+descartados durante a indisponibilidade. Esses eventos não são recuperados.
+A entrega RPC continua independente da auditoria e nenhum comando é reenviado.
+
+### Fila persistente opcional
+
+Para preservar metadados durante uma interrupção, configure um
+`SOCKET_AUDIT_SPOOL_DIR` absoluto em volume local persistente e privado,
+fora de diretórios públicos. Use um `HUB_INSTANCE_ID` estável e exclusivo
+por processo. Cada instância usa um subdiretório derivado do SHA-256 do ID.
+Nunca compartilhe esse ID entre escritores. No Linux a pasta exige modo
+0700 e os arquivos são criados com 0600. No Windows restrinja a ACL ao
+usuário do serviço. A fila não fornece criptografia própria.
+
+O modo persistente grava apenas tipo de evento conhecido (ou `other`),
+UUID do evento, data original, direção, papel reconhecido e identificadores
+UUID válidos de usuário, agente, conversa, pedido, stream e trace.
+Omite `actorSocketId`, IDs livres, payload, SQL e tokens, inclusive no
+PostgreSQL. Com o diretório vazio, a aplicação mantém a gravação original.
+
+Após a amostragem, o relay enfileira em memória sem esperar disco ou banco.
+O gravador usa `SOCKET_AUDIT_BATCH_FLUSH_MS` (200 ms por padrão) e até
+`SOCKET_AUDIT_BATCH_MAX` eventos por arquivo (48 por padrão). A gravação
+temporária usa flush seguido de renomeação no mesmo volume. Ao iniciar,
+o hub também verifica temporários remanescentes. Arquivos inválidos ficam
+em quarentena com sufixo `.bad` e contam para o limite. Investigue e preserve
+esses arquivos em local protegido antes de retirá-los com a instância parada.
+
+Após falha de consulta ou escrita, o hub tenta novamente após 30 segundos
+no próximo ciclo, mesmo sem tráfego. Apenas a inserção em `audit_events`
+é repetida. O UUID original e a chave primária evitam duplicação quando a
+confirmação se perde. O arquivo válido só é removido após confirmação.
+
+- `plug_socket_audit_queued_events` acompanha a memória. O limite
+  `SOCKET_AUDIT_MAX_QUEUE` deve ser positivo (padrão 50.000).
+- `plug_socket_audit_spool_files` informa lotes pendentes. O limite
+  `SOCKET_AUDIT_SPOOL_MAX_FILES` aceita 1 a 10.000 arquivos (padrão 512).
+  Ao esgotar memória ou arquivos, eventos novos podem ser descartados.
+  Acompanhe `plug_socket_audit_writes_dropped_overflow_total`.
+- Monitore `plug_socket_audit_spool_errors_total` e
+  `plug_socket_audit_spool_quarantined` para falhas de disco e arquivos inválidos.
+
+Há risco de perda antes da persistência, inclusive entre ciclos, durante
+falhas de disco e em quedas de energia. A janela pode exceder o intervalo
+de gravação. Remover o volume ou mudar o ID deixa os lotes antigos inacessíveis.
+
+#### Capacidade por réplica
+
+O [exemplo opcional do Compose](../../deploy/docker-compose.audit.example.yml)
+usa um volume dedicado em `/var/lib/plug-audit`. Provisione o ponto de montagem
+privado antes de iniciar e defina `AUDIT_INSTANCE_ID` com o mesmo ID estável
+do hub dessa réplica. O exemplo substitui `HUB_INSTANCE_ID` no container.
+Verifique a configuração sem imprimir segredos ou iniciar serviços.
+
+```sh
+docker compose --profile hub -f docker-compose.yml -f deploy/docker-compose.audit.example.yml config --quiet
+```
+
+O primeiro limite atingido prevalece. `SOCKET_AUDIT_SPOOL_MAX_BYTES` limita
+os bytes de conteúdo dos lotes, com padrão de 64 MiB e faixa de 1 KiB a 10 GiB.
+Reserve pelo menos um lote inteiro, inclusive quando o arquivo anterior
+ainda aguarda confirmação. O exemplo reserva 512 MiB e 10.000 arquivos.
+Temporários recuperados e quarentena consomem as duas cotas. Blocos, diretórios
+e metadados do sistema de arquivos exigem margem adicional. Monitore inodes e
+espaço livre no host. O limite de memória é em eventos, não em bytes.
+
+Para dimensionar, meça eventos após amostragem e bytes por segundo no pico.
+Com ciclos de duração `T` em segundos, estime arquivos por segundo como
+`ceil(eventos por ciclo / eventos por lote) / T`. Use o menor tempo entre
+arquivos restantes divididos pela taxa de arquivos e bytes restantes divididos
+pela taxa de bytes. Se o disco parar de aceitar gravações, a proteção restante
+é a memória livre em eventos dividida pela taxa de entrada.
+
+Com lotes de 48, ciclos de 200 ms e 512 arquivos livres, 49 eventos por ciclo
+geram dois arquivos por ciclo e esgotam a cota em cerca de 51 s. Com 240
+eventos por ciclo são cinco arquivos e cerca de 20 s. Nesse último cenário
+10.000 arquivos duram cerca de 400 s, se houver bytes suficientes. Para dar
+tempo de agir, dimensione os 30% restantes após o primeiro aviso para cobrir
+coleta, avaliação, entrega do alerta e tempo de resposta do operador.
+
+#### Monitoramento e resposta
+
+As [regras locais](alerts/socket_audit.yml) preservam os rótulos da réplica.
+Colete a cada 5 s, com um destino distinto por processo, sem balanceador,
+e marque alvos obrigatórios com `audit_spool="required"`. A regra de ausência
+usa `up` e `plug_socket_audit_spool_enabled` (emitida somente quando ativa).
+Monitore à parte a remoção de alvos da descoberta. Para o volume, configure
+o node_exporter no host e ajuste o rótulo `mountpoint` ao dispositivo real.
+Carregue só o arquivo de regras no Prometheus. O arquivo `.test.yml` é de teste.
+
+```sh
+cd docs/observability/alerts
+promtool check rules socket_audit.yml
+promtool test rules socket_audit.test.yml
+```
+
+- A cada 5 s, o maior uso relativo de bytes, arquivos com quarentena e memória
+  gera aviso a partir de 70% e alerta crítico a partir de 90%, sem espera extra.
+  O alerta de atraso usa 15 s de idade do evento mais antigo na fila ativa.
+- Investigue imediatamente falhas de disco, quarentena, descarte, volume em
+  somente leitura ou menos de 20% de espaço ou inodes livres. Confira o estado
+  do PostgreSQL, a montagem, permissões e o espaço disponível. Amplie a
+  capacidade antes de esgotá-la. Não apague lotes pendentes.
+- Após recuperar o serviço, verifique queda de idade, bytes e lotes, ausência
+  de novos descartes e estabilização de erros. Registre a janela de perda se
+  houver descarte. Não repita comandos de negócio para recompor a auditoria.
+
+#### Ensaio reproduzível de indisponibilidade
+
+Na raiz do hub, use Node 26 e o ambiente de testes em memória.
+
+```sh
+npm test -- tests/unit/presentation/socket/hub/relay_audit_load.test.ts
+```
+
+O teste usa o dispatcher e o encaminhamento de respostas do relay, sockets
+e Prisma simulados e disco temporário real. Cada resposta de `agent.getHealth`
+gera um evento. O relógio virtual avança 200 ms por ciclo de quatro chamadas,
+com sincronização do gravador entre ciclos. São 400 chamadas de referência,
+2.400 durante 120 s de falha, uma rajada de dez e quatro durante a drenagem.
+O banco volta na tentativa de 120 s após falhas em 0, 30, 60 e 90 s.
+
+Em 15/12/2026, todas as 2.814 chamadas tiveram uma emissão e uma resposta
+correta, sem reexecução. Os ciclos 359, 461 e 512 atingiram 70%, 90% e 100%
+da cota de arquivos. O pico foi 412.160 bytes. Os limiares medidos na fila
+antecedem o atraso da coleta e avaliação das regras testadas com promtool.
+Foram recuperados 2.048 eventos pendentes e confirmados 2.452 no total.
+A cota de arquivos descartou 360 eventos e o limite de memória reduzido
+para oito descartou dois. A fila terminou vazia.
+
+O tempo real medido com `hrtime` inclui a validação do envio e a espera
+da resposta local. O p95 foi 0,57 ms na referência e 0,48 ms durante a
+falha. A drenagem levou 245 ms, incluindo quatro chamadas concorrentes
+com a recuperação. Esses valores variam por máquina e não estimam latência
+de rede, vazão de PostgreSQL ou capacidade sustentada em produção.
+
+Em ensaio separado, o chat do plug_agente exercitou diretamente a fila
+com 240 eventos por segundo após amostragem, 40 minutos virtuais e as
+cotas do exemplo Compose. A distribuição foi uniforme por ciclo.
+
+| Lote e intervalo | Arquivos | Bytes | Recuperados | Descartados |
+| --- | ---: | ---: | ---: | ---: |
+| 48 a cada 200 ms | 10.000 | 146.890.000 | 480.000 | 96.000 |
+| 96 a cada 400 ms | 6.000 | 176.262.000 | 576.000 | 0 |
+
+Nas séries avaliadas com promtool, o primeiro cenário gerou aviso aos
+23 min 20 s, crítico aos 30 min e alerta de descarte aos 33 min 25 s.
+O segundo gerou alerta de atraso aos 15 s, sem alerta de capacidade ou
+duplicatas na recuperação. O intervalo maior amplia a janela de perda
+antes da persistência. Os padrões continuam em 48 e 200 ms.
+
 ## Tabela PostgreSQL `bridge_latency_traces` (latencia por fase)
 
 Com `BRIDGE_LATENCY_TRACE_ENABLED=true`, o hub regista tempos por comando para: `POST /api/v1/agents/commands`, `agents:command` em `/consumers`, e pedidos `relay:rpc.request` (canal `relay`). A escrita e assincrona em lote (`BRIDGE_LATENCY_TRACE_*`), com limite de fila em memoria (`BRIDGE_LATENCY_TRACE_MAX_QUEUE`, defeito actual `50000`). Retencao: `BRIDGE_LATENCY_TRACE_RETENTION_*` + prune periodico (como auditoria). No shutdown, `flushPendingBridgeLatencyTraces()` drena a fila.

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { Prisma } from "@prisma/client";
 
+import { SocketAuditSpool } from "../../infrastructure/persistence/socket_audit_spool";
 import { prismaClient } from "../../infrastructure/database/prisma/client";
 import {
   MAINTENANCE_LOCK_IDS,
@@ -16,11 +17,14 @@ const defaultRetentionIntervalMs = 24 * 60 * 60 * 1000;
 const defaultPruneBatchSize = env.socketAuditPruneBatchSize;
 
 let retentionTimer: NodeJS.Timeout | null = null;
-let missingTableLogged = false;
+const auditProbeCooldownMs = 30_000;
+let nextAuditProbeAt = 0;
+let auditProbe: Promise<boolean> | undefined;
 let auditTableState: "unknown" | "available" | "missing" = "unknown";
 const pendingAuditOperations = new Set<Promise<unknown>>();
 
 const auditMetrics = {
+  spoolErrors: 0,
   writesAttempted: 0,
   writesSucceeded: 0,
   writesFailed: 0,
@@ -67,32 +71,40 @@ const trackPendingAuditOperation = async <T>(operation: Promise<T>): Promise<T> 
   }
 };
 
-const canUseAuditTable = async (): Promise<boolean> => {
-  if (auditTableState === "available") {
-    return true;
+const markAuditTableMissing = (): void => {
+  if (auditTableState !== "missing") {
+    logger.warn("socket_audit_table_missing", { message: "audit_events table not found" });
   }
+  auditTableState = "missing";
+  nextAuditProbeAt = performance.now() + auditProbeCooldownMs;
+};
 
-  if (auditTableState === "missing") {
-    return false;
-  }
-
+const probeAuditTable = async (): Promise<boolean> => {
   try {
     const rows = await prismaClient.$queryRaw<Array<{ exists: boolean }>>`
       SELECT to_regclass('public.audit_events') IS NOT NULL AS "exists"
     `;
-    const exists = rows[0]?.exists === true;
-    auditTableState = exists ? "available" : "missing";
-
-    if (!exists && !missingTableLogged) {
-      logger.warn("socket_audit_table_missing", { message: "audit_events table not found" });
-      missingTableLogged = true;
+    if (rows[0]?.exists !== true) {
+      markAuditTableMissing();
+      return false;
     }
-
-    return exists;
-  } catch (error: unknown) {
-    logger.warn("socket_audit_table_probe_failed", { message: toErrorMessage(error) });
+    auditTableState = "available";
+    return true;
+  } catch {
+    nextAuditProbeAt = performance.now() + auditProbeCooldownMs;
+    logger.warn("socket_audit_table_probe_failed", { retryAfterMs: auditProbeCooldownMs });
     return false;
   }
+};
+
+const canUseAuditTable = (): Promise<boolean> | boolean => {
+  if (auditTableState === "available") return true;
+  if (performance.now() < nextAuditProbeAt) return false;
+  // Only test availability on demand. Never retain failed events for replay.
+  auditProbe ??= probeAuditTable().finally(() => {
+    auditProbe = undefined;
+  });
+  return auditProbe;
 };
 
 export interface SocketAuditEventInput {
@@ -108,6 +120,55 @@ export interface SocketAuditEventInput {
   readonly traceId?: string;
   readonly payload?: unknown;
 }
+
+const spool = env.socketAuditSpoolDir
+  ? new SocketAuditSpool({
+      directory: env.socketAuditSpoolDir,
+      instance: env.hubInstanceId.trim(),
+      maxFiles: env.socketAuditSpoolMaxFiles,
+      maxBytes: env.socketAuditSpoolMaxBytes,
+      maxQueue: env.socketAuditMaxQueue,
+      batchSize: env.socketAuditBatchMax,
+      intervalMs: env.socketAuditBatchFlushMs,
+      overflow: (count) => {
+        auditMetrics.writesDroppedOverflow += count;
+      },
+      diskError: () => {
+        auditMetrics.spoolErrors++;
+        logger.warn("socket_audit_spool_failed");
+      },
+      deliver: async (rows) => {
+        if (!(await canUseAuditTable())) return false;
+        try {
+          await trackPendingAuditOperation(
+            prismaClient.auditEvent.createMany({
+              data: rows.map((row) => ({
+                id: row.id,
+                eventType: row.eventType,
+                createdAt: row.createdAt,
+                direction: row.direction ?? null,
+                actorRole: row.actorRole ?? null,
+                actorUserId: row.actorUserId ?? null,
+                conversationId: row.conversationId ?? null,
+                agentId: row.agentId ?? null,
+                requestId: row.requestId ?? null,
+                streamId: row.streamId ?? null,
+                traceId: row.traceId ?? null,
+              })),
+              skipDuplicates: true,
+            }),
+          );
+          auditMetrics.writesSucceeded += rows.length;
+          return true;
+        } catch (error) {
+          if (isAuditTableMissing(error)) markAuditTableMissing();
+          else logger.warn("socket_audit_spool_write_failed");
+          auditMetrics.writesFailed += rows.length;
+          return false;
+        }
+      },
+    })
+  : undefined;
 
 const auditEventQueue: SocketAuditEventInput[] = [];
 let auditEventQueueHead = 0;
@@ -226,12 +287,9 @@ const performAuditFlush = async (): Promise<void> => {
           auditMetrics.writesSucceeded += batch.length;
         } catch (error: unknown) {
           if (isAuditTableMissing(error)) {
-            auditTableState = "missing";
+            markAuditTableMissing();
             auditMetrics.writesSkippedTableMissing += batch.length;
-            if (!missingTableLogged) {
-              logger.warn("socket_audit_table_missing", { message: toErrorMessage(error) });
-              missingTableLogged = true;
-            }
+
             return;
           }
 
@@ -264,6 +322,7 @@ const scheduleDebouncedAuditFlush = (): void => {
 
 /** Await during shutdown so queued batched events hit the database. */
 export const flushPendingSocketAuditEvents = async (): Promise<void> => {
+  if (spool) return spool.flush();
   if (env.socketAuditBatchMax <= 1) {
     return;
   }
@@ -283,6 +342,10 @@ export const recordSocketAuditEvent = async (input: SocketAuditEventInput): Prom
     return;
   }
 
+  if (spool) {
+    spool.enqueue(input);
+    return;
+  }
   if (env.socketAuditBatchMax <= 1) {
     if (!(await canUseAuditTable())) {
       auditMetrics.writesSkippedTableMissing += 1;
@@ -296,12 +359,9 @@ export const recordSocketAuditEvent = async (input: SocketAuditEventInput): Prom
           auditMetrics.writesSucceeded += 1;
         } catch (error: unknown) {
           if (isAuditTableMissing(error)) {
-            auditTableState = "missing";
+            markAuditTableMissing();
             auditMetrics.writesSkippedTableMissing += 1;
-            if (!missingTableLogged) {
-              logger.warn("socket_audit_table_missing", { message: toErrorMessage(error) });
-              missingTableLogged = true;
-            }
+
             return;
           }
 
@@ -405,11 +465,7 @@ export const pruneSocketAuditOlderThanDays = async (
         return totalDeleted;
       } catch (error: unknown) {
         if (isAuditTableMissing(error)) {
-          auditTableState = "missing";
-          if (!missingTableLogged) {
-            logger.warn("socket_audit_table_missing", { message: toErrorMessage(error) });
-            missingTableLogged = true;
-          }
+          markAuditTableMissing();
         } else {
           logger.warn("socket_audit_prune_failed", { message: toErrorMessage(error) });
         }
@@ -426,6 +482,7 @@ export const startSocketAuditRetentionScheduler = (options?: {
   readonly intervalMs?: number;
   readonly batchSize?: number;
 }): void => {
+  spool?.start();
   if (retentionTimer) {
     return;
   }
@@ -448,6 +505,7 @@ export const startSocketAuditRetentionScheduler = (options?: {
 };
 
 export const stopSocketAuditRetentionScheduler = (): void => {
+  spool?.stop();
   if (!retentionTimer) {
     return;
   }
@@ -472,6 +530,15 @@ export const waitForSocketAuditDrain = async (
 };
 
 export const getSocketAuditMetricsSnapshot = (): {
+  readonly spoolEnabled: boolean;
+  readonly spoolBytes: number;
+  readonly spoolMaxBytes: number;
+  readonly spoolMaxFiles: number;
+  readonly spoolMaxQueue: number;
+  readonly spoolOldestSeconds: number;
+  readonly spoolFiles: number;
+  readonly spoolErrors: number;
+  readonly spoolQuarantined: number;
   readonly writesAttempted: number;
   readonly writesSucceeded: number;
   readonly writesFailed: number;
@@ -484,6 +551,15 @@ export const getSocketAuditMetricsSnapshot = (): {
   readonly pendingOperations: number;
   readonly queuedEvents: number;
 } => ({
+  spoolEnabled: spool !== undefined,
+  spoolBytes: spool?.bytes ?? 0,
+  spoolMaxBytes: env.socketAuditSpoolMaxBytes,
+  spoolMaxFiles: env.socketAuditSpoolMaxFiles,
+  spoolMaxQueue: env.socketAuditMaxQueue,
+  spoolOldestSeconds: spool?.oldestSeconds ?? 0,
+  spoolFiles: spool?.pendingFiles ?? 0,
+  spoolErrors: auditMetrics.spoolErrors,
+  spoolQuarantined: spool?.quarantined ?? 0,
   writesAttempted: auditMetrics.writesAttempted,
   writesSucceeded: auditMetrics.writesSucceeded,
   writesFailed: auditMetrics.writesFailed,
@@ -494,5 +570,5 @@ export const getSocketAuditMetricsSnapshot = (): {
   pruneDeleted: auditMetrics.pruneDeleted,
   pruneFailed: auditMetrics.pruneFailed,
   pendingOperations: pendingAuditOperations.size,
-  queuedEvents: getAuditEventQueueLength(),
+  queuedEvents: spool?.queued ?? getAuditEventQueueLength(),
 });

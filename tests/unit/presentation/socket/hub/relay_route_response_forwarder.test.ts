@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("../../../../../src/application/services/socket_audit.service", () => ({
+  recordSocketAuditEvent: async () => undefined,
+}));
+
 import { forwardRelayRouteResponse } from "../../../../../src/presentation/socket/hub/relay/relay_route_response_forwarder";
 import { agentRegistry } from "../../../../../src/presentation/socket/hub/registries/agent_registry";
 import { resetActiveStreamRegistry } from "../../../../../src/presentation/socket/hub/registries/active_stream_registry";

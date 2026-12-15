@@ -1,0 +1,59 @@
+groups:
+  - name: plug_socket_audit
+    interval: 5s
+    rules:
+      - record: plug:socket_audit_spool:ratio
+        expr: |
+          max without (resource) (
+            label_replace(plug_socket_audit_spool_bytes / plug_socket_audit_spool_max_bytes, "resource", "bytes", "instance", ".*")
+            or label_replace((plug_socket_audit_spool_files + plug_socket_audit_spool_quarantined) / plug_socket_audit_spool_max_files, "resource", "files", "instance", ".*")
+            or label_replace(plug_socket_audit_queued_events / plug_socket_audit_spool_max_queue, "resource", "memory", "instance", ".*")
+          )
+      - alert: PlugAuditCapacityWarning
+        expr: (plug:socket_audit_spool:ratio >= 0.70) and (plug:socket_audit_spool:ratio < 0.90)
+        labels:
+          severity: warning
+        annotations:
+          summary: "Fila de auditoria acima de 70% em {{ $labels.instance }}"
+      - alert: PlugAuditCapacityCritical
+        expr: plug:socket_audit_spool:ratio >= 0.90
+        labels:
+          severity: critical
+        annotations:
+          summary: "Fila de auditoria acima de 90% em {{ $labels.instance }}"
+      - alert: PlugAuditDelayed
+        expr: plug_socket_audit_spool_oldest_seconds >= 15
+        labels:
+          severity: warning
+        annotations:
+          summary: "Auditoria pendente por pelo menos 15 segundos em {{ $labels.instance }}"
+      - alert: PlugAuditDiskError
+        expr: increase(plug_socket_audit_spool_errors_total[1m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Falha de disco ou lote inválido em {{ $labels.instance }}"
+      - alert: PlugAuditQuarantine
+        expr: plug_socket_audit_spool_quarantined > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Lotes de auditoria em quarentena em {{ $labels.instance }}"
+      - alert: PlugAuditDropped
+        expr: increase(plug_socket_audit_writes_dropped_overflow_total[1m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Eventos de auditoria descartados em {{ $labels.instance }}"
+      - alert: PlugAuditUnavailable
+        expr: up{audit_spool="required"} unless (plug_socket_audit_spool_enabled == 1 and up == 1)
+        labels:
+          severity: critical
+        annotations:
+          summary: "Fila obrigatória sem telemetria ou desativada em {{ $labels.instance }}"
+      - alert: PlugAuditVolumeLow
+        expr: (node_filesystem_avail_bytes{mountpoint="/var/lib/plug-audit"} / node_filesystem_size_bytes < 0.20) or (node_filesystem_files_free{mountpoint="/var/lib/plug-audit"} / node_filesystem_files < 0.20) or (node_filesystem_readonly{mountpoint="/var/lib/plug-audit"} == 1)
+        labels:
+          severity: critical
+        annotations:
+          summary: "Volume de auditoria sem espaço, inodes ou escrita em {{ $labels.instance }}"

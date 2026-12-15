@@ -2681,6 +2681,17 @@ export const buildMetricsLines = (snapshots: MetricsSnapshots): string[] => {
     lines.push(
       metricLine("plug_socket_audit_writes_dropped_overflow_total", audit.writesDroppedOverflow),
     );
+    if (audit.spoolEnabled) {
+      lines.push(metricLine("plug_socket_audit_spool_enabled", 1));
+      lines.push(metricLine("plug_socket_audit_spool_bytes", audit.spoolBytes));
+      lines.push(metricLine("plug_socket_audit_spool_max_bytes", audit.spoolMaxBytes));
+      lines.push(metricLine("plug_socket_audit_spool_max_files", audit.spoolMaxFiles));
+      lines.push(metricLine("plug_socket_audit_spool_max_queue", audit.spoolMaxQueue));
+      lines.push(metricLine("plug_socket_audit_spool_oldest_seconds", audit.spoolOldestSeconds));
+      lines.push(metricLine("plug_socket_audit_spool_files", audit.spoolFiles));
+      lines.push(metricLine("plug_socket_audit_spool_quarantined", audit.spoolQuarantined));
+      lines.push(metricLine("plug_socket_audit_spool_errors_total", audit.spoolErrors));
+    }
     lines.push(metricLine("plug_socket_audit_prune_runs_total", audit.pruneRuns));
     lines.push(metricLine("plug_socket_audit_prune_deleted_total", audit.pruneDeleted));
     lines.push(metricLine("plug_socket_audit_prune_failed_total", audit.pruneFailed));

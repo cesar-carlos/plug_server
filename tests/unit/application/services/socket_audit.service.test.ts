@@ -4,9 +4,65 @@ import { socketEvents } from "../../../../src/shared/constants/socket_events";
 
 describe("socket_audit.service", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.resetModules();
     vi.restoreAllMocks();
   });
+
+  it.each(["missing", "transient", "write", "batch", "prune"])(
+    "should share one audit probe after 30 seconds and never replay dropped events (%s)",
+    async (failure) => {
+      vi.useFakeTimers();
+      const query = vi.fn().mockResolvedValue([{ exists: true }]);
+      const write = vi.fn().mockResolvedValue(undefined);
+      const batch = vi.fn().mockResolvedValue({ count: 1 });
+      const absent = new Error('relation "audit_events" does not exist');
+      if (failure === "missing") query.mockResolvedValueOnce([{ exists: false }]);
+      if (failure === "transient") query.mockRejectedValueOnce(new Error("offline"));
+      if (failure === "write") write.mockRejectedValueOnce(absent);
+      if (failure === "batch") batch.mockRejectedValueOnce(absent);
+      if (failure === "prune")
+        query.mockResolvedValueOnce([{ exists: true }]).mockRejectedValueOnce(absent);
+      vi.doMock("../../../../src/shared/config/env", () => ({
+        env: {
+          socketAuditBatchMax: failure === "batch" ? 10 : 1,
+          socketAuditBatchFlushMs: 150,
+          socketAuditPruneBatchSize: 5000,
+        },
+      }));
+      vi.doMock("../../../../src/infrastructure/database/prisma/client", () => ({
+        prismaClient: { $queryRaw: query, $executeRaw: write, auditEvent: { createMany: batch } },
+      }));
+      vi.doMock("../../../../src/shared/utils/logger", () => ({
+        logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      }));
+      const audit = await import("../../../../src/application/services/socket_audit.service");
+      const record = (eventType: string): Promise<void> =>
+        audit.recordSocketAuditEvent({ eventType });
+      if (failure === "prune") await audit.pruneSocketAuditOlderThanDays();
+      else await record("before");
+      await audit.flushPendingSocketAuditEvents();
+      const initial = failure === "prune" ? 2 : 1;
+      await vi.advanceTimersByTimeAsync(29_999);
+      await record("during");
+      await audit.flushPendingSocketAuditEvents();
+      expect(query).toHaveBeenCalledTimes(initial);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(query).toHaveBeenCalledTimes(initial);
+      await Promise.all([record("after"), record("concurrent")]);
+      await audit.flushPendingSocketAuditEvents();
+      expect(query).toHaveBeenCalledTimes(initial + 1);
+      expect(audit.getSocketAuditMetricsSnapshot()).toMatchObject({
+        writesSucceeded: 2,
+        writesSkippedTableMissing: failure === "prune" ? 1 : 2,
+      });
+      if (failure === "batch") {
+        expect(
+          batch.mock.calls.at(-1)?.[0].data.map((row: { eventType: string }) => row.eventType),
+        ).toEqual(["after", "concurrent"]);
+      }
+    },
+  );
 
   it("should ignore missing audit table errors when recording audit events", async () => {
     vi.resetModules();

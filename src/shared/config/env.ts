@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import dotenv from "dotenv";
 import { z } from "zod";
 
@@ -1604,6 +1605,14 @@ const envSchema = z.object({
    * Max in-memory queued audit events before new events are dropped (oldest-wins).
    * `0` disables the cap (legacy unlimited behaviour, OOM risk under DB stalls).
    */
+  SOCKET_AUDIT_SPOOL_DIR: z.string().trim().default(""),
+  SOCKET_AUDIT_SPOOL_MAX_FILES: z.coerce.number().int().min(1).max(10000).default(512),
+  SOCKET_AUDIT_SPOOL_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1024)
+    .max(10737418240)
+    .default(67108864),
   SOCKET_AUDIT_MAX_QUEUE: z.coerce.number().int().min(0).max(10_000_000).default(50_000),
   /**
    * Percentage (0–100) of `relay:rpc.chunk` audit events persisted. If unset: 25 in production, 100 otherwise.
@@ -1749,6 +1758,16 @@ const envSchema = z.object({
 });
 
 const parsedEnv = envSchema.parse(process.env);
+if (
+  parsedEnv.SOCKET_AUDIT_SPOOL_DIR &&
+  (!isAbsolute(parsedEnv.SOCKET_AUDIT_SPOOL_DIR) ||
+    !parsedEnv.HUB_INSTANCE_ID.trim() ||
+    parsedEnv.SOCKET_AUDIT_MAX_QUEUE === 0)
+) {
+  throw new Error(
+    "Durable socket audit requires an absolute path, HUB_INSTANCE_ID and a bounded queue.",
+  );
+}
 const insecureSecrets = new Set(["change-me-access-development", "change-me-refresh-development"]);
 
 if (parsedEnv.NODE_ENV === "production") {
@@ -2190,6 +2209,9 @@ export const env = {
   socketAuditPruneBatchSize: parsedEnv.SOCKET_AUDIT_PRUNE_BATCH_SIZE,
   socketAuditBatchMax: parsedEnv.SOCKET_AUDIT_BATCH_MAX,
   socketAuditBatchFlushMs: parsedEnv.SOCKET_AUDIT_BATCH_FLUSH_MS,
+  socketAuditSpoolDir: parsedEnv.SOCKET_AUDIT_SPOOL_DIR,
+  socketAuditSpoolMaxFiles: parsedEnv.SOCKET_AUDIT_SPOOL_MAX_FILES,
+  socketAuditSpoolMaxBytes: parsedEnv.SOCKET_AUDIT_SPOOL_MAX_BYTES,
   socketAuditMaxQueue: parsedEnv.SOCKET_AUDIT_MAX_QUEUE,
   socketAuditHighVolumeSamplePercent: parsedEnv.SOCKET_AUDIT_HIGH_VOLUME_SAMPLE_PERCENT,
   swaggerEnabled: parsedEnv.SWAGGER_ENABLED,

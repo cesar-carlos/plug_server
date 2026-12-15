@@ -27,10 +27,20 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createRpcBridgeRelayDispatch } from "../../../../../src/presentation/socket/hub/relay/rpc_bridge_dispatch_relay";
-import { createRpcBridgeAgentInboundHandlers } from "../../../../../src/presentation/socket/hub/relay/rpc_bridge_agent_inbound";
+vi.mock("../../../../../src/application/services/socket_audit.service", () => ({
+  recordSocketAuditEvent: async () => undefined,
+}));
+
 import { agentRegistry } from "../../../../../src/presentation/socket/hub/registries/agent_registry";
 import { conversationRegistry } from "../../../../../src/presentation/socket/hub/registries/conversation_registry";
+import {
+  CONSUMER_SOCKET_ID,
+  AGENT_SOCKET_ID,
+  AGENT_ID,
+  CONVERSATION_ID,
+  wireHandlers,
+  registerAgentAndConversation,
+} from "./relay_fast_path.fixture";
 import { resetActiveStreamRegistry } from "../../../../../src/presentation/socket/hub/registries/active_stream_registry";
 import { resetRelayRequestRegistry } from "../../../../../src/presentation/socket/hub/registries/relay_request_registry";
 import { resetRelayHubHealthAndMetrics } from "../../../../../src/presentation/socket/hub/relay/bridge_relay_health_metrics";
@@ -48,10 +58,6 @@ import {
   encodePayloadFrame,
 } from "../../../../../src/shared/utils/payload_frame";
 
-const CONSUMER_SOCKET_ID = "consumer-fp-1";
-const AGENT_SOCKET_ID = "agent-socket-fp-1";
-const AGENT_ID = "agent-fp-1";
-const CONVERSATION_ID = "conversation-fp-1";
 const CLIENT_REQUEST_ID = "client-fp-id-uuid-1234";
 
 describe("relay fast-path + body.id echo (hub cross-module)", () => {
@@ -80,65 +86,6 @@ describe("relay fast-path + body.id echo (hub cross-module)", () => {
     agentRegistry.clear();
     conversationRegistry.clear();
   });
-
-  /**
-   * Wire dispatcher + inbound handlers together, returning the captured
-   * sockets (agent emit + consumer emit) for assertions.
-   */
-  const wireHandlers = (): {
-    readonly dispatchAgentSocketEmit: ReturnType<typeof vi.fn>;
-    readonly emitToConsumer: ReturnType<typeof vi.fn>;
-    readonly dispatchHandlers: ReturnType<typeof createRpcBridgeRelayDispatch>;
-    readonly inboundHandlers: ReturnType<typeof createRpcBridgeAgentInboundHandlers>;
-  } => {
-    const dispatchAgentSocketEmit = vi.fn();
-    const emitToConsumer = vi.fn();
-
-    const dispatchHandlers = createRpcBridgeRelayDispatch({
-      hasRegisteredAgentSocketBridge: () => true,
-      findAgentSocketById: (socketId) =>
-        socketId === AGENT_SOCKET_ID ? { emit: dispatchAgentSocketEmit } : null,
-      emitToConsumer,
-      prepareAgentStreamPull: () => ({
-        requestId: "req-stub",
-        streamId: "stream-stub",
-        windowSize: 1,
-        execute: () => ({ requestId: "req-stub", streamId: "stream-stub", windowSize: 1 }),
-      }),
-    });
-
-    const inboundHandlers = createRpcBridgeAgentInboundHandlers({
-      emitToConsumer,
-      emitRpcStreamPullForRoute: vi.fn(),
-    });
-
-    return { dispatchAgentSocketEmit, emitToConsumer, dispatchHandlers, inboundHandlers };
-  };
-
-  const registerAgentAndConversation = (): void => {
-    agentRegistry.registerAgentSession({
-      agentId: AGENT_ID,
-      socketId: AGENT_SOCKET_ID,
-      userId: "user-fp-1",
-      capabilities: {
-        protocols: ["jsonrpc-v2"],
-        encodings: ["json"],
-        compressions: ["none"],
-      },
-      policy: "legacy_silent_takeover",
-      isPeerConnected: () => true,
-    });
-    agentRegistry.touch(AGENT_ID, {
-      markProtocolReady: true,
-      socketId: AGENT_SOCKET_ID,
-    });
-    conversationRegistry.create({
-      conversationId: CONVERSATION_ID,
-      consumerSocketId: CONSUMER_SOCKET_ID,
-      agentSocketId: AGENT_SOCKET_ID,
-      agentId: AGENT_ID,
-    });
-  };
 
   const registerAgentWithClientRequestIdEcho = (): void => {
     agentRegistry.registerAgentSession({

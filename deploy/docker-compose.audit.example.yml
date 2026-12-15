@@ -1,0 +1,17 @@
+# Apply together with docker-compose.yml only on a dedicated private mount.
+services:
+  hub:
+    environment:
+      HUB_INSTANCE_ID: ${AUDIT_INSTANCE_ID:?Set a unique stable ID for this hub}
+      SOCKET_AUDIT_SPOOL_DIR: /var/lib/plug-audit
+      SOCKET_AUDIT_SPOOL_MAX_FILES: "10000"
+      SOCKET_AUDIT_SPOOL_MAX_BYTES: "536870912"
+      SOCKET_AUDIT_MAX_QUEUE: "50000"
+      SOCKET_AUDIT_BATCH_MAX: "48"
+      SOCKET_AUDIT_BATCH_FLUSH_MS: "200"
+    volumes:
+      - type: bind
+        source: /var/lib/plug-audit
+        target: /var/lib/plug-audit
+        bind:
+          create_host_path: false

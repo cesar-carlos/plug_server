@@ -79,6 +79,36 @@ const normalizeStructure = (line: string): string =>
  * asserted (they are dynamic); only the emitted metric-name set is locked.
  */
 describe("buildMetricsLines characterization", () => {
+  it("exposes disk backlog, quarantine and failures only for durable audit", () => {
+    const snapshots = buildSnapshots();
+    const lines = buildMetricsLines({
+      ...snapshots,
+      audit: {
+        ...snapshots.audit,
+        spoolEnabled: true,
+        spoolBytes: 500,
+        spoolMaxBytes: 1024,
+        spoolMaxFiles: 4,
+        spoolMaxQueue: 100,
+        spoolOldestSeconds: 7,
+        spoolFiles: 2,
+        spoolQuarantined: 1,
+        spoolErrors: 3,
+      },
+    });
+    expect(lines.filter((line) => line.startsWith("plug_socket_audit_spool_"))).toEqual([
+      "plug_socket_audit_spool_enabled 1",
+      "plug_socket_audit_spool_bytes 500",
+      "plug_socket_audit_spool_max_bytes 1024",
+      "plug_socket_audit_spool_max_files 4",
+      "plug_socket_audit_spool_max_queue 100",
+      "plug_socket_audit_spool_oldest_seconds 7",
+      "plug_socket_audit_spool_files 2",
+      "plug_socket_audit_spool_quarantined 1",
+      "plug_socket_audit_spool_errors_total 3",
+    ]);
+  });
+
   it("emits well-formed Prometheus lines", () => {
     const lines = buildMetricsLines(buildSnapshots());
     expect(lines.length).toBeGreaterThan(0);

@@ -1,0 +1,107 @@
+rule_files: [socket_audit.yml]
+evaluation_interval: 5s
+tests:
+  - interval: 5s
+    input_series:
+      - series: 'plug_socket_audit_spool_bytes{instance="a"}'
+        values: '70'
+      - series: 'plug_socket_audit_spool_max_bytes{instance="a"}'
+        values: '100'
+      - series: 'plug_socket_audit_spool_files{instance="b"}'
+        values: '8'
+      - series: 'plug_socket_audit_spool_quarantined{instance="b"}'
+        values: '1'
+      - series: 'plug_socket_audit_spool_max_files{instance="b"}'
+        values: '10'
+      - series: 'plug_socket_audit_queued_events{instance="c"}'
+        values: '91'
+      - series: 'plug_socket_audit_spool_max_queue{instance="c"}'
+        values: '100'
+      - series: 'plug_socket_audit_spool_oldest_seconds{instance="c"}'
+        values: '15'
+      - series: 'plug_socket_audit_spool_errors_total{instance="a"}'
+        values: '0+1x4'
+      - series: 'plug_socket_audit_writes_dropped_overflow_total{instance="b"}'
+        values: '0+1x4'
+      - series: 'up{instance="d",audit_spool="required"}'
+        values: '1'
+      - series: 'up{instance="e",audit_spool="required"}'
+        values: '1'
+      - series: 'plug_socket_audit_spool_enabled{instance="e",audit_spool="required"}'
+        values: '1'
+      - series: 'node_filesystem_avail_bytes{instance="host",mountpoint="/var/lib/plug-audit"}'
+        values: '10'
+      - series: 'node_filesystem_size_bytes{instance="host",mountpoint="/var/lib/plug-audit"}'
+        values: '100'
+    alert_rule_test:
+      - eval_time: 20s
+        alertname: PlugAuditCapacityWarning
+        exp_alerts:
+          - exp_labels:
+              instance: a
+              severity: warning
+            exp_annotations:
+              summary: "Fila de auditoria acima de 70% em a"
+      - eval_time: 20s
+        alertname: PlugAuditCapacityCritical
+        exp_alerts:
+          - exp_labels:
+              instance: b
+              severity: critical
+            exp_annotations:
+              summary: "Fila de auditoria acima de 90% em b"
+          - exp_labels:
+              instance: c
+              severity: critical
+            exp_annotations:
+              summary: "Fila de auditoria acima de 90% em c"
+      - eval_time: 20s
+        alertname: PlugAuditDelayed
+        exp_alerts:
+          - exp_labels:
+              instance: c
+              severity: warning
+            exp_annotations:
+              summary: "Auditoria pendente por pelo menos 15 segundos em c"
+      - eval_time: 20s
+        alertname: PlugAuditDiskError
+        exp_alerts:
+          - exp_labels:
+              instance: a
+              severity: critical
+            exp_annotations:
+              summary: "Falha de disco ou lote inválido em a"
+      - eval_time: 20s
+        alertname: PlugAuditQuarantine
+        exp_alerts:
+          - exp_labels:
+              instance: b
+              severity: critical
+            exp_annotations:
+              summary: "Lotes de auditoria em quarentena em b"
+      - eval_time: 20s
+        alertname: PlugAuditDropped
+        exp_alerts:
+          - exp_labels:
+              instance: b
+              severity: critical
+            exp_annotations:
+              summary: "Eventos de auditoria descartados em b"
+      - eval_time: 20s
+        alertname: PlugAuditUnavailable
+        exp_alerts:
+          - exp_labels:
+              instance: d
+              severity: critical
+              audit_spool: required
+            exp_annotations:
+              summary: "Fila obrigatória sem telemetria ou desativada em d"
+      - eval_time: 20s
+        alertname: PlugAuditVolumeLow
+        exp_alerts:
+          - exp_labels:
+              instance: host
+              severity: critical
+              mountpoint: /var/lib/plug-audit
+            exp_annotations:
+              summary: "Volume de auditoria sem espaço, inodes ou escrita em host"
