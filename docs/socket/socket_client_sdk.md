@@ -1,30 +1,16 @@
-﻿# Socket Client SDK Minimo (Relay)
+# Cliente Socket.IO em /consumers
 
-> **Prazo previsto de migração: 2026-09-30.** Este repositorio nao publica pacote npm/SDK cliente separado. Os shims `raw_json` ainda existem; a data não os remove automaticamente. Produção rejeita esses modos. Aplicacoes devem decodificar `PayloadFrame` em todos os eventos outbound listados abaixo, incluindo `connection:ready`. Ver _Shims de compatibilidade_ e `docs/configuration.md`.
+Este guia mostra como implementar um cliente para o [protocolo relay](socket_relay_protocol.md)
+e o canal legado `agents:*`. O repositório não distribui um SDK npm separado.
+Decodifique `PayloadFrame` nos eventos de saída indicados, inclusive `connection:ready`.
 
-Data: 2026-05-11
+- [Acesso e aprovação](../api/client_agent_business_rules.md)
+- [Escolha do canal](../PROJECT_OVERVIEW.md#canais-de-comunicação)
+- [Métodos, limites e exemplos compartilhados com REST](../api/api_rest_bridge.md)
+- [Configuração dos formatos de saída](../configuration.md#compatibilidade-de-saída-socketio)
 
-Guia rapido para cliente Socket no modo relay (`/consumers`), com tratamento de
-`PayloadFrame` binario + `gzip`.
-
-Este documento cobre transporte e uso do canal Socket. Regras de negocio sobre
-ownership de `Agent`, aprovacao de acesso de `Client` e consulta de agentes
-aprovados vivem em `docs/api/client_agent_business_rules.md`.
-Mapa geral da documentacao: `docs/README.md`.
-
-Este arquivo e pragmatico: mostra como consumir o relay e o bridge Socket na
-pratica. O contrato normativo continua em `docs/socket/socket_relay_protocol.md`; para
-rotas HTTP e payloads compartilhados com o bridge REST, use o OpenAPI em
-`GET /docs` e `GET /docs.json`.
-
-**Canal alternativo (REST):** os mesmos comandos JSON-RPC podem ser enviados por
-`POST /api/v1/agents/commands` sem Socket no consumer; o REST **nao** expoe
-streaming progressivo (resultado agregado num unico JSON). Para consultas grandes
-(`max_rows`/`page_size` altos, relatorios, CTEs, joins largos ou payload esperado
-acima de alguns MiB), preferir Socket/relay e sinalizar
-`options.prefer_db_streaming=true` para o agente. Ver `docs/PROJECT_OVERVIEW.md`.
-
-**Catalogo de metodos RPC no bridge** (`sql.execute`, `client_token.getPolicy`, `rpc.discover`, etc.), limites UTF-8 e exemplos: `docs/api/api_rest_bridge.md` (fonte normativa partilhada com o REST).
+Para consultas grandes, prefira o relay e sinalize
+`options.prefer_db_streaming=true` quando aplicável.
 
 ### I/O fiel de processos
 
@@ -566,29 +552,12 @@ socket.on("agents:stream_pull_response", (raw) => {
 [docs/snippets/payload_frame_client_encode.ts](../snippets/payload_frame_client_encode.ts).
 No servidor, helpers espelhados em `agents_command_wire.ts` e `agents_stream_pull_wire.ts`.
 
-**Shims de compatibilidade (remocao prevista** `2026-09-30`**):**
+### Compatibilidade com clientes antigos
 
-| Variavel                                | Eventos afetados (outbound)                          | Defeito         | `raw_json`                 |
-| --------------------------------------- | ---------------------------------------------------- | --------------- | -------------------------- |
-| `SOCKET_CONNECTION_READY_COMPAT_MODE`   | `connection:ready`                                   | `payload_frame` | Restaura plain JSON legado |
-| `SOCKET_AGENTS_COMMAND_COMPAT_MODE`     | `agents:command_response`, `agents:command_stream_*` | `payload_frame` | Restaura plain JSON legado |
-| `SOCKET_AGENTS_STREAM_PULL_COMPAT_MODE` | `agents:stream_pull_response`                        | `payload_frame` | Restaura plain JSON legado |
-
-Os shims controlam **apenas outbound**; inbound continua dual-format durante a transicao.
-`SOCKET_AGENTS_STREAM_PULL_COMPAT_MODE` e **independente** de `SOCKET_AGENTS_COMMAND_COMPAT_MODE`
-para migrar command e stream*pull em calendarios diferentes. Apos `2026-09-30`, o arranque
-regista `WARN` se `raw_json` ainda estiver activo (`warnIf*LegacyCompatExpired`).
-Os três modos `raw_json` são rejeitados em `NODE_ENV=production`; o prazo não
-removeu o código de compatibilidade em ambientes que ainda o permitem. Detalhes
-operacionais: `docs/configuration.md`(secções *PayloadFrame*,`SOCKET_AGENTS_COMMAND_COMPAT_MODE`,
-`SOCKET_AGENTS_STREAM_PULL_COMPAT_MODE`). Para observar disconnects por idle e rate limits durante
-rollout: `docs/observability/observability.md` (`plug_consumer_idle_timeout_disconnect_total`,
-`plug_socket_agents_command_rate_limit\*\*`).
-
-**Migracao recomendada para novos clientes:** decodificar `PayloadFrame` em todos os
-eventos da tabela acima (incluindo `connection:ready`); enviar inbound plain JSON ou
-PayloadFrame; evitar depender de `raw_json` em producao. Alternativa de longo prazo:
-migrar para `relay:*` (PayloadFrame end-to-end, backpressure e idempotencia mais fortes).
+Consulte a [tabela de formatos por evento](../configuration.md#compatibilidade-de-saída-socketio).
+Em produção, o hub exige `payload_frame` nesses eventos. Durante a migração,
+acompanhe [desconexões e limites](../observability/observability.md) e teste
+as respostas de comandos e de controle do stream separadamente.
 
 Semantica do campo JSON-RPC `id` (alinhada ao REST):
 

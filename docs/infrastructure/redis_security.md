@@ -1,15 +1,9 @@
 # Redis security checklist
 
-This server uses Redis for four distinct concerns. Each one has its own URL env
-and its own Prometheus metric set so failures stay isolated. All of them share
-the same security recommendations below.
-
-| Module | Env | Purpose |
-| --- | --- | --- |
-| `socket_io_redis_adapter.ts` | `SOCKET_IO_REDIS_ADAPTER_URL` | Cross-replica pub/sub for Socket.IO rooms |
-| `socket_rate_limit_redis.ts` | `SOCKET_RATE_LIMIT_REDIS_URL` | Shared socket rate-limit counters |
-| `rest_rate_limit_redis.ts` | `REST_RATE_LIMIT_REDIS_URL` | Shared `express-rate-limit` store |
-| `client_socket_event_publish_idempotency_redis.ts` | `REST_SOCKET_EVENT_IDEMPOTENCY_REDIS_URL` | Distributed idempotency for `client:custom.*` publishes |
+Use the [module map](../../src/infrastructure/redis/README.md#module-purposes)
+to inventory the endpoints used by the adapter, presence, rate limits,
+idempotency, optional read replica and event streams. Presence falls back
+to the adapter URL when its own URL is empty.
 
 ## 1. Always authenticate in production
 
@@ -21,8 +15,12 @@ Use one of:
 
 Plain `redis://host:6379` is acceptable in development only.
 
-Set `STRICT_REDIS_AUTH=true` to make the boot fail when any of the four URLs
-above use plain `redis://` without a password while `NODE_ENV=production`.
+With `NODE_ENV=production` and `STRICT_REDIS_AUTH=true`, the
+[environment validator](../../src/shared/config/env.ts) rejects plain
+`redis://` URLs without a password for the adapter, both rate limit stores,
+the primary idempotency store and effective presence endpoint. Check the
+stream and optional read endpoints separately. Successful configuration
+parsing alone does not establish connectivity or authentication.
 
 ## 2. Prefer TLS
 
@@ -43,52 +41,28 @@ If running self-hosted Redis without TLS:
 
 ## 4. Use ACLs for least privilege
 
-The hub does not need administrative commands. When operating self-hosted
-Redis ≥ 6, create an ACL user that only allows the commands actually used:
-
-```
-ACL SETUSER plug_hub on >StrongRandomPassword \
-  ~plug_socket_rl:* ~plug_rl:* ~plug_socket_event_idem:* \
-  ~plug_socket_event_idem_lock:* ~socket.io:* \
-  +@read +@write +@stream +eval +pexpire +pttl +incrby +decrby +del \
-  +set +get +xadd +xread +xack +xdel +xreadgroup +xlen
-```
-
-Adjust the namespaces to match `SOCKET_IO_REDIS_ADAPTER_KEY` if you customised
-it. After the migration to hash tags (sprint 2 of the hardening plan) add
-`{plug}` to the patterns: `~plug_socket_rl:{plug}:*` etc.
+Review commands, key patterns and Pub/Sub channels for each enabled
+[module](../../src/infrastructure/redis/README.md#module-purposes).
+Include Lua scripts, transactions, stream consumers and the configured
+adapter prefix where applicable. Test these permissions in isolation with
+the same tenant configuration. A key prefix alone does not enforce access.
 
 ## 5. Memory and eviction
 
-Rate-limit and idempotency keys carry their own TTL, so eviction policy choice
-mostly affects what happens under memory pressure:
+Evicting a key early can reset a rate counter or remove an idempotency
+record before its TTL. Separate logical databases on one instance share
+memory pressure. Use independent instances when workloads require different
+eviction policies or capacity isolation.
 
-- `volatile-lru` is safe for the rate-limit/idempotency DB (only TTL'd keys
-  are evicted).
-- For the Streams DB introduced in sprint 4 (`AGENT_EVENT_STREAM_REDIS_URL`),
-  use `noeviction` so backlog events are never silently dropped — sizing is
-  capped via `XADD MAXLEN`.
-
-Run rate-limits/idempotency and streams on **separate logical DBs** when
-sharing a Redis instance, so an unbounded stream cannot crowd out rate-limit
-state.
+For [event streams](redis_streams_agent_backlog.md), check retention, trimming
+and failed appends. With `noeviction`, writes may fail at the memory limit.
+Monitor these failures alongside backlog size and consumer progress.
 
 ## 6. Observability
 
-Each module emits the following Prometheus metrics (see `GET /metrics`):
-
-- `plug_*_redis_url_configured` — gauge: 1 when a URL is set
-- `plug_*_redis_active` / `plug_*_redis_store_active` — gauge: 1 when the
-  client is healthy
-- `plug_*_redis_connection_events_total` — counter
-- `plug_*_redis_fallback_events_total` — counter (Redis unavailable, fell back
-  to in-memory)
-- `plug_*_redis_circuit_open` / `plug_*_redis_circuit_opened_total` — circuit
-  breaker state for the rate-limit modules
-- `plug_redis_*_command_duration_ms_bucket` (sprint 2) — per-command latency
-  histogram
-
-Alert on `fallback_events_total` rate or sustained `circuit_open == 1`.
+Check `GET /api/v1/health/redis` alongside the [Redis dashboard](../grafana/redis_dashboard.json)
+and [metrics guide](../observability/observability.md). Distinguish a disabled
+module from a disconnected client, open circuit or local fallback.
 
 ## 7. Resilience defaults
 

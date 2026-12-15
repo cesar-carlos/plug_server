@@ -1,42 +1,63 @@
 # plug_server
 
-API backend em TypeScript com Express e Socket.IO.
+O hub conecta aplicações ao `plug_agente` por REST e Socket.IO. O agente abre a
+conexão em `/agents` e executa os comandos localmente. O servidor autentica as
+partes, verifica o acesso e encaminha as mensagens JSON-RPC.
 
-O **consumer** pode enviar comandos ao `plug_agente` por **dois canais**: **REST**
-(`POST /api/v1/agents/commands`) ou **Socket.IO** no namespace `/consumers`
-(`agents:command`, relay `relay:*`, etc.). O mesmo JSON-RPC é aceite nos dois;
-o REST **não** expõe streaming progressivo (o hub agrega o resultado num único
-JSON). Para chunks em tempo real e backpressure, usar Socket. O **agente**
-liga-se sempre ao hub em `/agents`. Resumo e tabela em
-[docs/PROJECT_OVERVIEW.md](./docs/PROJECT_OVERVIEW.md) (*Canais de comunicacao*).
+[Índice da documentação](docs/README.md) · [Arquitetura e canais](docs/PROJECT_OVERVIEW.md) · [Histórico](CHANGELOG.md) · [Regras do projeto](AGENTS.md)
 
-## Stack
+## Executar localmente
 
-- Node.js 24 + TypeScript
-- Express (REST)
-- Socket.IO (tempo real)
-- Zod (validacao)
-- JWT access + refresh token rotation; contas `blocked`, bloqueio admin, `PATCH /auth/me` (celular) e métricas em [docs/api/user_status.md](./docs/api/user_status.md)
-- Vitest + Supertest
+Use Node.js **24.21.0**, versão de [`.nvmrc`](.nvmrc) usada pela CI, npm e
+um PostgreSQL de desenvolvimento. Execute os comandos na raiz do projeto.
 
-## Documentacao e historico
+1. Copie [`.env.example`](.env.example) para `.env` se o arquivo ainda não existir.
+   No PowerShell, use `if (!(Test-Path .env)) { Copy-Item .env.example .env }`.
+2. Confira `DATABASE_URL` antes de aplicar migrações. Aponte para um banco local
+   exclusivo do projeto. Defina segredos distintos para `JWT_ACCESS_SECRET` e
+   `JWT_REFRESH_SECRET`. Para desenvolver sem enviar e-mails, configure
+   `CONTAINER_EMAIL_SENDER_MODE=noop`. Veja o [guia de configuração](docs/configuration.md).
+3. Com o PostgreSQL disponível, instale as dependências, gere o cliente Prisma,
+   aplique as migrações existentes e inicie o servidor.
 
-- [Índice da documentação](docs/README.md) — contratos, configuração, operação e integração com o agente.
-- [Visão geral](docs/PROJECT_OVERVIEW.md) — papéis, canais e arquitetura.
-- [Histórico de alterações](CHANGELOG.md).
-- [Regras do projeto](AGENTS.md) — entrada para as regras em `.cursor/rules`.
+```sh
+npm ci
+npm run db:generate
+npm run db:migrate:deploy
+npm run dev
+```
 
-## Scripts
+Com `PORT=3000`, abra [health/live](http://localhost:3000/api/v1/health/live)
+para verificar o processo e [health/ready](http://localhost:3000/api/v1/health/ready)
+para conferir se pode receber tráfego. Se a segunda rota retornar `503`,
+verifique os diagnósticos da resposta, a conexão e `npm run db:migrate:status`.
 
-- `npm run dev` - desenvolvimento
-- `npm run typecheck` - checagem de tipos
-- `npm run lint` - lint
-- `npm run contract:generate` / `contract:check` - gera e confere o contrato REST consumido pelo MCP; o check protege rotas/status, requests e respostas contra remoção ou estreitamento silencioso
-- `npm run release:check` - gate local: formato, lint, tipos, contrato, testes e build
-- `npm run test` - testes (unit/integration/contract; e2e excluídos)
-- `npm run test:access-flow` - regressão focada no fluxo cliente→agente (pedido, inbox owner, rotas `/client-access/*`, unitário do serviço); útil antes de deploy ou após alterações nessa área
-- `npm run test:e2e` - Vitest e2e (HTTP + Socket.IO), só local. Com `E2E_TESTS_ENABLED=true` no `.env` e `DATABASE_URL` acessível (ver `.env.example`); se estiver desligado, termina com exit 0 sem correr a suíte. Não há workflow E2E no GitHub Actions.
-- `npm run build` - build de producao
+## Integrar uma aplicação
+
+| Necessidade | Ponto de entrada |
+| --- | --- |
+| Solicitar e aprovar acesso ao agente | [Regras de User, Client e Agent](docs/api/client_agent_business_rules.md) |
+| Receber o resultado em um único JSON | [POST /api/v1/agents/commands](docs/api/api_rest_bridge.md) |
+| Consumir resultados em partes e controlar o ritmo de leitura | [Relay em /consumers](docs/socket/socket_relay_protocol.md) |
+| Conectar um agente ao hub | [Guia do plug_agente](docs/plug_agente/README.md) |
+
+Com `SWAGGER_ENABLED=true`, consulte o [Swagger UI](http://localhost:3000/docs/)
+ou importe [openapi.json](http://localhost:3000/openapi.json). A rota
+`/docs.json` entrega o mesmo documento. O prefixo da API é `/api/v1`.
+
+## Verificações de desenvolvimento
+
+| Comando | O que verifica |
+| --- | --- |
+| `npm run lint` e `npm run typecheck` | ESLint e tipos TypeScript |
+| `npm test` | Suíte padrão do Vitest, sem E2E |
+| `npm run test:access-flow` | Solicitação, aprovação e consulta de acesso |
+| `npm run contract:check` e `npm run test:contract` | [Contrato REST do MCP](docs/api/api_rest_bridge.md#contrato-versionado-do-plug_mcp) e testes de contrato |
+| `npm run build` | Compilação local para `dist/` |
+
+Para executar `npm run test:e2e`, use um banco isolado em `DATABASE_URL` e
+`E2E_TESTS_ENABLED=true`. Com a opção desativada, o comando pode terminar com
+código zero sem executar a suíte.
 
 ## Revisões, correções e evidências
 
@@ -65,15 +86,20 @@ Revisões sem mudanças podem usar cobertura existente; alterações apenas de
 documentação exigem conferir consistência, referências e formatação, sem
 alegar validação de runtime.
 
-## Application release history
+## Histórico e publicação
 
-Run `npm run changelog:check` to validate package/lock agreement, dated descending
-version entries, status and change notes. `release:check` additionally requires
-`Status: prepared` on the current version and an empty Unreleased section.
-Before release, assign pending changes to the reviewed version and update both
-package files; do not relabel the historical 1.0.0 baseline as a publication.
-Contract versions are independent. This check does not override persona gates.
-The initial baseline was reconstructed from Git; no semantic release tags exist.
+`npm run changelog:check` confere as versões do pacote e do lockfile, as datas,
+a ordem das versões, o status e as notas do [histórico](CHANGELOG.md).
+Antes de publicar, mova as mudanças de `Unreleased` para a versão revisada,
+atualize os dois arquivos de pacote e registre `Status: prepared`.
+A versão 1.0.0 é um registro histórico reconstruído a partir do Git.
+O contrato REST e o perfil do agente têm versões próprias.
+
+`npm run release:check` exige `Unreleased` vazio e verifica a aceitação
+persona-v2 antes de prosseguir para imagens, formatação, lint, tipos,
+contratos, testes e build. **O build Docker de produção e a publicação
+persona-v2 continuam bloqueados** pelo [manifesto](contracts/persona-v2-release.json)
+com `ready: false`. Consulte as [decisões de publicação](docs/README.md#decisões-de-publicação-e-segurança).
 
 ## Client-access e base de dados (produção)
 

@@ -1,29 +1,9 @@
-# Regras de Negocio - User, Agent e Client
+# Regras de acesso de User, Agent e Client
 
-Data: 2026-04-02
-
-Este documento consolida as regras de negocio do modelo com tres entidades:
-`User`, `Agent` e `Client`.
-
-Esta e a fonte canonica para:
-
-- ownership de `Agent` e `Client`
-- aprovacao, revogacao e consulta de acessos
-- autorizacao por principal em HTTP e Socket
-- efeitos de bloqueio e revogacao sobre operacao
-
-Para rotas HTTP, considere `/api/v1` como prefixo canonico. O projeto ainda expõe
-aliases de compatibilidade em `/auth/*` e `/metrics`, mas as rotas listadas aqui
-devem ser lidas sob o prefixo da API. Para payloads e schemas de request/response,
-use o OpenAPI em `GET /docs` e `GET /docs.json`.
-
-Para contratos de transporte e exemplos de payload, ver:
-
-- `docs/api/api_rest_bridge.md`
-- `docs/socket/socket_relay_protocol.md`
-- `docs/socket/socket_client_sdk.md`
-
-Mapa geral da documentacao: `docs/README.md`.
+Este guia define propriedade, aprovação, revogação e autorização em HTTP e
+Socket.IO. Use o prefixo `/api/v1` nas rotas abaixo. Para os formatos de
+mensagem, consulte a [ponte REST e OpenAPI](api_rest_bridge.md#como-ler-este-documento),
+o [relay](../socket/socket_relay_protocol.md) e o [guia do cliente](../socket/socket_client_sdk.md).
 
 ## 0) Resumo executivo do modelo
 

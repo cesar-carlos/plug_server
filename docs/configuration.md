@@ -1,6 +1,29 @@
-﻿# Configuracao
+# Configuração
 
-## Fonte de verdade para defaults
+## Ambiente local e valores padrão
+
+O [guia de instalação](../README.md#executar-localmente) usa o Node indicado em
+[`.nvmrc`](../.nvmrc) e na [CI](../.github/actions/setup-node-project/action.yml).
+O intervalo aceito por [`package.json`](../package.json) é `>=24.18.0 <27`.
+
+Use [`.env.example`](../.env.example) como modelo. Os valores da instância
+são lidos na inicialização e validados em [`env.ts`](../src/shared/config/env.ts).
+Reinicie o processo após alterar o ambiente. Preserve o `.env` local e mantenha
+segredos fora do controle de versão.
+
+| Variável | Comportamento |
+| --- | --- |
+| `NODE_ENV` | Use `development` para execução local e `test` para testes. |
+| `DATABASE_URL` | Obrigatória na validação do ambiente. Verifique o destino antes de executar migrações. |
+| `CONTAINER_PERSISTENCE_MODE` | Em `auto`, usa memória em testes e Prisma nos demais ambientes. |
+| `CONTAINER_EMAIL_SENDER_MODE` | Em `auto`, usa `noop` em testes e SMTP nos demais ambientes. Com `noop`, nenhum e-mail de aprovação é enviado. |
+| `SWAGGER_ENABLED` | O padrão `true` habilita `/docs/`, `/docs.json` e `/openapi.json`. |
+
+Para investigar falhas, consulte [observabilidade](observability/observability.md)
+e [limites e quotas](limits/limites_acesso_e_quotas.md). Volte ao [índice](README.md)
+para os contratos de cada canal.
+
+## Coordenação e sessões
 
 ### Coordenação de preparação e refresh
 
@@ -19,14 +42,6 @@ Snapshots REST de perfil preservam TTL de 30s e removem expirados por índice,
 sem expulsar entradas válidas por um novo teto. O cache local de idempotência
 mantém TTL e expulsão por inserção; o índice evita varrer todo o mapa.
 
-- **Variaveis**: valores por defeito e parsing em [src/shared/config/env.ts](../src/shared/config/env.ts) (Zod `.default()` / `preprocess`).
-- **Exemplo local**: [.env.example](../.env.example) (copiar para `.env`).
-- **Documentacao narrativa**: [REST bridge](api/api_rest_bridge.md), [relay](socket/socket_relay_protocol.md), [performance](performance/performance_hub_agent.md) e [estados de utilizador](api/user_status.md).
-- **Mapa da documentacao**: [docs/README.md](README.md).
-- **Runtime alvo**: Node `24.18.x` (`.nvmrc`, `package.json.engines` e CI).
-
-Evite duplicar numeros em varios sitios sem atualizar `env.ts`; quando duvidar, confira o ficheiro de env ou `.env.example`. As variaveis sao lidas no arranque: qualquer mudanca exige reiniciar a instancia.
-
 ### `HUB_INSTANCE_ID` (opcional)
 
 | Variável          | Defeito   | Notas                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -41,7 +56,6 @@ Evite duplicar numeros em varios sitios sem atualizar `env.ts`; quando duvidar, 
 | `SOCKET_CLIENT_AGENT_PROFILE_RECIPIENT_CACHE_TTL_MS`      | `1000`  | TTL do cache em memória que guarda, por agente, os IDs de clients ativos com acesso aprovado para fan-out de perfil. Mantém o push barato em rajadas de atualização de catálogo sem reter listas por muito tempo.                                                                                                                                                                                                                                                        |
 | `SOCKET_CLIENT_AGENT_PROFILE_RECIPIENT_CACHE_MAX_SIZE`    | `5000`  | Teto de entradas desse cache por processo. Quando enche, a entrada mais antiga é removida, evitando crescimento sem limite em bases com muitos agentes.                                                                                                                                                                                                                                                                                                                  |
 | `SOCKET_CONSUMER_CLIENT_AGENT_ROOM_RECONCILE_INTERVAL_MS` | `30000` | Sweep periódico best-effort que reconcilia rooms `consumer:client-agent:{clientId}:{agentId}` para sockets `/consumers` já ligados. Fecha a lacuna entre aprovação/revogação e membership real quando um join/leave ao vivo falha ou quando uma réplica perde timing. `0` desativa.                                                                                                                                                                                      |
-
 | `SOCKET_CONSUMER_CLIENT_AGENT_ROOM_RECONCILE_CONCURRENCY` | `8` | Limite de concorrência por tick para leituras `listApprovedAgentIds(...)` e ajustes de room. Evita rajadas de banco em bases com muitos clients ligados. |
 | `SOCKET_CONSUMER_CLIENT_AGENT_ROOM_RECONCILE_MAX_CLIENTS_PER_TICK` | `200` | Orçamento de `clientId`s processados por tick. Excedente fica para o tick seguinte, com cursor rotativo estável. |
 | `SOCKET_CONSUMER_CLIENT_AGENT_ROOM_RECONCILE_START_JITTER_MS` | `1000` | Jitter aleatório aplicado só ao primeiro tick do processo, para evitar sweeps sincronizados entre réplicas após restart. |
@@ -163,29 +177,22 @@ Definir explicitamente a variável no `.env` / plataforma ignora estes ramos.
 | `SOCKET_AGENT_ACK_TIMEOUT_MS`                     | `1000`                                           | Janela para aguardar ACK antes de reenviar o mesmo frame elegível.                                                                                                                                                                                                                                                                                           |
 | `SOCKET_AGENT_ACK_MAX_RETRIES`                    | `1`                                              | Número máximo de reenvios por falta de ACK. `0` desativa o retry mesmo com a flag ligada.                                                                                                                                                                                                                                                                    |
 
-### `SOCKET_CONNECTION_READY_COMPAT_MODE` (opcional)
+### Compatibilidade de saída Socket.IO
 
-Migração do wire format de `connection:ready` nos namespaces `/agents` e `/consumers` (plain JSON legado → `PayloadFrame`).
+O padrão é `payload_frame` para os três grupos. O prazo de migração de
+30/09/2026 passou. Os modos legados `raw_json` continuam disponíveis fora
+de produção com aviso no arranque. Em `NODE_ENV=production`, qualquer um
+desses modos impede a inicialização. As opções são independentes.
 
-| Variável                              | Defeito         | Notas                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ------------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SOCKET_CONNECTION_READY_COMPAT_MODE` | `payload_frame` | Formato **outbound** de `connection:ready`. `payload_frame` (defeito) usa `PayloadFrame`; `raw_json` restaura plain JSON legado **apenas na saída**. Remoção prevista `2026-09-30` (`warnIfConnectionReadyLegacyCompatExpired` no arranque). Em `NODE_ENV=production`, o bootstrap **aborta** se a flag estiver em `raw_json` (mesmo padrão que `SOCKET_AUTH_REQUIRED`). Ver `docs/socket/socket_client_sdk.md`. |
+| Variável | Eventos de saída |
+| --- | --- |
+| `SOCKET_CONNECTION_READY_COMPAT_MODE` | `connection:ready` |
+| `SOCKET_AGENTS_COMMAND_COMPAT_MODE` | `agents:command_response` e `agents:command_stream_*` |
+| `SOCKET_AGENTS_STREAM_PULL_COMPAT_MODE` | `agents:stream_pull_response` |
 
-### `SOCKET_AGENTS_COMMAND_COMPAT_MODE` (opcional)
-
-Migração do wire format de `agents:command` no namespace `/consumers` (plain JSON legado → `PayloadFrame`).
-
-| Variável                            | Defeito         | Notas                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| ----------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SOCKET_AGENTS_COMMAND_COMPAT_MODE` | `payload_frame` | Formato **outbound** de `agents:command_response` e `agents:command_stream_`. `payload_frame` (defeito) usa `PayloadFrame`; `raw_json` restaura plain JSON legado **apenas na saída**. Inbound `agents:command` aceita plain JSON e `PayloadFrame` durante a transição. Remoção prevista `2026-09-30` (`warnIfAgentsCommandLegacyCompatExpired` no arranque). Em `NODE_ENV=production`, o bootstrap **aborta** se a flag estiver em `raw_json`. Ver `agentsCommandWireMigration` em `src/shared/constants/agent_bridge_parity.ts`. |
-
-### `SOCKET_AGENTS_STREAM_PULL_COMPAT_MODE` (opcional)
-
-Migração do wire format de `agents:stream_pull` no namespace `/consumers` (plain JSON legado → `PayloadFrame` hot-path).
-
-| Variável                                | Defeito         | Notas                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| --------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `SOCKET_AGENTS_STREAM_PULL_COMPAT_MODE` | `payload_frame` | Formato **outbound** de `agents:stream_pull_response`. `payload_frame` (defeito) usa `PayloadFrame` via hot-path encode; `raw_json` restaura plain JSON legado **apenas na saída**. Inbound `agents:stream_pull` aceita plain JSON e `PayloadFrame` durante a transição. Env **independente** de `SOCKET_AGENTS_COMMAND_COMPAT_MODE`. Remoção prevista `2026-09-30` (`warnIfAgentsStreamPullLegacyCompatExpired` no arranque). Em `NODE_ENV=production`, o bootstrap **aborta** se a flag estiver em `raw_json`. Ver `agentsStreamPullWireMigration` em `src/shared/constants/agent_bridge_parity.ts`. |
+Na entrada, `agents:command` e `agents:stream_pull` aceitam JSON simples e
+`PayloadFrame`. Veja os [exemplos para clientes](socket/socket_client_sdk.md)
+e o [mapeamento do protocolo](../src/shared/constants/agent_bridge_parity.ts).
 
 ## Client thumbnail e password recovery
 
@@ -365,7 +372,7 @@ final usa em `sql.execute params.client_token` no agente; armazenamos por par
 agente, ou nenhum token (`NULL`).
 
 | Endpoint | Comportamento |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| --- | --- |
 | `GET /api/v1/client/me/agents/{agentId}/client-token` | Retorna o token (ou `null`). 403 sem acesso aprovado. |
 | `PUT /api/v1/client/me/agents/{agentId}/client-token` | Body `{ clientToken: string                                        | null }`. String vazia vira `null`. Tamanho ≤ 512. Não cria a linha de acesso. |
 | `GET /api/v1/client/me/agents` e `GET /api/v1/client/me/agents/{agentId}` | Cada agente carrega `hasClientToken: boolean` (sem expor o valor). |
@@ -390,9 +397,11 @@ dedicado se for usado em UI com edição contínua.
 
 **Checklist plug_agente / UI (reconexão):** refresh proativo do access JWT antes do `exp`; em falha de handshake `/agents` com 401, chamar `POST /auth/refresh` e reconectar; ao receber `app:error` com `code: SERVER_SHUTDOWN`, backoff com jitter antes de retentar; tratar `agent:register_error.reason` (`transient_failure` / `rate_limited` vs reconexão forçada) conforme [agent_register_error.ts](../src/presentation/socket/hub/handshake/agent_register_error.ts).
 
+| Recurso | Comportamento | Observações |
+| --- | --- | --- |
 | Cookie `refresh_token` / `client_refresh_token` | `HttpOnly`, `Secure` em prod, `SameSite=Strict`, `Path=/`, `Max-Age` = `JWT_REFRESH_EXPIRES_IN` correspondente | `Max-Age` usa o mesmo env do JWT para evitar cookie órfão após revogação. Logout sempre limpa o cookie; change-password de `User` e `Client` também limpa para refletir invalidação de sessão. |
 | `/metrics` (root e `/api/v1/metrics`) | exige `requireAuthAndActiveAccount` + role `admin` | Restrito a admin. Use `HUB_INSTANCE_ID` para distinguir réplicas em scrape. |
-| `/health/ready` | probe `SELECT 1` no Postgres com timeout `1500 ms` | Retorna `503` + `status: "degraded"` quando o probe falha; `200` caso contrário. Em `NODE_ENV=test` o probe é omitido. `/health/live` continua sempre `200`. |
+| `/api/v1/health/ready` | probe `SELECT 1` no Postgres com timeout `1500 ms` | Retorna `503` + `status: "degraded"` quando o probe falha; `200` caso contrário. Em `NODE_ENV=test` o probe é omitido. `/health/live` continua sempre `200`. |
 | `/uploads` (estático) | `etag: true`, `maxAge: 7d`, `immutable`, `dotfiles: deny`, `fallthrough: false`, `index: false` | Endurece o `express.static` para evitar listagem, dotfiles e relisten ao 404. Ver **Política pública de thumbnails** abaixo. |
 | `express.urlencoded` | `extended: false` | Usa o parser `querystring` nativo; só os formulários HTML de aprovação dependem dele e carregam `{ token, reason? }`. |
 | Upload de thumbnail | multer + validação magic-bytes via `sharp().metadata()` | Allowlist: `image/png`, `image/jpeg`, `image/webp`, `image/gif`. `MulterError` (size limit e afins) é convertido para `400 BAD_REQUEST`, não `500`. |
@@ -471,25 +480,19 @@ Requer `SOCKET_IO_REDIS_ADAPTER_URL`. As variaveis abaixo ajustam o adapter e o 
 | `SOCKET_IO_REDIS_ADAPTER_RECONNECT_BASE_MS`                    | `1000`      | Backoff exponencial apos falha runtime (primeira tentativa).               |
 | `SOCKET_IO_REDIS_ADAPTER_RECONNECT_MAX_MS`                     | `30000`     | Teto do backoff de reconnect do hub.                                       |
 
-### Redis envs — convencao de "vazio = desligado"
+### Conexões Redis e comportamento sem URL
 
-Todos os modulos Redis seguem a mesma convencao: a env de URL vazia faz o
-modulo correr em modo local-only (sem Redis), e nenhuma boot-time error
-e' lancada. Quando ha tambem uma flag `_ENABLED`, essa flag domina (mesmo
-com a URL preenchida, `*_ENABLED=false` mantem o modulo desligado).
+Consulte o [mapa de módulos e URLs](../src/infrastructure/redis/README.md#module-purposes)
+e o [guia de segurança](infrastructure/redis_security.md).
 
-> Para guidance de auth/TLS, ACLs, eviction policies e network isolation, ver
-> [docs/infrastructure/redis_security.md](infrastructure/redis_security.md). Para a arquitetura interna dos
-> 5 modulos Redis e factories ver
-> [src/infrastructure/redis/README.md](../src/infrastructure/redis/README.md).
-
-| Modulo                           | URL env                                   | Flag opcional `_ENABLED`           | Default operacional                |
-| -------------------------------- | ----------------------------------------- | ---------------------------------- | ---------------------------------- |
-| Adapter Socket.IO (rooms/pubsub) | `SOCKET_IO_REDIS_ADAPTER_URL`             | -                                  | Vazio = adapter em memoria         |
-| Rate-limit Socket                | `SOCKET_RATE_LIMIT_REDIS_URL`             | -                                  | Vazio = limites por processo       |
-| Rate-limit REST                  | `REST_RATE_LIMIT_REDIS_URL`               | -                                  | Vazio = store memoria por processo |
-| Idempotency `client:custom.*`    | `REST_SOCKET_EVENT_IDEMPOTENCY_REDIS_URL` | -                                  | Vazio = idempotency local          |
-| Agent event stream (backlog)     | `AGENT_EVENT_STREAM_REDIS_URL`            | `AGENT_EVENT_STREAM_ENABLED=false` | Default off (opt-in)               |
+- Sem URL própria, os limitadores REST e Socket e a idempotência usam estado
+  local por processo. O adaptador Socket.IO usa memória sem URL configurada.
+- A presença usa `AGENT_HUB_PRESENCE_REDIS_URL` ou, se vazia,
+  `SOCKET_IO_REDIS_ADAPTER_URL`. Confira também `HUB_INSTANCE_ID`.
+- O [backlog de eventos](infrastructure/redis_streams_agent_backlog.md) depende de
+  `AGENT_EVENT_STREAM_ENABLED` e de `AGENT_EVENT_STREAM_REDIS_URL`.
+- A leitura opcional de idempotência tem endereço separado em
+  `REST_SOCKET_EVENT_IDEMPOTENCY_REDIS_READ_URL`.
 
 Tuning compartilhado (todos os modulos exceto o adapter Socket.IO, que tem
 suas proprias envs `SOCKET_IO_REDIS_ADAPTER_*`):
@@ -499,17 +502,11 @@ suas proprias envs `SOCKET_IO_REDIS_ADAPTER_*`):
 | `REDIS_DEFAULT_CONNECT_TIMEOUT_MS` | `5000`  | `socket.connectTimeout` para todos os clientes nao-adapter.                                                                                              |
 | `REDIS_DEFAULT_RECONNECT_BASE_MS`  | `200`   | Base do backoff exponencial capped.                                                                                                                      |
 | `REDIS_DEFAULT_RECONNECT_MAX_MS`   | `5000`  | Teto do backoff.                                                                                                                                         |
-| `STRICT_REDIS_AUTH`                | `false` | Quando `true` + `NODE_ENV=production`, recusa boot se algum `*_REDIS_URL` usar `redis://` sem senha (use `rediss://` ou `redis://default:<pwd>@host`).   |
-| `REDIS_TENANT_ID`                  | vazio   | Multi-tenancy hard via prefixo `{plug}:<tenant>` em todos os 5 modulos. Match `^[A-Za-z0-9_-]{1,32}$`. Ver [ADR-0006](adrs/0006-redis-multi-tenancy.md). |
+| `STRICT_REDIS_AUTH` | `false` | Em produção, verifica as URLs listadas no [guia de segurança](infrastructure/redis_security.md). |
+| `REDIS_TENANT_ID`                  | vazio   | Prefixo de chaves por tenant (`{plug}:<tenant>`). Match `^[A-Za-z0-9_-]{1,32}$`. Ver [ADR-0006](adrs/0006-redis-multi-tenancy.md). |
 | `REDIS_OTEL_SPANS_ENABLED`         | `false` | Spans OTel `redis.<module>.<op>` para comandos hot-path. Requer `OTEL_TRACES_ENABLED=true`.                                                              |
 
-> **Sprint P3.1**: o boot dos 4 modulos Redis nao-adapter (`socket_rate_limit`,
-> `rest_rate_limit`, `client_socket_event_idempotency`, `agent_event_stream`)
-> roda em paralelo via `Promise.all`. Em ambientes degradados onde uma URL
-> esta unreachable, o tempo total de boot passa de `Σ(initᵢ)` para
-> `max(initᵢ)`. O adapter Socket.IO continua sequencial porque depende do
-> `io` instance criado em `createSocketServer`. Ver
-> [docs/adrs/0007-parallel-redis-init.md](adrs/0007-parallel-redis-init.md).
+Histórico da inicialização paralela em [docs/adrs/0007-parallel-redis-init.md](adrs/0007-parallel-redis-init.md).
 
 ### Streams backlog (`AGENT_EVENT_STREAM_*`)
 
@@ -543,67 +540,22 @@ a fan-out (`MULTI/EXEC` — Sprint P1).
 | `REST_SOCKET_EVENT_IDEMPOTENCY_REDIS_WAIT_MS`         | `750`   | Wait maximo apos perder o lock antes de devolver `503`.                         |
 | `REST_SOCKET_EVENT_IDEMPOTENCY_REDIS_LOCK_RENEWAL_MS` | `0`     | `0` = sem watchdog. >0 = renova lock a cada N ms (recomendado `LOCK_TTL_MS/3`). |
 
-## Generous profile — perfil de capacidade
+## Dimensionamento de capacidade
 
-O perfil "generous" prioriza throughput maximo aceitando custos previsiveis de
-RAM/CPU/conexoes. Aplicado no `.env` local por default; defaults do schema
-em [env.ts](../src/shared/config/env.ts) ficam intencionalmente conservadores
-para single-replica / dev. Trade-offs documentados em
-[CHANGELOG.md](../CHANGELOG.md) (entrada `Generous profile`).
+O perfil de alta capacidade descrito no [histórico](../CHANGELOG.md#performance-generous-profile--onda-ab-capacity-headroom)
+registra uma configuração específica. Consulte o [schema de ambiente](../src/shared/config/env.ts)
+para os padrões e confirme os valores efetivos de cada instância antes de ajustar a carga.
 
-| Area                                | Generous (`.env` ativo)               | Default schema (`env.ts`)      | Por que                                                                             |
-| ----------------------------------- | ------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------- |
-| Postgres pool (no `DATABASE_URL`)   | `connection_limit=40&pool_timeout=45` | `15` / `20`                    | 256 inflight relay + 256 REST + 512 async/socket + audit batches concorrem.         |
-| Queue waits relay/REST agent        | `2000` ms                             | `200` ms                       | Bursts esperam 2 s antes do `503`; reduz amplificacao de retries.                   |
-| Outbound overload shedding          | `BACKLOG=0`, `P95_MS=0` (off)         | `BACKLOG=200`, `P95_MS=250`    | Buffers (16 MiB / 256 MiB) e queue caps ja absorvem; shedding antecipava rejeicoes. |
-| Per-conversation pending requests   | `256`                                 | `32`                           | Alinha com `_PER_CONSUMER=1024`.                                                    |
-| Per-consumer max inflight (socket)  | `512`                                 | `32`                           | ~60 agentes em paralelo por consumer.                                               |
-| Custom publish max inflight         | `512`                                 | `128`                          | Empata com `_CONSUMER_MAX_INFLIGHT_PER_SOCKET`.                                     |
-| JWT verify cache                    | `120s` TTL, `20000` entries           | `30s`, `2000`                  | HMAC-SHA512 caro; revalidacao do `exp` em hit garante seguranca.                    |
-| Profile sync concurrency            | `32`                                  | `8`                            | Reconnect storm de ~60 agentes converge mais rapido.                                |
-| Audit batch / queue                 | `192` / `200000`                      | `1` / `50000` (env.ts default) | Menos round-trips Prisma; queue absorve stalls.                                     |
-| Email outbox poll / batch / workers | `1000` ms / `100` rows / `8`          | `3000` / `25` / `4`            | Drena bursts de aprovacao mais rapido.                                              |
-| Profile recipients cache            | `30s` TTL, `15000` entries            | `15s`, `2500`                  | Reduz pressao DB; bounded por revoke (TTL).                                         |
-| Self profile rate limit             | `0` (unlimited)                       | `20` / minuto                  | Self-service nao precisa de proteao acima da auth.                                  |
-| Swagger em prod                     | `false`                               | `true`                         | Construir spec on-demand consome CPU; habilitar so em staging/dev.                  |
-| HTTP RED histogram buckets (s)      | `[…, 5, 10, 15, 30]`                  | `[…, 5, 10]`                   | Tail latency relay (timeout 15 s) cabe em bucket nomeado.                           |
-| Stream batch_size buckets           | `[…, 1000, 2000, 5000]`               | `[…, 1000]`                    | Cobre fan-out de rooms grandes apos P1 pipelined.                                   |
+| Sinal | O que verificar |
+| --- | --- |
+| Esperas na fila do agente | Compare o tempo de execução do agente e a espera por vaga. Acompanhe `plug_socket_relay_dispatch_queue_wait_timeout_rejected_total`. |
+| Publicações competindo com comandos | Por padrão, `SOCKET_CUSTOM_EVENT_PUBLISH_MAX_INFLIGHT_PER_SOCKET=0` compartilha o limite do consumidor. Um valor positivo cria um contador separado. |
+| Pressão no PostgreSQL | Verifique conexões, espera pelo pool, lotes de auditoria e concorrência do outbox. |
+| Memória em crescimento | Compare buffers, conversas pendentes e ocupação dos caches após o fim da carga. |
 
-### Como rebaixar para um perfil conservador
-
-Para single-replica / staging onde memoria e conexoes Postgres sao escassas,
-sobrescreva no `.env`:
-
-```bash
-# Postgres
-DATABASE_URL="...?connection_limit=15&pool_timeout=20"
-
-# Queue / overload
-SOCKET_RELAY_AGENT_QUEUE_WAIT_MS=200
-SOCKET_REST_AGENT_QUEUE_WAIT_MS=200
-SOCKET_RELAY_OUTBOUND_OVERLOAD_BACKLOG=200
-SOCKET_RELAY_OUTBOUND_OVERLOAD_P95_MS=250
-
-# Inflight
-SOCKET_CONSUMER_MAX_INFLIGHT_PER_SOCKET=32
-SOCKET_CUSTOM_EVENT_PUBLISH_MAX_INFLIGHT_PER_SOCKET=128
-SOCKET_RELAY_MAX_PENDING_REQUESTS_PER_CONVERSATION=32
-
-# Caches / batches
-JWT_VERIFY_CACHE_TTL_MS=30000
-JWT_VERIFY_CACHE_MAX_SIZE=2000
-SOCKET_AUDIT_BATCH_MAX=64
-SOCKET_AGENT_PROFILE_SYNC_MAX_CONCURRENT=8
-REGISTRATION_EMAIL_OUTBOX_WORKER_CONCURRENCY=4
-```
-
-### Sinais para revisitar o perfil generoso
-
-- `prisma_pool_timeout_total` cresce sustentadamente — subir `connection_limit` ou `max_connections` do Postgres.
-- `plug_socket_relay_dispatch_queue_wait_timeout_rejected_total` > 0 com `_QUEUE_WAIT_MS=2000` — capacidade real do agente esgotada (nao adianta abrir mais).
-- `plug_socket_audit_drops_total` > 0 com `MAX_QUEUE=200000` — Postgres muito atras; investigar locks/IO antes de abrir mais.
-- `plug_jwt_verify_cache_evictions_total` cresce — subir `MAX_SIZE` para reduzir thrashing.
-- `process_resident_memory_bytes` proximo do limite do container — recuar caches.
+Use o [guia de desempenho](performance/performance_hub_agent.md) e os
+[testes de carga](performance/load_testing.md) para comparar a configuração
+anterior com a proposta sob as mesmas condições.
 
 ## Rollout de indices grandes
 

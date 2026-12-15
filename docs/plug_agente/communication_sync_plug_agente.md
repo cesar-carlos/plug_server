@@ -1,4 +1,4 @@
-﻿# Sincronizacao com `plug_agente`
+# Sincronizacao com `plug_agente`
 
 ## Objetivo
 
@@ -34,28 +34,22 @@ principais:
 - `../plug_agente/docs/communication/openrpc.json`
 - `../plug_agente/docs/communication/schemas/`
 
-Validação automatizada no hub: `npm run test:contract`. Em gates entre projetos,
-defina `REQUIRE_PLUG_AGENTE_CONTRACT=true`; ausência do checkout deve falhar,
-não ser interpretada como paridade comprovada.
+## Validação cruzada
 
-## Documentos canonicos no `plug_server`
+O [resolvedor do contrato](../../tests/helpers/plug_agente_contract.ts) procura
+`docs/communication/openrpc.json` na raiz indicada por `PLUG_AGENTE_ROOT`,
+no projeto irmão e no caminho local de desenvolvimento, nessa ordem.
+Sem checkout, a suíte opcional pode ser ignorada. Para exigir o contrato em
+uma sessão de validação, use, por exemplo, Bash na raiz do hub.
 
-- `docs/api/api_rest_bridge.md`
-- `docs/socket/socket_relay_protocol.md`
-- `docs/socket/socket_client_sdk.md`
-- `docs/configuration.md`
-- `docs/performance/performance_hub_agent.md`
-- [esta pasta](./) — orientacoes especificas para o
-  time do agente: o que muda (ou nao muda) no agente para cada melhoria
-  do hub, **mais** roadmap proativo de melhorias cross-repo. Use como
-  porta de entrada quando uma mudanca no contrato afetar o
-  `plug_agente`.
+```bash
+PLUG_AGENTE_ROOT=../plug_agente REQUIRE_PLUG_AGENTE_CONTRACT=true npm run test:contract
+```
 
-Regras de negocio de ownership de `Agent`, acesso de `Client` e aprovacao por
-owner nao sao mantidas neste resumo de sincronizacao; a fonte canonica para esse
-tema e `docs/api/client_agent_business_rules.md`.
-
-Historico detalhado de mudancas: `CHANGELOG.md`.
+Confira as revisões dos dois repositórios e os testes efetivamente executados.
+A suíte cobre OpenRPC, schemas e exemplos. A [integração nativa](../performance/e2e_benchmark_hub_agent.md)
+e os [critérios de publicação](../../contracts/persona-v2-release.json) têm escopos próprios.
+Consulte o [índice de integração](README.md) para os guias de cada transporte.
 
 ## Versao do profile
 
@@ -65,7 +59,11 @@ O hub anuncia `extensions.plugProfile = "plug-jsonrpc-profile/2.11.2"` em
 OpenRPC `info.version` do `plug_agente`. A versão anunciada não comprova,
 isoladamente, cobertura completa de integração ou homologação.
 
-## Alinhamento atual
+## Contratos e evidências por revisão
+
+O [contrato REST do MCP](../api/api_rest_bridge.md#contrato-versionado-do-plug_mcp)
+e o perfil OpenRPC evoluem separadamente. As referências abaixo registram
+a versão e os testes disponíveis na data de cada revisão.
 
 Revisão documental de 30/10/2026: OpenRPC do checkout irmão permanece em
 **2.11.2**. Os 156 testes de contrato do hub passaram com
@@ -126,7 +124,9 @@ Gates de desempenho, publicação e aceitação coordenada permanecem independen
 | Pull capability-aware (`recommendedStreamPullWindowSize`, `maxStreamPullWindowSize`) | publicado pelo hub; clamp final usa teto global do hub e menor teto do agente | `docs/socket/socket_relay_protocol.md`, `docs/api/api_rest_bridge.md` |
 | `execution_mode`, `preserve_sql`, `prefer_db_streaming`, `effective_max_rows` | alinhado | `docs/api/api_rest_bridge.md` |
 | `sql.cancel` (streaming, materializado, batch e fila; token da mesma credencial; mismatch `-32002` / `cancel_token_mismatch`) | alinhado (2026-09-26) | `docs/api/api_rest_bridge.md`; hub aceita `client_token` / `clientToken` / `auth` em `sql.cancel` e encaminha |
-| `agent.action.*` and faithful I/O | Implemented; planned development acceptance complete, default-off | run/validateRun accept trigger_id and negotiated io; see [integration reference](remote_action_io_specification.md). |
+| `agent.action.*` e I/O fiel | Homologação desativada por padrão | [Execução e fluxo de bytes](remote_action_io_specification.md) |
+| `agent.action.listAvailable` | Exige I/O e catálogo v1 | [Paginação e negociação](../api/api_rest_bridge.md#agentactionlistavailable) |
+| `sql.operation.*` | Exige `sqlOperations` v1 na sessão pronta | [Reconciliação sem reenvio por ACK](../api/api_rest_bridge.md#persona-v2-sql-operation-contract-in-progress) |
 | `sql.bulkInsert` (perfil 2.10; chunked `executeDirect` atomico) | alinhado | falha parallel/BCP pode deixar escrita parcial — `docs/api/api_rest_bridge.md`, `docs/socket/socket_relay_protocol.md`, `docs/performance/load_testing.md` |
 | Promocao de `SELECT` materializado para chunks | alinhado (nota) | sem paginacao/cursor/`multi_result`, o agente pode abrir stream acima do menor entre 512 KiB e 1/4 de `max_decoded_payload_bytes`; REST continua a materializar |
 | `-32013` `outbound_response_capacity_exceeded` | pass-through | agente segura resposta ja aceita quando o hub esta lento; o hub nao reescreve o comando |
@@ -153,15 +153,6 @@ Gates de desempenho, publicação e aceitação coordenada permanecem independen
 | Gate defensivo `meta.agent_phases` no relay (hub strip quando `agentPhaseTimings` nao negociado) | alinhado hub-only (2026-07-07) | [ADR 0012](../adrs/0012-agent-phase-timings.md), `relay_route_response_forwarder.ts` — **sem mudanca no agente** |
 | Erro sintetico `BRIDGE_OUTBOUND_PROCESSING_FAILED` em falha do job outbound relay | alinhado hub-only (2026-07-07) | `docs/socket/socket_relay_protocol.md` — consumer recebe `relay:rpc.response` com `error.data.code` |
 | Metricas relay pós-auditoria (`late_response_after_timeout`, `outbound_job_failure_notified`, `parallel_batch_dispatch_negotiated`) | alinhado hub-only (2026-07-07) | `docs/observability/observability.md`, `docs/performance/performance_hub_agent.md` |
-
-## Fontes inversas (`plug_agente` → hub)
-
-As fontes atuais do agente estão em `../plug_agente/docs/communication/`,
-listadas acima. A antiga pasta `docs/plug_server/` é referência histórica; não
-deve orientar novas implementações. Consulte `readme.md`, o standard, OpenRPC,
-schemas e os guias específicos de I/O e operações SQL.
-
-Espelho hub → agente: [índice de integração](README.md).
 
 ## Diferencas intencionais
 
@@ -191,24 +182,15 @@ Detalhes:
 - `docs/api/api_rest_bridge.md`
 - `docs/studies/scaling_and_roadmap.md`
 
-## Checklist de sincronizacao
+## Checklist de sincronização
 
-Sempre que o `plug_agente` mudar o contrato de comunicacao:
-
-1. Rever `socket_communication_standard.md` e `socketio_client_binary_transport.md`.
-2. Comparar `openrpc.json` com os metodos e versao minima esperada no hub. Para cada **metodo RPC novo ou alterado**, atualizar o hub em conjunto: `src/shared/validators/agent_command.ts` (Zod / `supportedAgentRpcMethods`), `src/presentation/docs/swagger/bridge_schemas.ts` (OpenAPI, incl. `BridgeSingleCommand`), e a documentacao aplicavel (`api_rest_bridge.md`, `socket_relay_protocol.md`, e remissoes em `socket_client_sdk.md` quando a lista de metodos mudar).
-3. Revalidar `schemas/*.json` e exemplos com `npm run test:contract`.
-4. Atualizar os docs normativos do hub, nao este ficheiro primeiro:
-   `api_rest_bridge.md`, `socket_relay_protocol.md`, `socket_client_sdk.md`.
-5. So depois ajustar este resumo, se houver mudanca relevante de alinhamento.
-
-## Quando editar este ficheiro
-
-Edite este documento apenas quando houver:
-
-- novo item alinhado ou nova divergencia intencional
-- mudanca nas fontes canonicas do `plug_agente`
-- alteracao no processo de verificacao
-
-Nao use este ficheiro como changelog detalhado por PR ou por dia. Esse historico
-deve ficar no `CHANGELOG.md` e nos documentos normativos do hub.
+1. Confira o padrão de comunicação, o transporte binário e o OpenRPC no agente.
+2. Compare os métodos com o [validador](../../src/shared/validators/agent_command.ts)
+   e os [schemas OpenAPI](../../src/presentation/docs/swagger/bridge_schemas.ts).
+3. Atualize os [contratos e exemplos afetados](README.md#integração-atual).
+   Quando mudar a superfície pública do MCP, siga o
+   [processo de versionamento](../api/api_rest_bridge.md#contrato-versionado-do-plug_mcp).
+4. Execute a [validação cruzada](#validação-cruzada) e registre revisões,
+   incompatibilidades e cenários pendentes.
+5. Atualize a matriz quando mudar a cobertura de integração. Mantenha o
+   histórico por versão no [changelog](../../CHANGELOG.md).

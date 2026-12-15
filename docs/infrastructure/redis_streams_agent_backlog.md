@@ -170,29 +170,22 @@ Per-recipient-event worst-case memory:
 N active recipient-event subscriptions × MAX_LEN entries × frame_avg_bytes
 ```
 
-Defaults:
-
-- `MAX_LEN = 1000`
-- `frame_avg_bytes ≈ 1 KB` (PayloadFrame envelope + JSON payload)
-- 10 000 active recipient-event subscriptions → `10_000 × 1_000 × 1_024 ≈ 10 GB`
-
-In practice, idle streams expire after 24 h via `PEXPIRE`, so steady-state
-memory tracks active agents instead of total agents. Configure
-`maxmemory-policy=noeviction` for the streams DB so backlog frames are never
-silently dropped — sizing must be enforced via `MAX_LEN`, not eviction.
+For example, 10,000 active recipient-event pairs with 1,000 frames each
+at 1 KiB per frame represent about 10.24 GB of payload before Redis
+overhead. Actual frame sizes vary. Trimming is approximate, and the default
+24-hour TTL is renewed on append.
 
 ## Operational guidance
 
-- **Run streams on a separate logical DB** (`AGENT_EVENT_STREAM_REDIS_URL`)
-  from rate-limits/idempotency. A bursty stream must never crowd out
-  rate-limit state.
+- Review [memory and eviction](redis_security.md#5-memory-and-eviction)
+  before sharing a Redis instance with rate limits or idempotency records.
 - **Monitor `plug_agent_event_stream_dropped_total`**: any non-zero rate
   means malformed entries (bug) or schema drift.
 - **Alert on `plug_agent_event_stream_fallback_events_total` > 0** for more
   than a few minutes in a row.
-- **Cap `MAX_LEN` and `BACKLOG_MAX_ENTRIES` separately**: `MAX_LEN` bounds
-  storage; `BACKLOG_MAX_ENTRIES` bounds the bytes returned by a single
-  `XREAD` (avoids large reconnect payloads).
+- `AGENT_EVENT_STREAM_MAX_LEN` controls approximate stream length.
+  `AGENT_EVENT_STREAM_BACKLOG_MAX_ENTRIES` limits the number of entries
+  returned by a read. Estimate response bytes separately from frame sizes.
 - **Consumer groups need a stable `HUB_INSTANCE_ID`**: a pending frame is first
   resumed by the same replica and is claimed by another only after the
   configured idle period. Clients must still deduplicate by `eventId` because

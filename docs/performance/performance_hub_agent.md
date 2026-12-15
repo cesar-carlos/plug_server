@@ -1,4 +1,4 @@
-﻿# Desempenho: hub (`plug_server`) ↔ `plug_agente`
+# Desempenho: hub (`plug_server`) ↔ `plug_agente`
 
 Guia de otimização e variáveis relevantes. Complementa `docs/api/api_rest_bridge.md` e `docs/socket/socket_relay_protocol.md`. Defaults formais: `docs/configuration.md` (`env.ts`, `.env.example`).
 
@@ -109,7 +109,7 @@ Com `NODE_ENV=production` e variáveis **omitidas**, o hub já aplica: `SOCKET_I
 
 ### SLOs do bench inbound (Fase 0)
 
-O job `npm run test:perf:socket-bridge` mede os handlers inbound em processo,
+O cenário [inbound](../../tests/performance/socket_bridge_bench.test.ts) de `npm run test:perf:socket-bridge` mede os handlers em processo,
 sem JWT, SQL ou rede. Cada amostra unary so termina quando o forward ao consumer
 foi chamado; streams aguardam todos os chunks e o complete. O teste desativa
 a auditoria de alto volume, aquece os cenarios e forca GC entre repeticoes.
@@ -144,12 +144,16 @@ microbenchmark. Atualizar o fixture requer revisao explicita via
 confirmar que o relatorio em `tmp/` e representativo (rodar isolado, sem outras
 cargas no host). O update le o relatorio do Vitest para manter comparavel o
 heap do fixture; o script standalone tem outro custo de memoria.
-O job anexa o JSON e fica separado de `release:check`. Em pull requests so
-corre quando mudam caminhos de socket/perf, e o gate de SLO e informativo
-(comentario no PR) porque o runner do GitHub e ruidoso; em `main` o bench
-continua a falhar o workflow. A matriz `socket-dart-contract` valida schemas,
-codec Dart e um Socket.IO real: no PR usa `v1.8.5` quando os contratos/socket
-mudam; em `main` corre `main` e `v1.8.5`.
+A [CI](../../.github/workflows/ci.yml) guarda os relatórios das rodadas
+pareadas em `tmp/socket-trials/`. A etapa de comentário no PR é opcional.
+O resultado final exige sucesso dos jobs de benchmark quando executados.
+Veja o [histórico de medições](e2e_benchmark_hub_agent.md#histórico-de-medições)
+para o desenho da comparação REST e Socket.
+
+Quando o filtro de mudanças ativa `socket-dart-contract`, a matriz inclui
+`main`, `v1.8.5` e `v1.8.6` do agente. A execução com transporte Dart de
+produção fica na entrada `main`. Essa cobertura automatizada é distinta
+das [dispensas de validação manual](../decisions/2026-10-24-manual-release-validation-waiver.md).
 
 ### Snapshots de auth / agent access (opt-in)
 

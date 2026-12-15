@@ -1,40 +1,6 @@
-﻿# E2E, benchmark e desempenho: hub (`plug_server`) ↔ agente (`plug_agente`)
+# E2E, benchmark e desempenho: hub (`plug_server`) ↔ agente (`plug_agente`)
 
 ## Objetivo
-
-### Comparação de dependências em 2026-12-09
-
-O [controle REST com fontes idênticas](https://github.com/cesar-carlos/plug_server/actions/runs/48373512279)
-registrou p95 de 1,0725 e 1,1553 ms em `catalog_small` nos mesmos fontes, lockfile
-e CPU. Nos oito processos, o throughput da primeira repetição variou de 1.247 a
-1.342 pedidos/s e o da última, de 1.649 a 1.845 pedidos/s. A versão 12 aquece
-essa primeira rota com 2.304 pedidos antes das nove repetições de 256 pedidos.
-O relatório conserva as amostras individuais e o limite de p95 de 5%.
-
-No Socket, a CI alterna três rodadas por revisão em processos novos e salva os
-seis relatórios em `tmp/socket-trials`. A comparação usa a mediana das três
-rodadas. A coleta de heap usa o V8, e o teste verifica que a auditoria simulada
-libera cada evento após a entrega. O limite de crescimento de heap é de 10%.
-
-### Diagnóstico do REST bench (2026-11-23)
-
-A CI `45187700859` reprovou em duas tentativas ao comparar `66b7985` com
-`0da5243`, que diferem somente no CHANGELOG. Os fingerprints de código,
-dependências e harness eram idênticos. A primeira tentativa excedeu p95 em
-`catalog_small` e `etag_poll`; a segunda, somente em `etag_poll`.
-Esses resultados foram preservados e não autorizam ignorar o gate de publicação.
-
-Foi reproduzido trabalho residual do gerador HTTP: 32 respostas concluídas
-deixavam 32 timers de `AbortSignal.timeout(30000)` pendentes. O harness versão 10
-possui o prazo e o cancela em `finally`, inclusive em erro de JSON e cancelamento.
-O prazo de 30 segundos, amostras, repetições, agregação e limites não mudaram.
-O teste de regressão usa HTTP real local e observa os recursos `Timeout` via
-`async_hooks`; cobre também resposta incompleta encerrada pelo prazo.
-
-Isso comprova a correção do acúmulo de timers, não que toda a dispersão anterior
-tenha essa causa. A comparação completa deve ser repetida com o mesmo harness
-nos dois checkouts, preservando todos os resultados; não repetir até obter verde
-nem tratar os testes unitários como medição ponta a ponta.
 
 Este documento alinha **dois níveis** de teste/carga:
 
@@ -71,16 +37,20 @@ Isto **não passa pelo `plug_server`**.
 
 ### Testes e2e no `plug_server` (comunicação com o agente)
 
-Suíte focada no contrato **hub ↔ plug_agente** (sem ODBC real no servidor):
+O [executor E2E](../../scripts/run-e2e.cjs) usa
+[vitest.e2e.config.mjs](../../vitest.e2e.config.mjs) com `fileParallelism: false`.
+Use um banco isolado, defina `E2E_TESTS_ENABLED=true` e execute
+`npm run test:e2e`. Sem essa opção, o comando pode encerrar com código zero
+sem executar a suíte.
 
-- Comando: `npm run test:e2e` (Vitest, `vitest.e2e.config.ts`). **Só corre** com `E2E_TESTS_ENABLED=true` no `.env` (ver `.env.example`); caso contrário termina com exit 0 sem executar testes.
-- Ficheiros: `tests/e2e/flows/plug_agente_communication.e2e.test.ts` (handshake `/agents`, `PayloadFrame`, heartbeat, readiness explícito com `agent:ready`, `POST /api/v1/agents/commands`, `agents:command`, namespace `/` rejeitado); `tests/e2e/flows/plug_agente_multi_command.e2e.test.ts` (JSON-RPC **batch** REST e Socket, **`sql.executeBatch`** REST e **`agents:command`**, **notificações `id: null`** REST **202** e Socket **`agents:command_response`**, batch **misto** REST e Socket); `tests/e2e/flows/plug_agente_live_server.e2e.test.ts` (hub **real** + agente online quando `E2E_LIVE_AGENT_ID` está no `.env` — health, REST `rpc.discover`, `client_token.getPolicy`, `sql.execute` paginado em `Cliente`, socket `agents:command`).
-- Helpers: `tests/e2e/helpers/plug_agente_socket.ts` (`emitAgentRpcResponseWithAck` alinhado com ack do hub), `e2e_hub_fixture.ts`, `auth_tokens.ts`, `consumer_socket.ts`.
-- Config: `vitest.e2e.config.ts` — `fileParallelism: false` (menos carga em DB), `E2E_SILENCE_LOGS` → `logger.info` omitido durante e2e (ver `src/shared/utils/logger.ts`).
+| Cenário | O que é exercitado |
+| --- | --- |
+| [Comunicação](../../tests/e2e/flows/plug_agente_communication.e2e.test.ts) | Agente simulado, autenticação, registro, heartbeat, prontidão e comandos REST e Socket. |
+| [Vários comandos](../../tests/e2e/flows/plug_agente_multi_command.e2e.test.ts) | Lotes JSON-RPC, `sql.executeBatch`, notificações e lotes mistos com agente simulado. |
+| [Servidor e agente reais](../../tests/e2e/flows/plug_agente_live_server.e2e.test.ts) | Cenário opcional com `E2E_LIVE_AGENT_ID`. Confira os demais pré-requisitos do arquivo e use apenas uma instalação de teste. |
 
-O agente real é simulado com `socket.io-client` + `encodePayloadFrame`; valida encaminhamento e envelopes, não a execução SQL no `plug_agente`.
-
----
+Os cenários simulados cobrem transporte e envelopes. Registre separadamente
+os testes que realmente alcançaram o agente e o banco ODBC.
 
 ## Carga com hub no meio (REST ou Socket)
 
@@ -123,8 +93,44 @@ Ferramentas: `autocannon` / `k6` — `docs/performance/load_testing.md`.
 
 ---
 
+## Histórico de medições
+
+### Comparação de dependências em 2026-12-09
+
+O [controle REST com fontes idênticas](https://github.com/cesar-carlos/plug_server/actions/runs/48373512279)
+registrou p95 de 1,0725 e 1,1553 ms em `catalog_small` nos mesmos fontes, lockfile
+e CPU. Nos oito processos, o throughput da primeira repetição variou de 1.247 a
+1.342 pedidos/s e o da última, de 1.649 a 1.845 pedidos/s. A versão 12 aquece
+essa primeira rota com 2.304 pedidos antes das nove repetições de 256 pedidos.
+O relatório conserva as amostras individuais e o limite de p95 de 5%.
+
+No Socket, a CI alterna três rodadas por revisão em processos novos e salva os
+seis relatórios em `tmp/socket-trials`. A comparação usa a mediana das três
+rodadas. A coleta de heap usa o V8, e o teste verifica que a auditoria simulada
+libera cada evento após a entrega. O limite de crescimento de heap é de 10%.
+
+### Diagnóstico do REST bench (2026-11-23)
+
+A CI `45187700859` reprovou em duas tentativas ao comparar `66b7985` com
+`0da5243`, que diferem somente no CHANGELOG. Os fingerprints de código,
+dependências e harness eram idênticos. A primeira tentativa excedeu p95 em
+`catalog_small` e `etag_poll`; a segunda, somente em `etag_poll`.
+Esses resultados foram preservados e não autorizam ignorar o gate de publicação.
+
+Foi reproduzido trabalho residual do gerador HTTP: 32 respostas concluídas
+deixavam 32 timers de `AbortSignal.timeout(30000)` pendentes. O harness versão 10
+possui o prazo e o cancela em `finally`, inclusive em erro de JSON e cancelamento.
+O prazo de 30 segundos, amostras, repetições, agregação e limites não mudaram.
+O teste de regressão usa HTTP real local e observa os recursos `Timeout` via
+`async_hooks`; cobre também resposta incompleta encerrada pelo prazo.
+
+Isso comprova a correção do acúmulo de timers, não que toda a dispersão anterior
+tenha essa causa. A comparação completa deve ser repetida com o mesmo harness
+nos dois checkouts, preservando todos os resultados; não repetir até obter verde
+nem tratar os testes unitários como medição ponta a ponta.
+
 ## Leituras relacionadas
 
-- `docs/performance/load_testing.md`
-- `docs/performance/performance_hub_agent.md`
-- `docs/api/api_rest_bridge.md` — `multi_result`, overload REST, streaming materializado.
+- [Testes de carga e evidências](load_testing.md)
+- [Desempenho e limites do hub](performance_hub_agent.md)
+- [Resultados múltiplos, sobrecarga e streaming materializado](../api/api_rest_bridge.md)

@@ -1,6 +1,16 @@
-# REST Bridge - POST /api/v1/agents/commands
+# Ponte REST — POST /api/v1/agents/commands
 
-Para integração de processos remotos, veja o [fluxo REST completo de I/O fiel](#fluxo-rest-completo-de-io-fiel).
+O hub valida o pedido HTTP, encaminha o comando JSON-RPC ao agente conectado
+em `/agents` e devolve um único JSON. Para receber partes do resultado em
+tempo real, use o [relay Socket.IO](../socket/socket_relay_protocol.md).
+
+| Tarefa | Seções |
+| --- | --- |
+| Enviar o primeiro comando | [Autenticação](#autenticacao), [corpo do pedido](#request-body) e [exemplos](#exemplos-de-request) |
+| Interpretar o retorno | [Resposta HTTP](#response-http) e [erros RPC](#catalogo-de-erros-rpc) |
+| Consultar ações e interagir com processos | [Catálogo](#agentactionlistavailable) e [fluxo de I/O fiel](#fluxo-rest-completo-de-io-fiel) |
+| Reconciliar uma operação SQL | [Operações persona-v2](#persona-v2-sql-operation-contract-in-progress) |
+| Atualizar a integração MCP | [Contrato versionado](#contrato-versionado-do-plug_mcp) |
 
 ## Fluxo REST completo de I/O fiel
 
@@ -230,55 +240,40 @@ ajudar a debugar quando o agente conecta mas nao emite `agent:register` corretam
 
 ## Objetivo
 
-Esta rota e o ponto unico de entrada HTTP para enviar comandos a um agente
-conectado via Socket.IO. O servidor atua como proxy: recebe o request REST,
-valida, empacota em `PayloadFrame`, emite via Socket.IO no namespace `/agents`
-para o agente, aguarda a resposta e devolve ao cliente HTTP.
-
-Este documento e normativo para o contrato REST e para o canal legado
-`agents:*`. Regras de negocio de ownership, aprovacao de `Client`, revogacao,
-conta ativa e autorizacao por principal vivem em
-`docs/api/client_agent_business_rules.md`. Para o mapa geral da documentacao, ver
-`docs/README.md`.
+Este guia cobre a ponte REST e o canal legado `agents:*`. Consulte as
+[regras de acesso](client_agent_business_rules.md) para aprovação, revogação e
+autorização por identidade. O [índice](../README.md) reúne os demais guias.
 
 ## Como ler este documento
 
-Use este arquivo para:
-
-- contrato da rota `POST /api/v1/agents/commands`
-- comportamento do canal legado `agents:*` no consumer
-- exemplos de payload, respostas e erros HTTP/JSON-RPC
-- limites e escolhas especificas do bridge REST
-
-Para a descricao viva de schemas HTTP, exemplos adicionais e rotas vizinhas
-(`GET /api/v1/agents`, `PATCH /api/v1/agents/{agentId}/profile`, catalogo e afins),
-consulte tambem o OpenAPI em `GET /docs` e `GET /docs.json`.
+Com `SWAGGER_ENABLED=true`, use `GET /docs/` para navegar pelas rotas.
+`GET /openapi.json` e `GET /docs.json` retornam o mesmo OpenAPI e o mesmo
+`ETag`. O contrato consumido pelo MCP seleciona operações desse documento.
 
 ### Contrato versionado do plug_mcp
 
-O artefato `contracts/plug-mcp-rest-v2.json` é gerado diretamente por
-`scripts/generate-plug-mcp-contract.ts` a partir do OpenAPI; não duplique schemas
-manualmente. `npm run contract:generate` atualiza o arquivo e
-`npm run contract:check` falha se ele estiver desatualizado ou se uma resposta
-pública perder campo coberto pelo baseline
-`contracts/plug-mcp-rest-v2.compatibility.json`. O artefato 1.15.0 permanece em
-`contracts/plug-mcp-rest-v1.json`. Campos aditivos permanecem
-compatíveis, mas também precisam ser registrados no baseline para não sumirem
-em release posterior; após mudança pública aditiva, rode `npm run contract:baseline`.
-Defina antes uma `PLUG_MCP_CONTRACT_VERSION` com minor maior no mesmo major (por
-exemplo, `2.1.0`); o gerador recusa registrar a adição sem esse incremento.
-Uma remoção só pode atualizar esse baseline com `--accept-breaking` e aumento
-do major de `contractVersion`. O contrato inclui login/refresh, cadastro e
-`client_token`, pedidos de acesso, esta rota, `client_token.getPolicy`,
-`sql.execute`, envelopes de erro/sucesso e `serverTimings`/metadados de execução.
+O [contrato REST 2.2.0](../../contracts/plug-mcp-rest-v2.json) inclui
+`agent.action.listAvailable` na união de comandos. A versão anterior
+[1.15.0](../../contracts/plug-mcp-rest-v1.json) permanece disponível.
+Os números 1.x nas seções de persona-v2 indicam quando cada extensão foi
+introduzida. O [perfil do agente](../../src/shared/constants/agent_transport_contract.ts)
+segue em `plug-jsonrpc-profile/2.11.2`.
 
-Use outros docs para:
+1. Altere os validadores e o OpenAPI na origem. O [gerador](../../scripts/generate-plug-mcp-contract.ts)
+   produz o contrato a partir desses schemas.
+2. Para uma adição pública, incremente a versão minor no gerador. Se usar
+   `PLUG_MCP_CONTRACT_VERSION` durante a revisão, mantenha o valor padrão
+   sincronizado para a CI reproduzir o resultado.
+3. Rode `npm run contract:generate`. Revise as diferenças e, para adições
+   públicas, rode também `npm run contract:baseline` para registrar a nova
+   superfície no [baseline](../../contracts/plug-mcp-rest-v2.compatibility.json).
+4. Execute `npm run contract:check` e `npm run test:contract`. A verificação
+   compara o artefato gerado e detecta mudanças em operações, status,
+   respostas e restrições de entrada.
 
-- `docs/api/client_agent_business_rules.md`: ownership, aprovacao, revogacao e autorizacao
-- `docs/socket/socket_relay_protocol.md`: relay `relay:*`
-- `docs/configuration.md`: defaults e fonte de verdade das variaveis
-- `docs/performance/performance_hub_agent.md`: tuning e operacao sob carga
-- `docs/observability/observability.md`: metricas, traces e alertas
+Remoções e restrições incompatíveis exigem um novo major, revisão explícita
+com `--accept-breaking` e artefatos paralelos. Os scripts atuais selecionam
+`--major=2`. Preserve os arquivos dos majors anteriores.
 
 ### Erros e fases do handshake Socket
 
@@ -330,7 +325,11 @@ vale apenas para o bridge de comandos (`POST /api/v1/agents/commands`).
 | `rpc.discover`                                                       | Sim                           | Sim                            | Sim                                                                                      |
 | `agent.getHealth`                                                    | Sim                           | Sim                            | Sim                                                                                      |
 | `agent.getProfile`                                                   | Sim                           | Sim                            | Sim                                                                                      |
-| `agent.action.*` (`run` / `validateRun` / `cancel` / `getExecution`) | Sim                           | Sim                            | Sim                                                                                      |
+| `agent.action.*` (run, validateRun, cancel, getExecution) | Sim | Sim | Sim |
+| [I/O fiel](#fluxo-rest-completo-de-io-fiel) | Com I/O v1 | Com I/O v1 | Com I/O v1 |
+| [Catálogo de ações](#agentactionlistavailable) | Com I/O e catálogo v1 | Com I/O e catálogo v1 | Com I/O e catálogo v1 |
+| `sql.describeSource` e `sql.describeSchema` | Com capacidade negociada | Com capacidade negociada | Com capacidade negociada |
+| [Operações SQL](#persona-v2-sql-operation-contract-in-progress) | Com `sqlOperations` v1 | Com `sqlOperations` v1 | Com `sqlOperations` v1 |
 | `client_token.getPolicy`                                             | Sim                           | Sim                            | Sim                                                                                      |
 | Batch JSON-RPC (`command: []`)                                       | Sim, ate 32 itens             | Sim, mesmo schema              | Nao no envelope unary; use `relay:rpc.request.batch` (gated)                             |
 | Notification (`id: null`)                                            | Sim                           | Sim                            | Nao, por desenho                                                                         |
@@ -566,6 +565,20 @@ via merge; o bridge adiciona `request_id`, `agent_id`, `timestamp` e `trace_id`.
 
 ## Metodos suportados
 
+### `agent.action.listAvailable`
+
+Consulte o catálogo antes de escolher uma ação. Além dos requisitos de
+[I/O fiel](#fluxo-rest-completo-de-io-fiel), hub e agente precisam anunciar
+`extensions.agentActions.catalogVersion: 1`. Sem o anúncio, a ponte recusa
+o encaminhamento com motivo `not_advertised`.
+
+Em `command.params`, `page_size` aceita de 1 a 50 itens. Omita `cursor` na
+primeira página. Para avançar, envie o `next_cursor` da resposta como
+`cursor` até receber `null`. Cada item de `actions` identifica a ação,
+seus gatilhos e a elegibilidade para I/O (`io_eligible`). A execução ainda
+depende das permissões e da aprovação no agente. Consulte a
+[especificação de I/O](../plug_agente/remote_action_io_specification.md).
+
 ### `sql.execute`
 
 Executa um comando SQL no agente.
@@ -724,10 +737,10 @@ Consulte `getExecution` se possuir `execution_id`; caso contrario reconcilie
 com o historico do agente. Nao presuma ausencia de efeitos nem reenvie
 automaticamente. Recusas anteriores ao dispatch preservam o erro original.
 
-O bridge aceita `agent.action.run`, `agent.action.validateRun`,
-`agent.action.cancel` e `agent.action.getExecution` em REST, `agents:command`
-e relay. O hub valida o shape e repassa. A feature flag
-`enableRemoteAgentActions` e a admissao concreta ficam no agente.
+A tabela abaixo cobre as ações básicas em REST, `agents:command` e relay.
+O hub valida e encaminha o pedido. A configuração `enableRemoteAgentActions`
+e a decisão de executar ficam no agente. Para as extensões, consulte o
+[catálogo](#agentactionlistavailable) e o [fluxo de I/O](#fluxo-rest-completo-de-io-fiel).
 
 `capabilities.extensions.agentActions.supportedTypes` e uma fotografia dos
 adapters elegiveis para remoto (tipicamente `executable`, `script`, `jar`) e

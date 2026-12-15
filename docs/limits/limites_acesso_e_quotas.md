@@ -1,4 +1,4 @@
-﻿# Limites de acesso e quotas
+# Limites de acesso e quotas
 
 Este documento descreve os limites que podem **bloquear ou atrasar** pedidos de utilizadores, clientes Colmeia, agentes `plug_agente` e integrações HTTP/Socket. Inclui os **códigos HTTP**, **envelopes JSON** e **eventos Socket** devolvidos quando o limite é atingido.
 
@@ -27,30 +27,15 @@ flowchart TB
 
 **Convenção na app:** `REST_*_RATE_LIMIT_MAX=0` (ou equivalente Socket) **desliga** aquele limitador — o middleware deixa de contar pedidos.
 
-**Chave de contagem HTTP:** por **IP** (`req.ip`), com `HTTP_TRUST_PROXY=true` atrás de Nginx para usar o IP real do cliente (`X-Forwarded-For`).
+A contagem global usa o IP de origem. Para comandos, o hub também aplica
+um limite por identidade autenticada. Confira as chaves no
+[middleware HTTP](../../src/presentation/http/middlewares/rate_limit.middleware.ts).
 
 **Multi-réplica:** com `REST_RATE_LIMIT_REDIS_URL` / `SOCKET_RATE_LIMIT_REDIS_URL`, os contadores HTTP/Socket partilham estado via Redis. Sem URL, cada processo Node mantém contadores locais.
 
-### Perfil de produção activo (referência `.env`)
-
-Valores abaixo reflectem o servidor actual; confirmar com `grep REST_.*RATE_LIMIT / SOCKET_.*RATE_LIMIT .env` após cada alteração.
-
-| Grupo | Janela | Máximo | Notas |
-| ----- | ------ | ------ | ----- |
-| Global (`REST_GLOBAL_*`) | **2 min** | **2000** / IP | Todos `/api/v1` e `/auth` |
-| Credenciais (`REST_CREDENTIAL_AUTH_*`) | **5 min** | **120** / IP | Login, registo, logout, `client-access/*` (n8n: cachear token) |
-| Refresh (`REST_TOKEN_REFRESH_*`) | **15 min** | **800** / IP | Só rotas `.../refresh` |
-| Comandos (`REST_AGENTS_COMMANDS_*`) | **1 min** | **600** / JWT `sub` | `POST .../agents/commands` + `agents:command` (contador Socket separado) |
-| Password recovery (`REST_CLIENT_PASSWORD_RECOVERY_*`) | **5 min** | **20** / IP | Pedido de recovery |
-| Custom publish | **1 min** | **120** / JWT `sub` | Espelha `REST_SOCKET_EVENT_*`; contador Socket e independente do HTTP |
-| Relay | **10 s** | **8** starts, **64** requests, **1000** credits | Limites por consumer; ver tabela detalhada abaixo |
-| `agent:register` | — | **0** | Limitador por janela desligado por default |
-| `agent:heartbeat` | **1 min** | **240** / socket | Protege liveness, presence Redis e o ACK contra floods |
-| Perfil agente, admin status, client/me/agents, thumbnail | — | **0** | Desligados em produção |
-
-Redis: `REST_RATE_LIMIT_REDIS_URL` e `SOCKET_RATE_LIMIT_REDIS_URL` activos quando configurados (contadores partilhados entre réplicas).
-
----
+Os valores padrão vêm de [env.ts](../../src/shared/config/env.ts).
+O [modelo de ambiente](../../.env.example) pode substituí-los. Confira os
+valores efetivos na instância antes de estimar a capacidade disponível.
 
 ## Respostas HTTP quando um limite é atingido
 
@@ -79,10 +64,13 @@ A mensagem varia por grupo (ex.: credenciais, refresh, comandos de agente). O ca
 | ------ | ----------- |
 | `RateLimit-Limit` | Máximo de pedidos na janela |
 | `RateLimit-Remaining` | Pedidos restantes na janela actual |
-| `RateLimit-Reset` | Timestamp Unix em que a janela reinicia |
+| `RateLimit-Reset` | Segundos restantes até o reinício da janela |
 | `x-request-id` | ID de correlação (se middleware activo) |
 
-**Acção recomendada ao cliente:** aguardar até `RateLimit-Reset` (ou backoff exponencial com jitter) antes de repetir o pedido.
+Aguarde o intervalo indicado antes de uma nova tentativa elegível.
+Se uma mutação já pode ter chegado ao agente, reconcilie o resultado com
+os identificadores originais. Um prazo de espera não autoriza o reenvio.
+Consulte as [regras de reconciliação](../PROJECT_OVERVIEW.md#desconexão-e-reconciliação).
 
 ### 503 — Nginx (`limit_req` / `limit_conn`)
 
@@ -98,11 +86,11 @@ Alguns caminhos devolvem **503** por **fila cheia** ou **agente offline**, não 
 
 | Situação | Exemplo | Código / mensagem |
 | -------- | ------- | ----------------- |
-| Fila REST bridge por agente cheia | `POST /api/v1/agents/commands` lento | 503 upstream (Nginx timeout 60s) ou erro de bridge |
+| Fila REST bridge por agente cheia | `POST /api/v1/agents/commands` lento | Verifique o erro da ponte e a espera na fila |
 | Fan-out Socket excede destinatários | `POST /client/me/socket-events` | `503` com `retry_after_ms` em `error.details` |
 | Agente conhecido mas offline | `agents/commands` | Resposta bridge normalizada (não 429) |
 
-Distinction: **429** = quota de taxa; **503** = indisponibilidade temporária ou borda Nginx.
+Correlacione o `requestId` com os logs do hub e do proxy antes de atribuir a causa.
 
 ### `Retry-After` em comandos de agente
 
@@ -112,24 +100,21 @@ Em `POST /api/v1/agents/commands`, se o **plug_agente** responder JSON-RPC com c
 Retry-After: <segundos>
 ```
 
-Derivado de `error.data.retry_after_ms` ou `error.data.reset_at`. Ver [`docs/api/api_rest_bridge.md`](../api/api_rest_bridge.md) (secção `client_token.getPolicy`).
+Derivado de `error.data.retry_after_ms` ou `error.data.reset_at`. Em `client_token.getPolicy`, o motivo pode ser `client_token_get_policy_rate_limited`. Ver [`docs/api/api_rest_bridge.md`](../api/api_rest_bridge.md) (secção `client_token.getPolicy`).
 
 ---
 
 ## Limites HTTP (aplicação)
 
-Valores **por defeito** vêm de `env.ts` / `.env.example`. A coluna **Produção** reflecte o perfil activo no servidor; confirme sempre o `.env` após restart.
-
-**Política:** a **aplicação** é a autoridade (429 JSON + `RateLimit-*`). O **Nginx** complementa com tectos altos (503 HTML só em abuso ou rajada extrema).
-
 ### Global — todos os pedidos `/api/v1` e `/auth`
 
-| Variável | Default | Produção | Janela | Efeito |
-| -------- | ------- | -------- | ------ | ------ |
-| `REST_GLOBAL_RATE_LIMIT_WINDOW_MS` | 900000 (15 min) | **120000 (2 min)** | Deslizante | Conta **cada** pedido sob `/api/v1/*` e `/auth/*` |
-| `REST_GLOBAL_RATE_LIMIT_MAX` | 300 | **2000** | — | `0` = ilimitado |
+| Variável | Padrão |
+| --- | --- |
+| `REST_GLOBAL_RATE_LIMIT_WINDOW_MS` | 900000 (15 min) |
+| `REST_GLOBAL_RATE_LIMIT_MAX` | 300 por IP |
 
-**Inclui:** listagens de agentes, `client-token`, comandos, health (excepto rotas isentas), etc.
+O [Express](../../src/app.ts) aplica o limite antes de interpretar o JSON
+em `/api/v1` e `/auth`, inclusive nas rotas de saúde sob esse prefixo.
 
 **Resposta:** 429, mensagem `"Too many requests, please try again later."`
 
@@ -137,10 +122,10 @@ Valores **por defeito** vêm de `env.ts` / `.env.example`. A coluna **Produção
 
 Limitador dedicado: `loginRateLimit` (`REST_LOGIN_RATE_LIMIT_*`).
 
-| Variável | Default | Produção |
-| -------- | ------- | -------- |
-| `REST_LOGIN_RATE_LIMIT_WINDOW_MS` | 300000 (5 min) | **300000 (5 min)** |
-| `REST_LOGIN_RATE_LIMIT_MAX` | 200 | **200** |
+| Variável | Padrão |
+| -------- | ------- |
+| `REST_LOGIN_RATE_LIMIT_WINDOW_MS` | 300000 (5 min) |
+| `REST_LOGIN_RATE_LIMIT_MAX` | 200 |
 
 **Rotas afectadas (além do global):**
 
@@ -156,10 +141,10 @@ Limitador dedicado: `loginRateLimit` (`REST_LOGIN_RATE_LIMIT_*`).
 
 Limitador: `credentialAuthRateLimit` (`REST_CREDENTIAL_AUTH_RATE_LIMIT_*`).
 
-| Variável | Default | Produção |
-| -------- | ------- | -------- |
-| `REST_CREDENTIAL_AUTH_RATE_LIMIT_WINDOW_MS` | 900000 (15 min) | **300000 (5 min)** |
-| `REST_CREDENTIAL_AUTH_RATE_LIMIT_MAX` | 25 | **120** |
+| Variável | Padrão |
+| -------- | ------- |
+| `REST_CREDENTIAL_AUTH_RATE_LIMIT_WINDOW_MS` | 900000 (15 min) |
+| `REST_CREDENTIAL_AUTH_RATE_LIMIT_MAX` | 25 |
 
 **Rotas afectadas (além do global):**
 
@@ -171,6 +156,8 @@ Limitador: `credentialAuthRateLimit` (`REST_CREDENTIAL_AUTH_RATE_LIMIT_*`).
 | POST | `/api/v1/client-auth/password-recovery/reset` |
 | GET/POST | `/api/v1/auth/registration/*`, `/api/v1/client-auth/registration/*` |
 | GET/POST | `/api/v1/client-access/*` (review, approve, reject, status) |
+| POST/DELETE | [Delegações](../../src/presentation/http/routes/client_delegation.routes.ts) em `/api/v1/client-auth/persona-delegations`, incluindo verificação e revogação |
+| GET/POST/PUT/DELETE | [PWA e Web Push](../pwa.md) em `/api/v1/client/me/pwa/*` |
 
 **Não inclui:** login (acima) nem `POST .../refresh` (limitador separado abaixo).
 
@@ -182,10 +169,10 @@ Limitador: `credentialAuthRateLimit` (`REST_CREDENTIAL_AUTH_RATE_LIMIT_*`).
 
 Limitador: `tokenRefreshRateLimit` (`REST_TOKEN_REFRESH_RATE_LIMIT_*`).
 
-| Variável | Default | Produção |
-| -------- | ------- | -------- |
-| `REST_TOKEN_REFRESH_RATE_LIMIT_WINDOW_MS` | 900000 (15 min) | 900000 |
-| `REST_TOKEN_REFRESH_RATE_LIMIT_MAX` | 400 | **800** |
+| Variável | Padrão |
+| -------- | ------- |
+| `REST_TOKEN_REFRESH_RATE_LIMIT_WINDOW_MS` | 900000 (15 min) |
+| `REST_TOKEN_REFRESH_RATE_LIMIT_MAX` | 400 |
 
 **Rotas:**
 
@@ -198,24 +185,24 @@ Cenário típico: dezenas de agentes no **mesmo IP** a renovar token após queda
 
 ### Comandos de agente (REST)
 
-| Variável | Default | Produção | Chave |
-| -------- | ------- | -------- | ----- |
-| `REST_AGENTS_COMMANDS_RATE_LIMIT_WINDOW_MS` | 60000 | 60000 | — |
-| `REST_AGENTS_COMMANDS_RATE_LIMIT_MAX` | 100 | **600** | JWT `sub` (utilizador) |
-| `REST_AGENTS_COMMANDS_RATE_LIMIT_IP_MAX` | 0 | **0** | IP (`0` = desligado) |
+| Variável | Padrão | Chave |
+| -------- | ------- | ----- |
+| `REST_AGENTS_COMMANDS_RATE_LIMIT_WINDOW_MS` | 60000 | — |
+| `REST_AGENTS_COMMANDS_RATE_LIMIT_MAX` | 100 | JWT `sub` (utilizador) |
+| `REST_AGENTS_COMMANDS_RATE_LIMIT_IP_MAX` | 0 | IP (`0` = desligado) |
 
 **Rota:** `POST /api/v1/agents/commands`
 
 **Resposta:** 429, `"Too many agent commands, please try again later."`
 
-**Nginx:** `proxy_read_timeout` **180s** nesta rota (evita 503 por timeout de 60s em RPC longos).
+Veja os [timeouts do proxy](#nginx-borda).
 
 ### Perfil de agente (self-service)
 
-| Variável | Default | Produção (exemplo) |
-| -------- | ------- | ------------------ |
-| `REST_AGENTS_SELF_PROFILE_RATE_LIMIT_WINDOW_MS` | 60000 | 60000 |
-| `REST_AGENTS_SELF_PROFILE_RATE_LIMIT_MAX` | 20 | **0** |
+| Variável | Padrão |
+| -------- | ------- |
+| `REST_AGENTS_SELF_PROFILE_RATE_LIMIT_WINDOW_MS` | 60000 |
+| `REST_AGENTS_SELF_PROFILE_RATE_LIMIT_MAX` | 20 |
 
 **Rota:** `PATCH /api/v1/agents/:agentId/profile`
 
@@ -223,10 +210,10 @@ Cenário típico: dezenas de agentes no **mesmo IP** a renovar token após queda
 
 ### Cliente Colmeia — pedido de acesso a agentes
 
-| Variável | Default | Produção (exemplo) |
-| -------- | ------- | ------------------ |
-| `REST_CLIENT_ME_AGENTS_POST_RATE_LIMIT_WINDOW_MS` | 900000 | 900000 |
-| `REST_CLIENT_ME_AGENTS_POST_RATE_LIMIT_MAX` | 60 | **0** |
+| Variável | Padrão |
+| -------- | ------- |
+| `REST_CLIENT_ME_AGENTS_POST_RATE_LIMIT_WINDOW_MS` | 900000 |
+| `REST_CLIENT_ME_AGENTS_POST_RATE_LIMIT_MAX` | 60 |
 
 **Rotas:** `POST /api/v1/client/me/agents`, `POST .../agent-access-requests`
 
@@ -234,10 +221,10 @@ Cenário típico: dezenas de agentes no **mesmo IP** a renovar token após queda
 
 ### Cliente Colmeia — token por agente
 
-| Variável | Default | Produção (exemplo) |
-| -------- | ------- | ------------------ |
-| `REST_CLIENT_ME_AGENT_TOKEN_PUT_RATE_LIMIT_WINDOW_MS` | 900000 | 900000 |
-| `REST_CLIENT_ME_AGENT_TOKEN_PUT_RATE_LIMIT_MAX` | 120 | **0** |
+| Variável | Padrão |
+| -------- | ------- |
+| `REST_CLIENT_ME_AGENT_TOKEN_PUT_RATE_LIMIT_WINDOW_MS` | 900000 |
+| `REST_CLIENT_ME_AGENT_TOKEN_PUT_RATE_LIMIT_MAX` | 120 |
 
 **Rota:** `PUT /api/v1/client/me/agents/{agentId}/client-token`
 
@@ -245,10 +232,10 @@ Cenário típico: dezenas de agentes no **mesmo IP** a renovar token após queda
 
 ### User owner — decisões de client (email)
 
-| Variável | Default | Produção (exemplo) |
-| -------- | ------- | ------------------ |
-| `REST_ME_CLIENT_DECISION_RATE_LIMIT_WINDOW_MS` | 900000 | 900000 |
-| `REST_ME_CLIENT_DECISION_RATE_LIMIT_MAX` | 60 | **0** |
+| Variável | Padrão |
+| -------- | ------- |
+| `REST_ME_CLIENT_DECISION_RATE_LIMIT_WINDOW_MS` | 900000 |
+| `REST_ME_CLIENT_DECISION_RATE_LIMIT_MAX` | 60 |
 
 **Rotas:** `POST /api/v1/me/clients/{clientId}/registration/approve|reject`, `POST /api/v1/me/client-access-requests/{requestId}/approve|reject`
 
@@ -256,10 +243,10 @@ Cenário típico: dezenas de agentes no **mesmo IP** a renovar token após queda
 
 ### Publicação de eventos Socket (REST)
 
-| Variável | Default | Produção (exemplo) |
-| -------- | ------- | ------------------ |
-| `REST_SOCKET_EVENT_RATE_LIMIT_WINDOW_MS` | 60000 | 60000 |
-| `REST_SOCKET_EVENT_RATE_LIMIT_MAX` | 120 | **0** |
+| Variável | Padrão |
+| -------- | ------- |
+| `REST_SOCKET_EVENT_RATE_LIMIT_WINDOW_MS` | 60000 |
+| `REST_SOCKET_EVENT_RATE_LIMIT_MAX` | 120 |
 
 **Rota:** `POST /api/v1/client/me/socket-events`
 
@@ -267,18 +254,18 @@ Cenário típico: dezenas de agentes no **mesmo IP** a renovar token após queda
 
 ### Thumbnail e recuperação de senha (cliente)
 
-| Grupo | Default (janela / max) | Produção (exemplo) |
-| ----- | ---------------------- | ------------------ |
-| `REST_CLIENT_THUMBNAIL_RATE_LIMIT_*` | 60s / 20 | **0** |
-| `REST_CLIENT_PASSWORD_RECOVERY_RATE_LIMIT_*` | 5 min / 10 | **20** |
+| Grupo | Padrão (janela / max) |
+| ----- | ---------------------- |
+| `REST_CLIENT_THUMBNAIL_RATE_LIMIT_*` | 60s / 20 |
+| `REST_CLIENT_PASSWORD_RECOVERY_RATE_LIMIT_*` | 5 min / 10 |
 
 **Respostas:** 429 com mensagens específicas de thumbnail ou password recovery.
 
 ### Admin
 
-| Variável | Default | Produção (exemplo) |
-| -------- | ------- | ------------------ |
-| `REST_ADMIN_USER_STATUS_RATE_LIMIT_*` | 60s / 60 | **0** |
+| Variável | Padrão |
+| -------- | ------- |
+| `REST_ADMIN_USER_STATUS_RATE_LIMIT_*` | 60s / 60 |
 
 **Rota:** `PATCH /api/v1/admin/users/:id/status`
 
@@ -309,26 +296,14 @@ sequenceDiagram
   end
 ```
 
-| Camada | Limite típico | Resposta |
-| ------ | ------------- | -------- |
-| Nginx `plug_api` | **150 req/s por IP** (burst 900) — login e refresh | **503** (rajada extrema) |
-| Nginx `plug_auth_strict` | **90/min** — register e password-recovery/request | **503** |
-| App `REST_GLOBAL_RATE_LIMIT_*` | **2000 / 2 min por IP** | **429** |
-| App `REST_LOGIN_*` | **200 / 5 min por IP** | **429** |
-| App `REST_TOKEN_REFRESH_*` | **800 / 15 min por IP** | **429** |
-
-**Integradores:** dashboards com muitos agentes no mesmo IP devem:
-
-1. Reutilizar access tokens até perto do `exp` (`JWT_ACCESS_EXPIRES_IN`, ex. 4h).
-2. Usar **refresh** em vez de login repetido quando possível.
-3. Tratar **503** do Nginx como retryable com backoff (agora raro em login/refresh).
-4. Ler `RateLimit-*` em **429** da app (global **1000 / 2 min** e credenciais **50 / 5 min** aplicam-se também a login).
-
----
+O login passa pelos limites global e de login. O refresh passa pelos limites
+global e de renovação. O grupo de cadastro e outras credenciais tem contador
+próprio. Reutilize o token até perto de `exp` e evite renovações concorrentes.
+Em caso de 429, observe [os cabeçalhos da resposta](#429--rate-limit-da-aplicação-express).
 
 ## Nginx (borda)
 
-Ficheiros de referência: [`deploy/nginx/conf.d/01-plug-rate-limit.conf`](../../deploy/nginx/conf.d/01-plug-rate-limit.conf), [`docs/infrastructure/nginx_production.md`](../infrastructure/nginx_production.md) §10.
+Ficheiros de referência: [`deploy/nginx/conf.d/01-plug-rate-limit.conf`](../../deploy/nginx/conf.d/01-plug-rate-limit.conf), [`docs/infrastructure/nginx_production.md`](../infrastructure/nginx_production.md) e o [site de exemplo](../../deploy/nginx/sites/plug-server.example.conf).
 
 | Zona | Taxa | Burst | Onde aplica |
 | ---- | ---- | ----- | ----------- |
@@ -339,9 +314,9 @@ Ficheiros de referência: [`deploy/nginx/conf.d/01-plug-rate-limit.conf`](../../
 
 **Timeout dedicado:** `POST /api/v1/agents/commands` — `proxy_read_timeout` / `proxy_send_timeout` **180s** (resto da API mantém 60s).
 
-**Sem `limit_req`:** `/socket.io`, `/docs/`, `/assets/`, `/uploads/`, `/` (landing).
+**Sem `limit_req` no exemplo:** `/socket.io`, `/docs/`, `/docs.json`, `/openapi.json`, `/assets/`, `/uploads/`, `/` (landing).
 
-**Resposta:** **503** — não inclui `requestId` da app. Diagnosticar em `/var/log/nginx/error.log` (`limiting requests` ou `limiting connections`).
+**Rejeição por limite do Nginx:** **503** — não inclui `requestId` da app. Diagnosticar em `/var/log/nginx/error.log` (`limiting requests` ou `limiting connections`).
 
 ---
 
@@ -349,17 +324,19 @@ Ficheiros de referência: [`deploy/nginx/conf.d/01-plug-rate-limit.conf`](../../
 
 ### Rate limits por janela (configuráveis)
 
-| Variável | Default | Produção (exemplo) | Evento / contexto |
-| -------- | ------- | ------------------ | ----------------- |
-| `REST_AGENTS_COMMANDS_RATE_LIMIT_*` | 60s / 100 | **60s / 600** | `agents:command` (mesmos números; contador **independente** do REST) |
-| `SOCKET_CUSTOM_EVENT_PUBLISH_RATE_LIMIT_*` | 60s / 120 (espelha REST socket event) | **60s / 120** | `socket:event.publish` |
-| `SOCKET_CUSTOM_EVENT_SUBSCRIPTION_RATE_LIMIT_*` | 60s / 240 | **60s / 240** | `socket:event.subscribe` / `unsubscribe` |
-| `SOCKET_RELAY_RATE_LIMIT_MAX_CONVERSATION_STARTS` | 8 | **8** | `relay:conversation.start` |
-| `SOCKET_RELAY_RATE_LIMIT_MAX_REQUESTS` | 64 | **64** | `relay:rpc.request` |
-| `SOCKET_RELAY_RATE_LIMIT_MAX_STREAM_PULL_CREDITS` | 1000 | **1000** | créditos stream pull relay |
-| `SOCKET_AGENTS_STREAM_PULL_RATE_LIMIT_MAX_CREDITS` | 0 | **0** | `agents:stream_pull` legacy |
-| `SOCKET_AGENT_REGISTER_RATE_LIMIT_*` | 0 / 0 | **0** | `agent:register` por `(userId, agentId)` |
-| `SOCKET_AGENT_HEARTBEAT_RATE_LIMIT_*` | 60s / 240 | **60s / 240** | `agent:heartbeat` por socket `/agents` |
+A janela padrão do relay é de 10 segundos (`SOCKET_RELAY_RATE_LIMIT_WINDOW_MS`).
+
+| Variável | Padrão | Evento / contexto |
+| -------- | ------- | ----------------- |
+| `REST_AGENTS_COMMANDS_RATE_LIMIT_*` | 60s / 100 | `agents:command` (mesmos números; contador **independente** do REST) |
+| `SOCKET_CUSTOM_EVENT_PUBLISH_RATE_LIMIT_*` | 60s / 120 (espelha REST socket event) | `socket:event.publish` |
+| `SOCKET_CUSTOM_EVENT_SUBSCRIPTION_RATE_LIMIT_*` | 60s / 240 | `socket:event.subscribe` / `unsubscribe` |
+| `SOCKET_RELAY_RATE_LIMIT_MAX_CONVERSATION_STARTS` | 8 | `relay:conversation.start` |
+| `SOCKET_RELAY_RATE_LIMIT_MAX_REQUESTS` | 64 | `relay:rpc.request` |
+| `SOCKET_RELAY_RATE_LIMIT_MAX_STREAM_PULL_CREDITS` | 1000 | créditos stream pull relay |
+| `SOCKET_AGENTS_STREAM_PULL_RATE_LIMIT_MAX_CREDITS` | 0 | `agents:stream_pull` legacy |
+| `SOCKET_AGENT_REGISTER_RATE_LIMIT_*` | 0 / 0 | `agent:register` por `(userId, agentId)` |
+| `SOCKET_AGENT_HEARTBEAT_RATE_LIMIT_*` | 60s / 240 | `agent:heartbeat` por socket `/agents` |
 
 **Resposta Socket (consumidor `/consumers`):** envelope canónico, exemplo:
 
@@ -379,10 +356,10 @@ Códigos comuns: `RATE_LIMITED`, `TOO_MANY_REQUESTS` (janela de comandos).
 
 ### Portão de inflight por socket (não é janela temporal)
 
-| Variável | Default | Produção (exemplo) |
-| -------- | ------- | ------------------ |
-| `SOCKET_CONSUMER_MAX_INFLIGHT_PER_SOCKET` | 32 | 32 |
-| `SOCKET_CUSTOM_EVENT_PUBLISH_MAX_INFLIGHT_PER_SOCKET` | 0 (partilha o teto acima) | 0 |
+| Variável | Padrão |
+| -------- | ------- |
+| `SOCKET_CONSUMER_MAX_INFLIGHT_PER_SOCKET` | 32 |
+| `SOCKET_CUSTOM_EVENT_PUBLISH_MAX_INFLIGHT_PER_SOCKET` | 0 (partilha o teto acima) |
 
 Limita comandos **paralelos** na mesma ligação Socket. Quando o teto dedicado
 de custom publish é `0`, `socket:event.publish` partilha o primeiro contador;
@@ -391,17 +368,18 @@ aplicável, o hub devolve `RATE_LIMITED` imediato (`"Per-socket inflight gate ex
 
 ### Filas e sessão de agente (podem bloquear sem rate limit)
 
-| Variável | Produção (exemplo) | Efeito |
-| -------- | ------------------ | ------ |
-| `SOCKET_AGENT_SESSION_POLICY=reject_active` | activo | Segundo `agent:register` com mesmo `agentId` → `agent:register_error` |
-| `SOCKET_REST_MAX_PENDING_REQUESTS` | 20000 | Teto global de pedidos REST bridge pendentes |
-| `SOCKET_REST_AGENT_MAX_INFLIGHT` | 512 | Comandos REST em paralelo por `agentId` |
-| `SOCKET_REST_AGENT_MAX_QUEUE` | 1024 | Fila REST bridge por agente |
-| `SOCKET_REST_AGENT_QUEUE_WAIT_MS` | 2000 | Espera máxima na fila REST → **503** se expirar |
-| `SOCKET_RELAY_AGENT_MAX_INFLIGHT` | 512 | Paralelismo relay por agente |
-| `SOCKET_RELAY_AGENT_MAX_QUEUE` | 1024 | Fila relay por agente; cheia → rejeição |
-| `SOCKET_RELAY_AGENT_QUEUE_WAIT_MS` | 2000 | Espera máxima na fila relay |
-| `SOCKET_RELAY_MAX_CONVERSATIONS_PER_CONSUMER` | 192 | Teto de conversas relay por consumidor |
+Os limites de fila são independentes das quotas por janela. Confira os
+[padrões e as opções de ajuste](../performance/performance_hub_agent.md)
+antes de aumentar o paralelismo.
+
+| Recurso | Variável | Padrão |
+| --- | --- | --- |
+| Sessão duplicada | `SOCKET_AGENT_SESSION_POLICY` | `reject_active` |
+| Pendências globais da ponte REST | `SOCKET_REST_MAX_PENDING_REQUESTS` | 10000 |
+| Comandos simultâneos por agente | `SOCKET_REST_AGENT_MAX_INFLIGHT` e `SOCKET_RELAY_AGENT_MAX_INFLIGHT` | 32 por canal |
+| Vagas na fila por agente | `SOCKET_REST_AGENT_MAX_QUEUE` e `SOCKET_RELAY_AGENT_MAX_QUEUE` | 64 por canal |
+| Espera máxima por vaga | `SOCKET_REST_AGENT_QUEUE_WAIT_MS` e `SOCKET_RELAY_AGENT_QUEUE_WAIT_MS` | 200 ms por canal |
+| Conversas relay por consumidor | `SOCKET_RELAY_MAX_CONVERSATIONS_PER_CONSUMER` | 20 |
 
 **`agent:register_error` (JSON plano, namespace `/agents`):**
 
@@ -424,7 +402,7 @@ Código `-32013` alinha-se com rate limit JSON-RPC no ecossistema plug.
 
 ### Idle disconnect (não é quota de pedidos)
 
-| Variável | Default | Efeito |
+| Variável | Padrão | Efeito |
 | -------- | ------- | ------ |
 | `SOCKET_AGENT_IDLE_TIMEOUT_MS` | 30 min | Desliga socket `/agents` inactivo |
 | `SOCKET_CONSUMER_IDLE_TIMEOUT_MS` | 30 min | Desliga `/consumers`; emite `app:error` `CONSUMER_IDLE_TIMEOUT` |
@@ -444,18 +422,6 @@ Ver [`docs/api/client_agent_business_rules.md`](../api/client_agent_business_rul
 
 ---
 
-## Limites no plug_agente (lado agente)
-
-O hub **não controla** estes tetos via `.env`; propaga a resposta do agente:
-
-| Método | Código RPC | Header HTTP extra |
-| ------ | ---------- | ----------------- |
-| `client_token.getPolicy` (rate limit no agente) | **-32013** | `Retry-After` (segundos) |
-
-`reason` no agente: `client_token_get_policy_rate_limited`. Detalhes em [`docs/api/api_rest_bridge.md`](../api/api_rest_bridge.md).
-
----
-
 ## Observabilidade
 
 Métricas Prometheus em `GET /metrics` (admin JWT):
@@ -463,7 +429,8 @@ Métricas Prometheus em `GET /metrics` (admin JWT):
 | Métrica (prefixo) | Significado |
 | ----------------- | ----------- |
 | `plug_rest_http_rate_limit_global_rejected_total` | Rejeições REST global |
-| `plug_rest_http_rate_limit_credential_auth_rejected_total` | Login/registo |
+| `plug_rest_http_rate_limit_login_rejected_total` | Login |
+| `plug_rest_http_rate_limit_credential_auth_rejected_total` | Cadastro e demais credenciais |
 | `plug_rest_http_rate_limit_token_refresh_rejected_total` | Refresh |
 | `plug_rest_http_rate_limit_agents_commands_*_rejected_total` | Commands REST |
 | `plug_socket_agents_command_rate_limit_rejected_total` | Commands Socket |
@@ -481,10 +448,10 @@ Ver [`docs/observability/observability.md`](../observability/observability.md).
 | Sintoma | Provável causa | O que fazer |
 | ------- | -------------- | ----------- |
 | **429** JSON `TOO_MANY_REQUESTS` | App (`REST_*_RATE_LIMIT_*`) | Ler `RateLimit-Reset`; ver [`alerts/rate_limits.yml`](../observability/alerts/rate_limits.yml) |
-| **503** HTML em login/refresh | Nginx `plug_api` (150/s) | Backoff; raro com perfil actual |
+| **503** HTML em login/refresh | Nginx `plug_api` (150/s) | Verificar a origem do 503 e o limite por IP |
 | **503** HTML em register / password-recovery | Nginx `plug_auth_strict` (90/min) | Backoff intencional anti-abuso |
 | **429** / `RATE_LIMITED` no Socket | Janela ou inflight por socket | Esperar janela; reduzir paralelismo na mesma ligação |
-| **503** em `agents/commands` após ~180s | Agente lento ou offline | Retry; verificar agente online |
+| Timeout ou **503** em `agents/commands` | Falha na fila, no agente ou no proxy | Verificar o envio e reconciliar possíveis efeitos antes de qualquer nova ação |
 | **`Retry-After`** em commands | Rate limit no **plug_agente** | Respeitar segundos indicados |
 | `agent:register_error` `session_active` | Política `reject_active` | Encerrar sessão duplicada |
 
@@ -494,7 +461,7 @@ Ver [`docs/observability/observability.md`](../observability/observability.md).
 
 1. Editar `.env` (app) e/ou ficheiros Nginx em `deploy/nginx/`.
 2. `nginx -t && systemctl reload nginx` (borda).
-3. Reiniciar o processo Node (`npm run hub:container:up`, que executa `docker compose --profile hub up -d hub`).
+3. Para mudanças de ambiente, reiniciar o processo Node pelo procedimento autorizado da instância.
 4. Confirmar valores activos: variáveis no boot, métricas de rejeição, teste controlado com `RateLimit-Remaining`.
 
 Para defaults e notas de tuning: [`docs/configuration.md`](../configuration.md).

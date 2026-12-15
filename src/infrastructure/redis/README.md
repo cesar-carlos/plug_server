@@ -1,9 +1,8 @@
 # `src/infrastructure/redis/` — module map
 
-Redis-backed concerns are grouped into folders by responsibility. All
-production modules are fail-open: if the URL is empty or the connection drops,
-the hub continues running with degraded local-only behaviour and emits
-`fallback` metrics.
+Redis modules have different startup and fallback policies. For example,
+`SOCKET_IO_REDIS_ADAPTER_REQUIRED` can make adapter initialization mandatory.
+Check [configuration](../../../docs/configuration.md) before relying on local fallback.
 
 ## Directory layout
 
@@ -69,7 +68,7 @@ flowchart TB
 | Module | Purpose | Public env |
 | --- | --- | --- |
 | [adapter/socket_io_redis_adapter.ts](adapter/socket_io_redis_adapter.ts) | Cross-replica pub/sub for Socket.IO rooms | `SOCKET_IO_REDIS_ADAPTER_URL` |
-| [presence/agent_hub_presence_redis.ts](presence/agent_hub_presence_redis.ts) | Agent presence keys + `POST /agents/commands` forward between replicas | `AGENT_HUB_PRESENCE_REDIS_URL` (fallback: adapter URL) |
+| [presence/agent_hub_presence_redis.ts](presence/agent_hub_presence_redis.ts) | Agent presence keys + `POST /api/v1/agents/commands` forward between replicas | `AGENT_HUB_PRESENCE_REDIS_URL` (fallback: adapter URL) |
 | [rate_limit/socket_rate_limit_redis.ts](rate_limit/socket_rate_limit_redis.ts) | Distributed socket-event rate limit (atomic consume-or-rollback Lua, circuit breaker) | `SOCKET_RATE_LIMIT_REDIS_URL` |
 | [rate_limit/rest_rate_limit_redis.ts](rate_limit/rest_rate_limit_redis.ts) | `express-rate-limit` shared store with circuit breaker | `REST_RATE_LIMIT_REDIS_URL` |
 | [idempotency/client_socket_event_publish_idempotency_redis.ts](idempotency/client_socket_event_publish_idempotency_redis.ts) | Distributed idempotency for `client:custom.*` (1-RTT `getEntry`, commit+release Lua, lock extend); read-replica via `_READ_URL` | `REST_SOCKET_EVENT_IDEMPOTENCY_REDIS_URL`, `REST_SOCKET_EVENT_IDEMPOTENCY_REDIS_READ_URL` |
@@ -119,31 +118,16 @@ them with `EVALSHA` + `NOSCRIPT` fallback (used by `rate_limit/` and
 
 ## Operational guidance
 
-- **Auth/TLS**: set `STRICT_REDIS_AUTH=true` in production to refuse boot
-  on plain `redis://` URLs without password. See [docs/redis_security.md](../../../docs/redis_security.md)
-  for the full checklist (auth, TLS, ACL examples, eviction policies, network
-  isolation). For env contracts ("vazio = desligado", flag `_ENABLED`), see
-  [docs/configuration.md](../../../docs/configuration.md).
-- **Cluster ready**: all keys hash-tagged with `{plug}` (`{` and `}`
-  surround the hash-tag content) via `keyspace/redis_key_namespace.ts`.
-  Multi-key Lua scripts therefore land on the same slot in Redis Cluster.
-  With `REDIS_TENANT_ID=<tenant>`, the hash tag becomes `{plug}:<tenant>` for
-  hard tenant isolation — see [ADR-0006](../../../docs/adrs/0006-redis-multi-tenancy.md).
-- **Parallel boot (Sprint P3.1)**: the four non-adapter modules init
-  concurrently via `Promise.all` in `src/server.ts`. Total boot wait is
-  `max(initᵢ)` instead of `Σ(initᵢ)`, which matters when one Redis URL is
-  unreachable. Adapter init still serial because it depends on the `io`
-  instance. See [ADR-0007](../../../docs/adrs/0007-parallel-redis-init.md).
-- **Streams DB separation**: when `AGENT_EVENT_STREAM_ENABLED=true`,
-  point `AGENT_EVENT_STREAM_REDIS_URL` to a logical DB different from the
-  rate-limit/idempotency DB so a bursty stream cannot crowd out
-  rate-limit state. Use `maxmemory-policy=noeviction` on the streams DB.
+- [Security and memory policy](../../../docs/infrastructure/redis_security.md)
+- [Cluster readiness and limitations](../../../docs/runbooks/redis_cluster_migration.md)
+- [Tenant key namespaces](../../../docs/adrs/0006-redis-multi-tenancy.md)
+- [Parallel initialization decision](../../../docs/adrs/0007-parallel-redis-init.md)
 - **Pipelined fan-out (Sprint P1)**: multi-recipient publishes go through
   `appendAgentEventFramesBatch` — `XADD` (+ optional `PEXPIRE`) ship in
   chunked `MULTI/EXEC` (bounded chunk size) so neither the client queue nor
   the server reply array grows unbounded. `appendAgentEventFrame` is a
   one-entry wrapper kept for back-compat. See
-  [docs/redis_streams_agent_backlog.md](../../../docs/redis_streams_agent_backlog.md).
+  [stream backlog](../../../docs/infrastructure/redis_streams_agent_backlog.md).
 - **Atomic consume-or-rollback (Sprint P2)**: the socket rate-limit
   consume Lua folds the over-limit `DECRBY` into the same script, reducing
   the deny path from 2 RTTs to 1.
@@ -152,7 +136,5 @@ them with `EVALSHA` + `NOSCRIPT` fallback (used by `rate_limit/` and
   in a single round-trip via `commitEntryAndReleaseLock`.
 - **Observability**: each module exports a `*_redis_metrics.service.ts`
   with `redisStoreActive`, `circuitOpen`, `*_total` counters and a per-command
-  latency histogram. See `docs/observability.md` and
-  `docs/grafana/redis_dashboard.json` for default queries.
-```
-
+  latency histogram. See [observability](../../../docs/observability/observability.md) and
+  [Redis dashboard](../../../docs/grafana/redis_dashboard.json) for default queries.

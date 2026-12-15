@@ -1,4 +1,4 @@
-﻿# Observabilidade
+# Observabilidade
 
 ## Normalização e lifecycle da comunicação
 
@@ -28,8 +28,11 @@ Regras de negocio e semantica de autorizacao ficam em
 
 ## Endpoints
 
-- `GET /metrics` — texto Prometheus (alias util fora do prefixo `/api/v1`).
-- `GET /api/v1/metrics` — mesmo payload.
+As rotas `GET /metrics` e `GET /api/v1/metrics` entregam o mesmo texto
+Prometheus. Ambas exigem uma conta ativa com JWT de administrador.
+O caminho versionado também passa pelo limite global da API.
+Para sondar o serviço, use `/api/v1/health/live`, `/api/v1/health/ready`
+e `/api/v1/health/redis` conforme o componente investigado.
 
 > **Nota — `Retry-After` derivado do agente.** Erros JSON-RPC `-32013` com
 > `error.data.retry_after_ms` ou `error.data.reset_at` (notavelmente
@@ -633,17 +636,17 @@ Para o relay Socket, um dashboard mínimo útil costuma incluir:
 
 ## Rollout do contrato plug_agente
 
-Para mudancas no contrato de comunicacao com `plug_agente`, usar este fluxo:
+Comece pela [validação cruzada](../plug_agente/communication_sync_plug_agente.md#validação-cruzada). Em um ambiente de homologação autorizado, siga estas etapas.
 
 1. Rodar staging com `SOCKET_AGENT_INBOUND_CONTRACT_VALIDATION=warn`.
 2. Monitorar `plug_socket_agents_inbound_contract_validation_warn_total` e logs
    `agent_inbound_contract_validation_failed`.
 3. Corrigir qualquer drift no hub ou no agente antes de promover.
 4. Trocar staging para `strict` e validar que nao ha rejeicoes.
-5. Promover producao em `strict`.
+5. Registre os resultados. A publicação depende dos [critérios de aceitação](../../contracts/persona-v2-release.json).
 
 Rotacao de assinatura HMAC: seguir
-`docs/runbooks/payload_signing_key_rotation_runbook.md`.
+[procedimento de rotação](../runbooks/payload_signing_key_rotation_runbook.md).
 
 ## Sinais uteis do relay
 
@@ -702,19 +705,6 @@ Semantica de autorizacao, revogacao e conta ativa no relay:
 
 - O bridge preserva `traceparent` / `tracestate` no `meta` JSON-RPC quando o cliente envia.
 - Spans opcionais do bridge: `BRIDGE_LATENCY_TRACE_OTEL_ENABLED` (ver acima). Para tracing geral da app, ver `docs/studies/scaling_and_roadmap.md`.
-
-## Teste de contrato com o repositorio `plug_agente`
-
-Corre `npm run test:contract`. O ficheiro `tests/contract/plug_agente_optional.contract.test.ts` tenta resolver o checkout nesta ordem: variavel `PLUG_AGENTE_ROOT`, pasta irma `../plug_agente` (relativa ao cwd do projeto), ou caminho de desenvolvimento conhecido; se nenhum contiver `docs/communication/openrpc.json`, a suite fica em *skip*.
-
-Opcionalmente forca a raiz:
-
-```bash
-set PLUG_AGENTE_ROOT=/path/to/plug_agente
-npm run test:contract
-```
-
-Quando o agente e encontrado, a suite valida metodos e versao minima no OpenRPC, existencia dos `schemas/*.json` publicados, compilacao **Ajv** (draft 2020-12) e payloads exemplo cruzados com os validadores Zod do hub.
 
 ## Adendo: sinais da degradacao controlada e deduplicacao
 

@@ -295,16 +295,22 @@ para SDKs consumer.
 O consumer deve enviar payloads que sigam o contrato do plug_agente. Referencia:
 `plug_agente/docs/communication/socket_communication_standard.md`.
 
-**Metodos suportados:** `sql.execute`, `sql.executeBatch`, `sql.bulkInsert`, `sql.cancel`, `rpc.discover`, `agent.getHealth`, `agent.getProfile`, `agent.action.run`, `agent.action.validateRun`, `agent.action.cancel`, `agent.action.getExecution`, `client_token.getPolicy`.
+Consulte a [matriz de paridade](../api/api_rest_bridge.md#matriz-oficial-de-paridade-do-bridge)
+e os [métodos aceitos pelo validador](../../src/shared/validators/agent_command.ts).
+O relay verifica as capacidades da sessão autenticada e pronta antes de
+encaminhar pedidos de inspeção e [operações SQL](../api/api_rest_bridge.md#persona-v2-sql-operation-contract-in-progress).
 
-For `agent.action.*`, legacy run/getExecution behavior remains available.
-Exact `agentActions.io` v1 negotiation and explicit homologation opt-in additionally
-enable sendInput, closeInput, getInputStatus, readIo and findExecution, plus optional
-I/O on run/validateRun. The relay preserves base64 bytes and method-specific
-responses/errors. Mutations never use ACK retry; a lost response requires
-reconciliation. Abandoning a waiting read releases its reader slot without
-automatically cancelling the process. See the [integration reference](../plug_agente/remote_action_io_specification.md).
-This does not enable production or arbitrary remote commands.
+As ações básicas continuam disponíveis. A habilitação explícita em homologação
+e a negociação de `agentActions.io` v1 permitem `sendInput`, `closeInput`,
+`getInputStatus`, `readIo` e `findExecution`, além de I/O opcional em `run` e
+`validateRun`. A [consulta do catálogo](../api/api_rest_bridge.md#agentactionlistavailable)
+também exige `agentActions.catalogVersion` igual a 1.
+
+O relay preserva os bytes em base64 e as respostas e erros de cada método.
+Mutações de I/O não são reenviadas por perda de ACK. Reconcilie o resultado
+se perder a resposta. Abandonar uma leitura libera a vaga do leitor e mantém
+o processo em execução. Consulte a [especificação de I/O](../plug_agente/remote_action_io_specification.md)
+para as restrições de execução e aprovação de ações em homologação.
 
 **Opcoes relevantes em** `sql.execute`**:** `execution_mode` (`managed` | `preserve`),
 `preserve_sql` (alias legado), `page`, `page_size`, `cursor`, `multi_result`,

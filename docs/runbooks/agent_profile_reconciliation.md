@@ -52,3 +52,24 @@ de produção foi sobrescrito; a convergência depende da comparação local aci
 
 A instalação local consultada somente para identidade e metadados usa outro
 agente (`3480efe56a`), com versão 46. Ela não é o alvo do incidente 8/9.
+
+## Perfil local inválido no RPC de leitura
+
+Se `agent_profile_sync_failed` registrar `AGENT_PROFILE_SYNC_RPC_ERROR`,
+RPC `-32602` e `invalid_params`, examine a causa técnica. Quando ela lista
+erros cadastrais, o agente pode ter recusado a construção do próprio perfil
+durante `agent.getProfile`. Repetir o RPC com os mesmos dados não corrige
+essa validação. Outros erros `-32602` podem ter causas diferentes.
+
+No incidente de 2026-12-09, o agente `c73ec1ec28` reportou campos obrigatórios
+ausentes ou inválidos. O catálogo estava na versão 0, sem data de atualização
+do perfil e sem revisões, e também não continha os campos necessários para
+restaurar o cadastro. Na instalação correspondente, preserve a configuração
+local, confira os dados com o responsável e corrija os campos indicados.
+Depois de salvar, confirme o novo registro e a sincronização para essa mesma
+identidade. Confira a versão e a data persistidas no catálogo.
+
+Na mesma publicação, `b4d1226c32` voltou a anunciar a versão 8. O catálogo
+permanecia em 9, com a mesma data registrada em novembro. Para esse agente,
+siga a recuperação por comparação de versões acima. A confirmação de um dos
+incidentes não encerra o outro.

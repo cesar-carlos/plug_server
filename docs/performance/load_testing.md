@@ -1,4 +1,4 @@
-﻿# Load testing
+# Load testing
 
 Use este guia junto de `docs/performance/performance_hub_agent.md`,
 `docs/observability/observability.md` e `docs/performance/e2e_benchmark_hub_agent.md`. O repositorio inclui
@@ -54,7 +54,7 @@ registrados como pendentes, nunca como aprovados.
 - **Hub (`plug_server`)**: mede inflight, fila por agente, relay, encode/decode de
   `PayloadFrame`, auditoria, pub/sub `client:custom.*` e overload.
 - **Agente (`plug_agente`)**: benchmark ODBC, `multi_result` e carga SQL real vivem
-  no repositorio do agente; ver `docs/performance/e2e_benchmark_hub_agent.md`.
+  no repositorio do agente; ver [escopo dos benchmarks](e2e_benchmark_hub_agent.md).
 
 ## HTTP (REST bridge)
 
@@ -70,7 +70,7 @@ autocannon -m POST -H "Authorization=Bearer YOUR_ACCESS_TOKEN" \
 
 Durante o teste, acompanhe `plug_rest_bridge_*`,
 `plug_bridge_rpc_method_*`, `plug_socket_relay_rest_dispatch_*` e
-`plug_rest_http_rate_limit_*` em `GET /metrics`.
+`plug_rest_http_rate_limit_*` em [GET /metrics](../observability/observability.md#endpoints) com autenticação de administrador.
 
 ## Socket.IO
 
@@ -262,13 +262,8 @@ in-process gated por `BENCH=1`:
 BENCH=1 npx tsx scripts/redis-perf-bench.ts --iterations 100000
 ```
 
-Saida esperada (ordem de grandeza em maquina de desenvolvimento moderna):
-
-- `histogram.observe (binary search)`: avg ~200-500 ns/call, p99 abaixo de 5 us.
-- `histogram.observe (boundary values)`: comportamento equivalente (busca
-  binaria nao tem caso patologico em valores de fronteira).
-- `histogram.snapshot (pre-alloc)`: avg sub-microssegundo para histograma
-  com 11 buckets.
+Compare média e percentis das operações de observação e leitura do histograma
+no mesmo ambiente. Registre o número de iterações e as versões utilizadas.
 
 ### Benchmark de fan-out de stream (requer Redis)
 
@@ -280,15 +275,14 @@ BENCH=1 BENCH_REDIS_URL=redis://localhost:6379 \
     --recipients 10,50,200 --iterations 200
 ```
 
-A saida compara a latencia p50/p95/p99 do publish para diferentes contagens
-de recipients entre o caminho legado (XADD + PEXPIRE concorrentes via
-`Promise.all`) e o caminho novo (`MULTI/EXEC` em uma unica RTT). O ganho
-esperado escala linearmente com a contagem de recipients (1 RTT vs N RTTs).
+Compare p50, p95 e p99 por quantidade de destinatários entre a emissão
+concorrente e o caminho com `MULTI/EXEC`. Registre a latência até o Redis,
+o tamanho dos lotes e o número de repetições antes de atribuir um ganho.
 
-### Sinais de regressao em performance
+### Sinais de regressão no Redis
 
-- `plug_redis_command_duration_ms_p99` sobe sustentadamente para qualquer
-  modulo Redis;
+- Consulte os [histogramas de duração por módulo](../observability/observability.md#metricas-uteis-exemplos-promql)
+  e calcule o percentil desejado com `histogram_quantile`.
 - `plug_socket_rate_limit_consume_atomic_rollbacks_total` cresce mais rapido
   que `plug_socket_rate_limit_redis_rejected_total` (indicio de logica
   de rollback duplicada apos rollback atomico);
