@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+import { clientBenchProfiles } from "../../performance/rest_api_bench_groups";
 import type { RestApiBenchReport } from "../../performance/rest_api_bench_harness";
 import {
   aggregateRestApiBenchReports,
@@ -27,6 +28,7 @@ const report = (): RestApiBenchReport => {
       registry_page: { warmup: 256, iterations: 1024 },
       refresh_mixed: { warmup: 128, iterations: 256 },
       etag_poll: { warmup: 128, iterations: 256 },
+      ...clientBenchProfiles,
     },
   };
   const result: RestApiBenchReport = {
@@ -205,6 +207,8 @@ describe("REST benchmark comparison", () => {
     ["registry_page", 1024],
     ["refresh_mixed", 256],
     ["etag_poll", 256],
+    ["managed_clients", 256],
+    ["idempotency_capacity", 256],
   ] as const)(
     "should require all %s observations in each %i-sample repetition",
     (name, iterations) => {

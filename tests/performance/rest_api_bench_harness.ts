@@ -1,4 +1,4 @@
-import { selectRestBenchGroup } from "./rest_api_bench_groups";
+import { clientBenchProfiles, selectRestBenchGroup } from "./rest_api_bench_groups";
 import { createServer } from "node:http";
 import { randomUUID, createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -114,6 +114,7 @@ export const runRestApiBench = async (): Promise<{
     registry_page: { warmup: 256, iterations: 1024 },
     refresh_mixed: { warmup: 128, iterations: 256 },
     etag_poll: { warmup: 128, iterations: 256 },
+    ...clientBenchProfiles,
   };
   const config = {
     warmup: Number(process.env.REST_BENCH_WARMUP ?? 16),
@@ -569,7 +570,7 @@ export const runRestApiBench = async (): Promise<{
     // Neither worker may disconnect shared services while its peer is still timed.
     await waitForTurn("complete");
     return {
-      harnessVersion: 13,
+      harnessVersion: 14,
       versions,
       config,
       configFingerprint: createHash("sha256").update(JSON.stringify(config)).digest("hex"),

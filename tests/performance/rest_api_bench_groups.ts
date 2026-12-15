@@ -1,3 +1,10 @@
+// Use the same fixed sample size on both revisions. Keep the capacity
+// transition in the first measured block after the 9,900-entry seed.
+export const clientBenchProfiles = {
+  managed_clients: { warmup: 128, iterations: 256 },
+  idempotency_capacity: { warmup: 16, iterations: 256 },
+} as const;
+
 // Split by scenario, never by revision or trial. Each comparison stays on one host.
 export const restBenchGroups: Readonly<Record<string, readonly string[]>> = {
   catalog: ["catalog_small", "catalog_many", "managed_clients", "etag_poll"],
