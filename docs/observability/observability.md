@@ -457,7 +457,8 @@ UUID válidos de usuário, agente, conversa, pedido, stream e trace.
 Omite `actorSocketId`, IDs livres, payload, SQL e tokens, inclusive no
 PostgreSQL. Com o diretório vazio, a aplicação mantém a gravação original.
 
-Após a amostragem, o relay enfileira em memória sem esperar disco ou banco.
+Com a gravação imediata desligada, o relay enfileira em memória após a
+amostragem, sem esperar disco ou banco.
 O gravador usa `SOCKET_AUDIT_BATCH_FLUSH_MS` (200 ms por padrão) e até
 `SOCKET_AUDIT_BATCH_MAX` eventos por arquivo (48 por padrão). A gravação
 temporária usa flush seguido de renomeação no mesmo volume. Ao iniciar,
@@ -482,6 +483,38 @@ confirmação se perde. O arquivo válido só é removido após confirmação.
 Há risco de perda antes da persistência, inclusive entre ciclos, durante
 falhas de disco e em quedas de energia. A janela pode exceder o intervalo
 de gravação. Remover o volume ou mudar o ID deixa os lotes antigos inacessíveis.
+
+#### Gravação imediata e reinício
+
+Na parada controlada, o hub grava a fila novamente após fechar os produtores
+e antes de desconectar o Prisma. A verificação de encerramento inclui eventos
+em memória. Ainda pode haver arquivos aguardando confirmação do banco.
+
+Para reduzir a perda em encerramento abrupto, configure a fila persistente
+e ative `SOCKET_AUDIT_SPOOL_IMMEDIATE=true` na réplica de teste. A opção
+vem desligada. Cada evento aceito é escrito de forma síncrona em um segmento
+local `.wal` antes do retorno. O próprio segmento serve para recuperação.
+Se a última linha ficar incompleta, o hub entrega as linhas completas e
+isola o arquivo em quarentena. Não há sincronização física a cada evento.
+Uma queda de energia ainda pode causar perda.
+
+O banco continua assíncrono. Disco lento e varredura inicial do volume podem
+atrasar o relay. Meça p95 e p99 das chamadas durante os picos. Monitore
+descarte, falha de disco e quarentena mesmo com a fila em memória zerada.
+Ao desativar a escrita imediata, mantenha o diretório, a identidade da
+réplica e uma versão que leia os segmentos até concluir a drenagem.
+
+Use `recordSocketAuditEvents(inputs)` apenas para eventos já disponíveis
+juntos. No modo imediato, cada escrita agrupa até 96 linhas, respeitando
+o espaço no segmento e os limites configurados. Os produtores individuais
+continuam usando `recordSocketAuditEvent` sem esperar novos eventos.
+Resultados da admissão em lote não estimam a latência de chamadas individuais.
+
+No ensaio de picos abaixo, use `RUN_AUDIT_PEAK=restart` para a parada
+controlada no minuto 20, `crash` para interromper sem o último flush ou
+`batch` para a mesma interrupção com os 950 eventos sintéticos já disponíveis
+em lote. O teste recria os módulos e o registro do agente no mesmo processo,
+com relógio virtual, volume temporário e banco simulado.
 
 #### Capacidade por réplica
 

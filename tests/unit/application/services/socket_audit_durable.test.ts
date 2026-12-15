@@ -12,11 +12,13 @@ const load = async (
   folder = root,
   files = 1,
   bytes = 1048576,
+  immediate = false,
 ): Promise<typeof AuditService> => {
   vi.resetModules();
   vi.doMock("../../../../src/shared/config/env", () => ({
     env: {
       socketAuditSpoolDir: folder,
+      socketAuditSpoolImmediate: immediate,
       hubInstanceId: instance,
       socketAuditSpoolMaxFiles: files,
       socketAuditSpoolMaxBytes: bytes,
@@ -184,4 +186,139 @@ it("should persist another batch even while an acknowledgement is pending", asyn
   await vi.waitFor(() => expect(audit.getSocketAuditMetricsSnapshot().spoolFiles).toBe(2));
   finish();
   await flush;
+});
+
+it("should report and persist events arriving after the first shutdown flush", async () => {
+  const audit = await load();
+  audit.stopSocketAuditRetentionScheduler();
+  await audit.flushPendingSocketAuditEvents();
+  await audit.recordSocketAuditEvent(event);
+  vi.useRealTimers();
+  expect(await audit.waitForSocketAuditDrain(50)).toEqual({ drained: false, pending: 1 });
+  await audit.flushPendingSocketAuditEvents();
+  expect(await audit.waitForSocketAuditDrain(50)).toEqual({ drained: true, pending: 0 });
+  expect(audit.getSocketAuditMetricsSnapshot()).toMatchObject({ spoolFiles: 1, queuedEvents: 0 });
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("recovers a returned admission without stop or flush and quarantines a torn tail", async () => {
+  const first = await load("one", root, 1, 1048576, true);
+  await first.recordSocketAuditEvent(event);
+  vi.clearAllTimers();
+  const dir = join(root, (await readdir(root))[0]!);
+  const path = join(dir, (await readdir(dir))[0]!);
+  const line = await readFile(path, "utf8");
+  expect(line).not.toContain("secret");
+  await writeFile(path, line + '{"id":');
+  const resumed = await load();
+  await resumed.flushPendingSocketAuditEvents();
+  expect(write).toHaveBeenCalledWith({
+    data: [expect.objectContaining({ id: JSON.parse(line).id })],
+    skipDuplicates: true,
+  });
+  expect(resumed.getSocketAuditMetricsSnapshot()).toMatchObject({
+    spoolQuarantined: 1,
+    spoolErrors: 1,
+  });
+});
+
+it("rotates immediate segments within quota and deduplicates ambiguous acknowledgements across restart", async () => {
+  const first = await load("one", root, 2, 1048576, true);
+  for (let i = 0; i < 5; i++) await first.recordSocketAuditEvent(event);
+  expect(first.getSocketAuditMetricsSnapshot()).toMatchObject({
+    spoolFiles: 2,
+    queuedEvents: 0,
+    writesDroppedOverflow: 1,
+  });
+  write.mockRejectedValueOnce(new Error("ack lost")).mockResolvedValueOnce({ count: 0 });
+  await first.flushPendingSocketAuditEvents();
+  vi.clearAllTimers();
+  const fresh = await load("one", root, 2, 1048576, true);
+  await fresh.flushPendingSocketAuditEvents();
+  expect(write).toHaveBeenCalledTimes(3);
+  const attempts = write.mock.calls.map(([arg]) => arg);
+  expect(attempts.slice(1)).toContainEqual(attempts[0]);
+  expect(attempts[0].skipDuplicates).toBe(true);
+  expect(fresh.getSocketAuditMetricsSnapshot()).toMatchObject({ spoolFiles: 0, spoolBytes: 0 });
+});
+
+it("rejects an immediate admission above the byte limit without persisting partial data", async () => {
+  const audit = await load("one", root, 2, 1, true);
+  await audit.recordSocketAuditEvent(event);
+  expect(audit.getSocketAuditMetricsSnapshot()).toMatchObject({
+    spoolBytes: 0,
+    spoolFiles: 0,
+    writesDroppedOverflow: 1,
+  });
+});
+
+it("preserves allowed metadata and timestamps when the admission clock changes", async () => {
+  const audit = await load("one", root, 2, 1048576, true);
+  const time = Date.now();
+  const requestId = "00000000-0000-4000-8000-000000000001";
+  await audit.recordSocketAuditEvent({
+    ...event,
+    requestId,
+    actorRole: "agent",
+    direction: "agent_to_consumer",
+  });
+  vi.advanceTimersByTime(1);
+  await audit.recordSocketAuditEvent({ ...event, actorRole: "secret" });
+  await audit.flushPendingSocketAuditEvents();
+  const [first, second] = write.mock.calls[0]![0].data;
+  expect(first).toMatchObject({
+    requestId,
+    actorRole: "agent",
+    direction: "agent_to_consumer",
+    createdAt: new Date(time),
+  });
+  expect(second).toMatchObject({ requestId: null, actorRole: null, createdAt: new Date(time + 1) });
+  expect(JSON.stringify([first, second])).not.toContain("secret");
+});
+
+it("admits a bounded batch before returning and replays only the accepted rows", async () => {
+  const audit = await load("one", root, 2, 1048576, true);
+  const admission = audit.recordSocketAuditEvents(Array.from({ length: 5 }, () => event));
+  expect(audit.getSocketAuditMetricsSnapshot()).toMatchObject({
+    queuedEvents: 0,
+    spoolFiles: 2,
+    writesAttempted: 5,
+    writesDroppedOverflow: 1,
+  });
+  await admission;
+  vi.clearAllTimers();
+  const fresh = await load("one", root, 2);
+  await fresh.flushPendingSocketAuditEvents();
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(fresh.getSocketAuditMetricsSnapshot().writesSucceeded).toBe(4);
+  expect(JSON.stringify(write.mock.calls)).not.toContain("secret");
+});
+
+it("retains complete lines after a partial batch write and counts the remainder", async () => {
+  const fs = await import("node:fs");
+  let writes = 0;
+  vi.doMock("node:fs", () => ({
+    ...fs,
+    writeSync: (fd: number, data: Buffer): number => {
+      if (writes++ > 0) throw new Error("disk full");
+      return fs.writeSync(fd, data, 0, data.indexOf(10) + 2);
+    },
+  }));
+  try {
+    const audit = await load("one", root, 3, 1048576, true);
+    await audit.recordSocketAuditEvents([event, event, event, event]);
+    expect(audit.getSocketAuditMetricsSnapshot()).toMatchObject({
+      spoolErrors: 1,
+      writesDroppedOverflow: 3,
+    });
+    vi.clearAllTimers();
+    const resumed = await load();
+    await resumed.flushPendingSocketAuditEvents();
+    expect(resumed.getSocketAuditMetricsSnapshot()).toMatchObject({
+      writesSucceeded: 1,
+      spoolQuarantined: 1,
+    });
+  } finally {
+    vi.doUnmock("node:fs");
+  }
 });

@@ -1606,6 +1606,10 @@ const envSchema = z.object({
    * `0` disables the cap (legacy unlimited behaviour, OOM risk under DB stalls).
    */
   SOCKET_AUDIT_SPOOL_DIR: z.string().trim().default(""),
+  SOCKET_AUDIT_SPOOL_IMMEDIATE: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
   SOCKET_AUDIT_SPOOL_MAX_FILES: z.coerce.number().int().min(1).max(20_000).default(512),
   SOCKET_AUDIT_SPOOL_MAX_BYTES: z.coerce
     .number()
@@ -1758,6 +1762,9 @@ const envSchema = z.object({
 });
 
 const parsedEnv = envSchema.parse(process.env);
+if (parsedEnv.SOCKET_AUDIT_SPOOL_IMMEDIATE && !parsedEnv.SOCKET_AUDIT_SPOOL_DIR) {
+  throw new Error("Immediate audit requires SOCKET_AUDIT_SPOOL_DIR.");
+}
 if (
   parsedEnv.SOCKET_AUDIT_SPOOL_DIR &&
   (!isAbsolute(parsedEnv.SOCKET_AUDIT_SPOOL_DIR) ||
@@ -2210,6 +2217,7 @@ export const env = {
   socketAuditBatchMax: parsedEnv.SOCKET_AUDIT_BATCH_MAX,
   socketAuditBatchFlushMs: parsedEnv.SOCKET_AUDIT_BATCH_FLUSH_MS,
   socketAuditSpoolDir: parsedEnv.SOCKET_AUDIT_SPOOL_DIR,
+  socketAuditSpoolImmediate: parsedEnv.SOCKET_AUDIT_SPOOL_IMMEDIATE,
   socketAuditSpoolMaxFiles: parsedEnv.SOCKET_AUDIT_SPOOL_MAX_FILES,
   socketAuditSpoolMaxBytes: parsedEnv.SOCKET_AUDIT_SPOOL_MAX_BYTES,
   socketAuditMaxQueue: parsedEnv.SOCKET_AUDIT_MAX_QUEUE,

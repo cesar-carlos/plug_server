@@ -326,10 +326,6 @@ const shutdown = async (signal: string): Promise<void> => {
     await stopAgentHealthPollScheduler();
     stopConsumerIdleTimeoutScheduler();
     await flushPendingSocketAuditEvents();
-    const auditDrain = await waitForSocketAuditDrain(2_500);
-    if (!auditDrain.drained) {
-      logger.warn("socket_audit_drain_timeout", { pending: auditDrain.pending });
-    }
 
     await flushPendingBridgeLatencyTraces();
     const traceDrain = await waitForBridgeLatencyTraceDrain(2_500);
@@ -375,6 +371,12 @@ const shutdown = async (signal: string): Promise<void> => {
             outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason),
         });
       }
+    }
+    // Closing sockets and HTTP can itself enqueue audit events after the first flush.
+    await flushPendingSocketAuditEvents();
+    const auditDrain = await waitForSocketAuditDrain(2_500);
+    if (!auditDrain.drained) {
+      logger.warn("socket_audit_drain_timeout", { pending: auditDrain.pending });
     }
     await prismaClient.$disconnect();
     await shutdownOpenTelemetry();

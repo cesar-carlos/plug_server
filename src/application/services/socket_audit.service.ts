@@ -124,6 +124,7 @@ export interface SocketAuditEventInput {
 const spool = env.socketAuditSpoolDir
   ? new SocketAuditSpool({
       directory: env.socketAuditSpoolDir,
+      immediate: env.socketAuditSpoolImmediate,
       instance: env.hubInstanceId.trim(),
       maxFiles: env.socketAuditSpoolMaxFiles,
       maxBytes: env.socketAuditSpoolMaxBytes,
@@ -334,13 +335,38 @@ export const flushPendingSocketAuditEvents = async (): Promise<void> => {
   await auditFlushChain;
 };
 
-export const recordSocketAuditEvent = async (input: SocketAuditEventInput): Promise<void> => {
+const acceptAuditEvent = (input: SocketAuditEventInput): boolean => {
   auditMetrics.writesAttempted += 1;
 
   if (shouldSampleSkipHighVolumeAudit(input)) {
     auditMetrics.writesSampleSkipped += 1;
+    return false;
+  }
+  return true;
+};
+
+// Only group inputs already owned by the caller. Never wait for another RPC.
+export const recordSocketAuditEvents = async (
+  inputs: readonly SocketAuditEventInput[],
+): Promise<void> => {
+  if (!spool || !env.socketAuditSpoolImmediate) {
+    for (const input of inputs) await recordSocketAuditEvent(input);
     return;
   }
+  const accepted: SocketAuditEventInput[] = [];
+  const limit = Math.min(env.socketAuditBatchMax, env.socketAuditMaxQueue, 96);
+  for (const input of inputs) {
+    if (acceptAuditEvent(input)) accepted.push(input);
+    if (accepted.length === limit) {
+      spool.enqueueMany(accepted);
+      accepted.length = 0;
+    }
+  }
+  if (accepted.length) spool.enqueueMany(accepted);
+};
+
+export const recordSocketAuditEvent = async (input: SocketAuditEventInput): Promise<void> => {
+  if (!acceptAuditEvent(input)) return;
 
   if (spool) {
     spool.enqueue(input);
@@ -519,13 +545,15 @@ export const waitForSocketAuditDrain = async (
   const safeTimeoutMs = Number.isFinite(timeoutMs) ? Math.max(50, Math.floor(timeoutMs)) : 2_000;
   const deadlineMs = Date.now() + safeTimeoutMs;
 
-  while (pendingAuditOperations.size > 0 && Date.now() < deadlineMs) {
+  const pending = (): number =>
+    pendingAuditOperations.size + (spool?.queued ?? getAuditEventQueueLength());
+  while (pending() > 0 && Date.now() < deadlineMs) {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 
   return {
-    drained: pendingAuditOperations.size === 0,
-    pending: pendingAuditOperations.size,
+    drained: pending() === 0,
+    pending: pending(),
   };
 };
 
