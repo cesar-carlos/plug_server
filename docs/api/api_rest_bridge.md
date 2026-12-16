@@ -416,29 +416,16 @@ As regras completas de ownership, `ClientAgentAccess`, aprovacao por owner,
 revogacao e autorizacao entre REST e Socket vivem em
 `docs/api/client_agent_business_rules.md`.
 
-### Periodo de compatibilidade: SOCKET_AGENT_ROLES=agent,user
+### Autenticação em `/agents`
 
-Durante a migracao do plug_agente para o modelo de namespaces, o servidor pode
-aceitar tanto tokens com `role: agent` quanto `role: user` no namespace `/agents`.
+Mantenha `SOCKET_AGENT_ROLES=agent` por padrão. Obtenha o token em
+`POST /api/v1/auth/agent-login` antes de conectar ao namespace `/agents`.
+Após [recuperar a instalação](../runbooks/agent_installation_recovery.md),
+inclua `installationId` e `installationSecret` em cada login do agente.
 
-**Configuracao temporaria:** Em staging e producao, configure
-`SOCKET_AGENT_ROLES=agent,user` ate que o plug_agente migre para:
-
-1. Conectar ao namespace `/agents` (nao ao padrao `/`)
-2. Obter token via `POST /api/v1/auth/agent-login` ou `POST /auth/agent-login`
-   com `{ email, password, agentId }`, que emite JWT com `role: agent` e `agent_id`
-
-**Ordem de rollout recomendada:**
-
-1. Deploy plug_server com `SOCKET_AGENT_ROLES=agent,user` (permite agentes atuais)
-2. Deploy plug_agente com conexao em `/agents` e auth via agent-login
-3. Validar fluxo de comandos em staging
-4. Remover `user` de `SOCKET_AGENT_ROLES` para reforcar isolamento
-
-**Apos a migracao:** Remova `user` de `SOCKET_AGENT_ROLES` e mantenha apenas `agent`.
-
-Para o passo a passo completo da migracao no plug_agente (conexao, login, refresh e
-`agent:register`), consulte `docs/plug_agente/migracao_plug_agente_namespaces.md`.
+A opção `agent,user` é temporária para compatibilidade com integrações
+legadas. Não amplie os papéis para resolver falhas de credencial. Consulte o
+[guia de migração dos namespaces](../plug_agente/migracao_plug_agente_namespaces.md).
 
 ## Fluxo resumido
 

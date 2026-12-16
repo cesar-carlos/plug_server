@@ -29,6 +29,7 @@
 
 ### Procedimentos operacionais
 
+- [Recuperar o agentId e verificar a exclusão do cadastro provisório](runbooks/agent_installation_recovery.md).
 - [Reconciliar versões do perfil do agente](runbooks/agent_profile_reconciliation.md).
 - [Avaliar a compatibilidade com Redis Cluster](runbooks/redis_cluster_migration.md).
 - [Investigar desempenho do Socket.IO](runbooks/socket_perf_investigation.md).

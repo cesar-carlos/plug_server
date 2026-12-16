@@ -1,6 +1,8 @@
 # Reconciliação de versões do perfil do agente
 
-`agent.register` envia um snapshot local ao hub. O ACK confirma o registro da
+Se a reinstalação gerou outro UUID, [recupere o agentId original](agent_installation_recovery.md) antes de reconciliar o perfil.
+
+`agent:register` pode enviar um snapshot local ao hub. O ACK confirma o registro da
 conexão, não a aplicação do perfil nem o download do catálogo do servidor.
 `agent.getProfile` também consulta o agente; repetir esse RPC não atualiza seu
 perfil local. Versão de perfil não é versão do executável do agente.

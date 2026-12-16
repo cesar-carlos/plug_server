@@ -29,6 +29,10 @@ O fluxo alvo no hub e:
 
 Payload minimo de login:
 
+O exemplo vale para `installationVersion` zero. Após a
+[recuperação do agentId](../runbooks/agent_installation_recovery.md), inclua
+também `installationId` e `installationSecret` a cada login.
+
 ```json
 {
   "email": "agent@example.com",

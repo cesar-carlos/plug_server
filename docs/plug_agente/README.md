@@ -9,6 +9,7 @@ homologação atual nem autorizam publicação.
 | Necessidade | Documento responsável |
 | --- | --- |
 | Cobertura, diferenças entre repositórios e checklist de atualização | [Matriz de sincronização](communication_sync_plug_agente.md) |
+| Reinstalação, credencial de instalação e cadastro provisório | [Recuperação do agentId](../runbooks/agent_installation_recovery.md) |
 | Autenticação REST, execução, input/output, erros e reconexão | [Guia REST](../api/api_rest_bridge.md) |
 | Contrato da ponte I/O fiel, autorização e clientes de referência | [Integração I/O](remote_action_io_specification.md) |
 | Exemplos JSON-RPC de I/O validados | [Exemplos de ações](remote_action_io_examples.md) |

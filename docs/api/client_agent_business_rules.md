@@ -85,10 +85,10 @@ Regras oficiais:
 - o agente autentica com as credenciais do `User` via `agent-login`
 - o `agent-login` apenas autentica e cria a sessao do agente
 - o ownership oficial do `Agent` nasce somente no primeiro `agent:register` valido
-- ao concluir `agent:register`, o servidor solicita `agent.getProfile`
-- se o `agentId` ainda nao existir no catalogo, o servidor cria o cadastro automaticamente
-- se o `agentId` ja existir no catalogo, o servidor atualiza os dados automaticamente
-- nao existem mais endpoints HTTP para criar ou editar manualmente o catalogo do agente
+- quando o protocolo está pronto, o hub sincroniza o perfil com o snapshot de registro ou via `agent.getProfile`
+- o servidor cria o cadastro no primeiro registro válido de um ID novo. IDs retirados ficam bloqueados
+- para um ID existente, a sincronização respeita as versões do perfil e a credencial da instalação
+- o proprietário não cria cadastros nem transfere a propriedade por HTTP. O próprio agente pode atualizar seu perfil
 - o catalogo passa a ser mantido pelo proprio fluxo do agente; excecao: `admin` ainda pode desativar um agente
 
 Semantica esperada:
@@ -105,7 +105,8 @@ Importante:
 - `AgentIdentity` continua sendo a unica fonte de verdade de ownership
 - `GET /api/v1/agents/catalog` e `GET /api/v1/agents/catalog/{agentId}` sao leitura
 - `DELETE /api/v1/agents/catalog/{agentId}` e apenas desativacao administrativa, nao criacao/edicao de cadastro
-- **nao existe endpoint HTTP de unbind** `User -> Agent`: o ownership em `AgentIdentity` e permanente apos o primeiro `agent:register` valido. Para invalidar operacao, usar **desativacao administrativa** do agente (`DELETE /api/v1/agents/catalog/{agentId}`) e/ou **bloqueio de conta** do `User` owner (`PATCH /api/v1/admin/users/{id}/status` com `status: blocked`), que revogam tokens, limpam caches de acesso e impedem novos handshakes/registos sem remover a linha historica de ownership
+- Não existe endpoint HTTP para desvincular o proprietário. A desativação administrativa do agente e o bloqueio da conta preservam o vínculo histórico.
+- A [recuperação após reinstalação](../runbooks/agent_installation_recovery.md) preserva o ID original, o proprietário e os acessos aprovados. A única remoção automática nesse fluxo é a de um cadastro provisório comprovadamente criado pela instalação e sem dependências.
 
 ### Perfil no catalogo: versao, pull sync e tempo real
 
@@ -220,7 +221,7 @@ Regras:
 - a consulta individual por `agentId` retorna `403` quando o agente nao estiver aprovado para aquele `Client`
 - a listagem suporta filtros por `status`, busca por `search` e paginacao com `page` e `pageSize`
 - cada agente na resposta inclui `isHubConnected` (boolean): indica se **este processo do hub** tem o agente registado no namespace Socket `/agents` apos `agent:register` (mesma nocao que o hub usa para despacho de comandos). O valor e um **instantaneo** no momento da resposta HTTP (pode mudar entre pedidos; com `refresh=true` reflecte o estado apos o trabalho de perfil desse pedido). Com varias instancias do servidor, o valor pode ser `false` numa replica em que o agente nao esta ligado, mesmo estando ligado a outra; nao confundir com `status` active/inactive do catalogo na BD. Se a variavel de ambiente `HUB_INSTANCE_ID` estiver definida, a resposta pode incluir o header `X-Hub-Instance-Id` para correlacionar com a replica
-- politica de sessao exclusiva no socket (`SOCKET_AGENT_SESSION_POLICY`): por defeito `reject_active` — um segundo `agent:register` para o mesmo `agentId` falha com `session_active` enquanto outra sessao canonica estiver ligada **neste processo**; ver `docs/configuration.md`
+- A [política de sessão](../configuration.md) usa `reject_active` por padrão. O PostgreSQL também controla a reserva por agente entre instâncias. Instalações recuperadas não permitem substituir uma reserva ativa.
 - em ambiente com load balancer na frente de varias replicas, integradores que precisem alinhar o resultado destes GET com o socket do agente devem usar **a mesma base URL** para REST e WebSocket ou **sticky sessions** de modo a bater na mesma instancia que mantem o socket do agente; caso contrario `isHubConnected` pode parecer `false` mesmo com o agente ligado a outra replica (ver tambem `docs/studies/scaling_and_roadmap.md`). Isto evita depender de servicos ou pacotes adicionais no hub: o boolean continua derivado apenas do registo em memoria deste processo
 
 ## 4) Bloqueio, revogacao e efeito em Socket
@@ -347,6 +348,11 @@ Acesso client-agente:
 - `GET /api/v1/client-access/status`
 - `POST /api/v1/client-access/approve`
 - `POST /api/v1/client-access/reject`
+
+Agentes do proprietário e recuperação de instalação
+
+- `GET /api/v1/me/agents`
+- `POST /api/v1/agents/{agentId}/recover-installation`
 
 Governanca do user sobre clients:
 

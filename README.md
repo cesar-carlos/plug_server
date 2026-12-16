@@ -37,6 +37,7 @@ verifique os diagnósticos da resposta, a conexão e `npm run db:migrate:status`
 
 | Necessidade | Ponto de entrada |
 | --- | --- |
+| Recuperar o ID após reinstalação | [Recuperação e limpeza do provisório](docs/runbooks/agent_installation_recovery.md) |
 | Solicitar e aprovar acesso ao agente | [Regras de User, Client e Agent](docs/api/client_agent_business_rules.md) |
 | Receber o resultado em um único JSON | [POST /api/v1/agents/commands](docs/api/api_rest_bridge.md) |
 | Consumir resultados em partes e controlar o ritmo de leitura | [Relay em /consumers](docs/socket/socket_relay_protocol.md) |

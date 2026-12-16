@@ -8,6 +8,15 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 - A especificação REST também está disponível em `GET /openapi.json`, com o mesmo conteúdo e ETag de `GET /docs.json` quando o Swagger está habilitado.
 
+### Added — Recuperação de instalação
+
+- O proprietário pode [recuperar o agentId original](docs/runbooks/agent_installation_recovery.md)
+  sem refazer os vínculos dos clientes. Após a troca, os próximos logins desse
+  agente exigem a nova credencial de instalação.
+- O hub pode retirar o cadastro provisório após o registro do original quando
+  a prova de criação confere e não há dependências. A retirada fica auditada
+  e impede a reutilização do UUID.
+
 ### Changed — Node.js do servidor
 
 - O ambiente local, a CI e os três estágios do Dockerfile passam a usar Node.js
