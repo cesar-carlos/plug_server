@@ -1,3 +1,4 @@
+import { markRegistrationFrame } from "../handshake/registration_pull";
 import { probeActionIoClock, type ActionIoClockSocket } from "./action_io_clock_probe";
 import { capabilityUnavailable } from "../../../../shared/errors/capability_unavailable";
 import { createActionIoReadCancellation } from "./action_io_read_cancellation";
@@ -686,6 +687,7 @@ export const createDispatchRpcCommandToAgent = (
           );
 
           readCancellation.markDispatched();
+          markRegistrationFrame(input.command, wireFrame);
           agentSocket.emit(socketEvents.rpcRequest, wireFrame);
           const emitEndedPending = performance.now();
           input.latencyTrace?.markEmitComplete(emitEndedPending - tEmitPending, emitEndedPending);

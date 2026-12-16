@@ -241,7 +241,7 @@ export class AuthService {
       this.refreshTokenRepository,
       input.agentId,
       version,
-      version === 0 ? input.provisionalSecret : undefined,
+      input.provisionalSecret ? { secret: input.provisionalSecret } : undefined,
     );
     return ok({
       user: {
@@ -289,12 +289,27 @@ export class AuthService {
     const { sub: userId, jti: tokenId, agent_id: agentId } = verifyResult.value;
 
     const version = verifyResult.value.installation_version ?? 0;
-    if (agentId) await this.installations.assertCurrent(agentId, userId, version);
+    const hash = agentId
+      ? await this.installations.assertCurrent(
+          agentId,
+          userId,
+          version,
+          verifyResult.value.provisional_hash,
+        )
+      : undefined;
     const result = await this.refreshTokenUseCase.execute({ tokenId, userId });
     if (!result.ok) return result;
 
     if (typeof agentId === "string" && agentId.trim() !== "") {
-      return ok(await issueUserTokens(result.value, this.refreshTokenRepository, agentId, version));
+      return ok(
+        await issueUserTokens(
+          result.value,
+          this.refreshTokenRepository,
+          agentId,
+          version,
+          hash ? { hash } : undefined,
+        ),
+      );
     }
     return ok(await issueUserTokens(result.value, this.refreshTokenRepository));
   }

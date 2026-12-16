@@ -1,4 +1,5 @@
 export interface InstallationState {
+  readonly provisionalHash?: string | null;
   readonly userId: string;
   readonly installationVersion: number;
   readonly installationId: string | null;

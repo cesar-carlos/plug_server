@@ -31,12 +31,21 @@ export const issueUserTokens = async (
   refreshRepo: Pick<IRefreshTokenRepository, "save">,
   agentId?: string,
   installationVersion = 0,
-  provisionalSecret?: string,
+  proof?: { secret: string } | { hash: string },
 ): Promise<AuthTokensDto> => {
   const jti = randomUUID();
   const expiresAt = parseExpiryToDate(env.jwtRefreshExpiresIn);
   const credentialsVersion = user.credentialsUpdatedAt.getTime();
 
+  const provisional =
+    proof && agentId && installationVersion === 0
+      ? {
+          provisional_hash:
+            "secret" in proof
+              ? createHash("sha256").update(proof.secret).digest("hex")
+              : proof.hash,
+        }
+      : {};
   const accessToken = signAccessToken({
     sub: user.id,
     email: user.email,
@@ -44,9 +53,7 @@ export const issueUserTokens = async (
     principal_type: "user",
     credentials_version: credentialsVersion,
     tokenType: "access",
-    ...(provisionalSecret && agentId
-      ? { provisional_hash: createHash("sha256").update(provisionalSecret).digest("hex") }
-      : {}),
+    ...provisional,
     ...(agentId !== undefined ? { agent_id: agentId } : {}),
     ...(installationVersion > 0 ? { installation_version: installationVersion } : {}),
   });
@@ -55,6 +62,7 @@ export const issueUserTokens = async (
     jti,
     principal_type: "user",
     tokenType: "refresh",
+    ...provisional,
     ...(agentId !== undefined ? { agent_id: agentId } : {}),
     ...(installationVersion > 0 ? { installation_version: installationVersion } : {}),
   });

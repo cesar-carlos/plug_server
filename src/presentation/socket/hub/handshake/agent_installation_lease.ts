@@ -1,3 +1,4 @@
+import { isRegistrationFrame } from "./registration_pull";
 import { container } from "../../../../shared/di/container";
 import type { SessionLease } from "../../../../domain/repositories/agent_installation.repository.interface";
 import { logger } from "../../../../shared/utils/logger";
@@ -15,9 +16,10 @@ export function attachInstallationLease(
   const service = container.agentInstallationService;
   let stopped = false;
   let used = false;
-  // Never retire a stub which received RPCs, even after an ambiguous disconnect.
+  // Only the registration scheduler’s own profile pull is exempt from RPC use.
   if (lease.version === 0)
-    socket.onAnyOutgoing?.((event: string) => {
+    socket.onAnyOutgoing?.((event: string, frame: unknown) => {
+      if (event === "rpc:request" && isRegistrationFrame(frame)) return;
       if (event.startsWith("rpc:")) used = true;
     });
   let timer: NodeJS.Timeout;

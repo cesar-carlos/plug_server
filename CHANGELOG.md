@@ -17,6 +17,12 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
   a prova de criação confere e não há dependências. A retirada fica auditada
   e impede a reutilização do UUID.
 
+### Fixed — Limpeza do cadastro provisório
+
+- A consulta interna de perfil no registro e a renovação de token com a
+  mesma prova vinculada preservam a possibilidade de limpeza. Chamadas de
+  clientes e cadastros com dados ou dependências continuam protegidos.
+
 ### Changed — Node.js do servidor
 
 - O ambiente local, a CI e os três estágios do Dockerfile passam a usar Node.js

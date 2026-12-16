@@ -112,6 +112,7 @@ export interface JwtRefreshPayload {
   readonly principal_type?: "user" | "client";
   readonly agent_id?: string;
   readonly installation_version?: number;
+  readonly provisional_hash?: string;
 }
 
 export const signRefreshToken = (payload: JwtRefreshPayload): string => {
@@ -128,6 +129,7 @@ export const signRefreshToken = (payload: JwtRefreshPayload): string => {
   };
   if (typeof payload.agent_id === "string" && payload.agent_id.trim() !== "") {
     tokenPayload.agent_id = payload.agent_id;
+    if (payload.provisional_hash) tokenPayload.provisional_hash = payload.provisional_hash;
   }
   if (payload.installation_version !== undefined)
     tokenPayload.installation_version = payload.installation_version;

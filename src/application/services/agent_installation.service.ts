@@ -78,11 +78,20 @@ export class AgentInstallationService {
       return proof.installationId || proof.installationSecret ? null : 0;
     return row.userId === userId && matches(row, proof) ? row.installationVersion : null;
   }
-  async assertCurrent(id: string, userId: string, version = 0): Promise<void> {
+  async assertCurrent(
+    id: string,
+    userId: string,
+    version = 0,
+    refreshProof?: string,
+  ): Promise<string | undefined> {
     const row = await this.repo.read(id);
     if (!row && (await this.repo.retired?.(id))) throw invalidToken("Agent retired");
     if ((row?.installationVersion ?? 0) !== version || (row && row.userId !== userId))
       throw invalidToken("Agent installation revoked");
+    // A signed refresh may continue an existing proof, never recover one from the ID alone.
+    return version === 0 && refreshProof && row?.provisionalHash === refreshProof
+      ? refreshProof
+      : undefined;
   }
   versions(ids: readonly string[]): Promise<Map<string, number>> {
     return this.repo.versions(ids);

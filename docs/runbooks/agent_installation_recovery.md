@@ -61,6 +61,11 @@ gerou um UUID v4 provisório, o primeiro `agent-login` precisa ter enviado
 independente dele. O hub vincula a prova apenas na criação pelo registro.
 Um login posterior não torna um cadastro antigo elegível.
 
+Depois do registro, a renovação em `POST /api/v1/auth/refresh` preserva a
+prova apenas se o hash assinado ainda corresponder ao da identidade provisória
+do mesmo proprietário. Um token de renovação antigo sem prova não a adquire.
+Renovar o token também não restaura uma prova que já perdeu a validade.
+
 Com `supportsProvisionalCleanup: true` no catálogo e a prova da própria
 instalação, envie no pedido de recuperação o objeto `provisional` com
 `agentId` do provisório e `secret` igual ao seu `provisionalSecret`. Se a
@@ -82,6 +87,11 @@ Para excluir, o hub exige simultaneamente que o provisório
   filas ou operações REST e relay pendentes
 - não tenha acessos, solicitações de clientes, diagnósticos de atualização
   ou rastros de latência da ponte.
+
+O pedido local de `agent.getProfile` que o próprio hub agenda no registro
+e os reenvios desse mesmo pedido não invalidam a prova. Uma chamada de
+cliente, inclusive ao mesmo método, conta como uso. Se a sincronização
+gravar um perfil, o cadastro deixa de estar vazio e deve ser preservado.
 
 A transação remove o cadastro e sua identidade, registra o UUID em
 `retired_agent_ids` e grava a auditoria. O UUID retirado não pode ser
@@ -110,4 +120,5 @@ limpeza nem repita a rotação só para tentar excluir o provisório.
 
 Referências para manutenção incluem o [serviço de recuperação](../../src/application/services/agent_installation.service.ts),
 as [verificações transacionais](../../src/infrastructure/repositories/prisma_agent_installation.repository.ts)
-e o [teste de integração](../../tests/integration/agent_installation.integration.test.ts).
+e os testes de [dependências](../../tests/integration/agent_installation.integration.test.ts)
+e de [registro, sincronização e renovação](../../tests/integration/agent_session_policy.integration.test.ts).

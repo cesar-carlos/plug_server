@@ -1,3 +1,5 @@
+import { verifyAccessToken, verifyRefreshToken } from "../../src/shared/utils/jwt";
+import { dispatchRpcCommandToAgent } from "../../src/presentation/socket/hub/relay/rpc_bridge";
 import { prismaClient } from "../../src/infrastructure/database/prisma/client";
 import { seedAgent, seedAgentBinding } from "./helpers/seed_agent";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -78,6 +80,153 @@ describe("Agent session policy (reject_active)", () => {
     await server.close();
   });
 
+  const attach = async (agentId: string, token: string): Promise<ReturnType<typeof ioClient>> => {
+    const socket = await connectAgent(baseUrl, token);
+    const ready = waitForEvent(socket, "agent:capabilities");
+    socket.emit(
+      "agent:register",
+      encodePayloadFrame({
+        agentId,
+        capabilities: {
+          protocols: ["jsonrpc-v2"],
+          encodings: ["json"],
+          compressions: ["none"],
+          extensions: { protocolReadyAck: true },
+        },
+        timestamp: new Date().toISOString(),
+      }),
+    );
+    await ready;
+    return socket;
+  };
+
+  const release = async (socket: ReturnType<typeof ioClient>, agentId: string): Promise<void> => {
+    socket.disconnect();
+    await expect
+      .poll(
+        async () =>
+          (await prismaClient.agentIdentity.findUniqueOrThrow({ where: { agentId } }))
+            .sessionLease === null,
+      )
+      .toBe(true);
+  };
+
+  const handlePull = async (socket: ReturnType<typeof ioClient>, id: string): Promise<void> => {
+    const pull = waitForEvent(socket, "rpc:request");
+    socket.emit(
+      "agent:ready",
+      encodePayloadFrame({
+        agent_id: id,
+        protocol: "jsonrpc-v2",
+        timestamp: new Date().toISOString(),
+      }),
+    );
+    const frame = decodePayloadFrame(await pull);
+    if (!frame.ok) throw new Error("Expected profile sync frame");
+    expect(frame.value.data).toMatchObject({ method: "agent.getProfile" });
+    const { id: rpcId } = frame.value.data as { id: string };
+    socket.emit(
+      "rpc:response",
+      encodePayloadFrame({
+        jsonrpc: "2.0",
+        id: rpcId,
+        error: { code: -32000, message: "Profile not configured" },
+      }),
+    );
+  };
+
+  it.skipIf(process.env.CONTAINER_PERSISTENCE_MODE !== "prisma")(
+    "should revoke the proof for an external agent.getProfile even after a registration pull",
+    async () => {
+      const user = await registerApprovedUser(baseUrl, "external");
+      const agentId = randomUUID();
+      const login = await request(baseUrl)
+        .post("/api/v1/auth/agent-login")
+        .send({ ...user, agentId, provisionalSecret: randomBytes(32).toString("hex") })
+        .expect(200);
+      const socket = await attach(agentId, login.body.accessToken);
+      const read = async (): Promise<boolean> =>
+        (await prismaClient.agentIdentity.findUniqueOrThrow({ where: { agentId } }))
+          .provisionalHash !== null;
+      try {
+        expect(await read()).toBe(true);
+        await handlePull(socket, agentId);
+        const id = randomUUID();
+        const received = waitForEvent(socket, "rpc:request");
+        const pending = dispatchRpcCommandToAgent({
+          agentId,
+          command: {
+            jsonrpc: "2.0",
+            method: "agent.getProfile",
+            id,
+            params: { include_diagnostics: false },
+          },
+        });
+        const frame = decodePayloadFrame(await received);
+        if (!frame.ok) throw new Error("Expected an external request");
+        expect(frame.value.data).toMatchObject({ method: "agent.getProfile", id });
+        socket.emit("rpc:response", encodePayloadFrame({ jsonrpc: "2.0", id, result: {} }));
+        await pending;
+      } finally {
+        await release(socket, agentId);
+      }
+      expect(await read()).toBe(false);
+      const refreshed = await request(baseUrl)
+        .post("/api/v1/auth/refresh")
+        .send({ refreshToken: login.body.refreshToken })
+        .expect(200);
+      await release(await attach(agentId, refreshed.body.accessToken), agentId);
+      expect(await read()).toBe(false);
+    },
+  );
+
+  it.skipIf(process.env.CONTAINER_PERSISTENCE_MODE !== "prisma")(
+    "should retain only the original proof through repeated refresh and reconnect",
+    async () => {
+      const user = await registerApprovedUser(baseUrl, "continuity");
+      const agentId = randomUUID();
+      const provisionalSecret = randomBytes(32).toString("hex");
+      const login = (secret?: string): request.Test =>
+        request(baseUrl)
+          .post("/api/v1/auth/agent-login")
+          .send({ ...user, agentId, provisionalSecret: secret });
+      const refresh = (refreshToken: string): request.Test =>
+        request(baseUrl).post("/api/v1/auth/refresh").send({ refreshToken });
+      const first = await login(provisionalSecret).expect(200);
+      await release(await attach(agentId, first.body.accessToken), agentId);
+      const read = async (): Promise<string | null> =>
+        (await prismaClient.agentIdentity.findUniqueOrThrow({ where: { agentId } }))
+          .provisionalHash;
+      const expected = await read();
+      expect(expected !== null).toBe(true);
+      const checkProof = (
+        tokens: { accessToken: string; refreshToken: string },
+        hash?: string,
+      ): void => {
+        const access = verifyAccessToken(tokens.accessToken);
+        const refresh = verifyRefreshToken(tokens.refreshToken);
+        expect(access.ok && access.value.provisional_hash === hash).toBe(true);
+        expect(refresh.ok && refresh.value.provisional_hash === hash).toBe(true);
+      };
+      const legacy = await login().expect(200);
+      checkProof((await refresh(legacy.body.refreshToken).expect(200)).body);
+      const second = await refresh(first.body.refreshToken).expect(200);
+      const third = await refresh(second.body.refreshToken).expect(200);
+      checkProof(third.body, expected ?? undefined);
+      await release(await attach(agentId, third.body.accessToken), agentId);
+      expect((await read()) === expected).toBe(true);
+      const unrelated = await login(randomBytes(32).toString("hex")).expect(200);
+      const changed = await refresh(unrelated.body.refreshToken).expect(200);
+      checkProof(changed.body);
+      await release(await attach(agentId, changed.body.accessToken), agentId);
+      expect((await read()) === null).toBe(true);
+      const stale = await refresh(third.body.refreshToken).expect(200);
+      checkProof(stale.body);
+      await release(await attach(agentId, stale.body.accessToken), agentId);
+      expect((await read()) === null).toBe(true);
+    },
+  );
+
   it.skipIf(process.env.CONTAINER_PERSISTENCE_MODE !== "prisma")(
     "retires only the proven stub after a document conflict, release and original registration",
     async () => {
@@ -90,29 +239,13 @@ describe("Agent session policy (reject_active)", () => {
       const login = (agentId: string, extra = {}): request.Test =>
         post("auth/agent-login").send({ ...user, agentId, ...extra });
       const first = await login(id, { provisionalSecret: secret }).expect(200);
-      const attach = async (
-        agentId: string,
-        token: string,
-      ): Promise<ReturnType<typeof ioClient>> => {
-        const socket = await connectAgent(baseUrl, token);
-        const ready = waitForEvent(socket, "agent:capabilities");
-        socket.emit(
-          "agent:register",
-          encodePayloadFrame({
-            agentId,
-            capabilities: {
-              protocols: ["jsonrpc-v2"],
-              encodings: ["json"],
-              compressions: ["none"],
-              extensions: { protocolReadyAck: true },
-            },
-            timestamp: new Date().toISOString(),
-          }),
-        );
-        await ready;
-        return socket;
-      };
       const old = await attach(id, first.body.accessToken);
+      await handlePull(old, id);
+      await release(old, id);
+      const refreshed = await post("auth/refresh")
+        .send({ refreshToken: first.body.refreshToken })
+        .expect(200);
+      const reconnected = await attach(id, refreshed.body.accessToken);
       const stub = { agentId: id };
       const identity = await prismaClient.agentIdentity.findUniqueOrThrow({ where: stub });
       const document = "59261947000107";
@@ -120,7 +253,7 @@ describe("Agent session policy (reject_active)", () => {
       await seedAgentBinding(identity.userId, original);
       const conflict = await request(baseUrl)
         .patch("/api/v1/agents/" + id + "/profile")
-        .auth(first.body.accessToken, { type: "bearer" })
+        .auth(refreshed.body.accessToken, { type: "bearer" })
         .send({
           name: "Bad copy",
           document,
@@ -150,7 +283,7 @@ describe("Agent session policy (reject_active)", () => {
       const socket = await attach(original, current.body.accessToken);
       try {
         expect(await prismaClient.agent.count({ where: stub })).toBe(1);
-        old.disconnect();
+        reconnected.disconnect();
         await expect
           .poll(() => prismaClient.agent.count({ where: stub }), { timeout: 5000 })
           .toBe(0);
@@ -160,14 +293,14 @@ describe("Agent session policy (reject_active)", () => {
           }),
         ).toBe(1);
         await login(id, { provisionalSecret: secret }).expect(403);
-        await post("auth/refresh").send({ refreshToken: first.body.refreshToken }).expect(401);
+        await post("auth/refresh").send({ refreshToken: refreshed.body.refreshToken }).expect(401);
         await expect(connectAgent(baseUrl, first.body.accessToken)).rejects.toThrow();
         await expect(
           prismaClient.agent.create({ data: { agentId: id, name: "Replay" } }),
         ).rejects.toThrow();
         expect(await prismaClient.agent.count({ where: { agentId: original, document } })).toBe(1);
       } finally {
-        old.disconnect();
+        reconnected.disconnect();
         socket.disconnect();
       }
     },

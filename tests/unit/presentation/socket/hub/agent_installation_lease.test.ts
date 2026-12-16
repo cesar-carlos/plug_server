@@ -1,3 +1,7 @@
+import {
+  markRegistrationFrame,
+  markRegistrationPull,
+} from "../../../../../src/presentation/socket/hub/handshake/registration_pull";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { attachInstallationLease } from "../../../../../src/presentation/socket/hub/handshake/agent_installation_lease";
@@ -70,3 +74,31 @@ it("allows only one claim across writers and ignores stale renewals and disconne
   await repo.release(lease);
   expect(await repo.renew(other)).toBe(true);
 });
+
+it.each([false, true])(
+  "only exempts the original registration frame and its ACK retries (copy=%s)",
+  (copy) => {
+    const provisional = { ...lease, version: 0 };
+    const events = new EventEmitter();
+    const socket = Object.assign(events, {
+      onAnyOutgoing(listener: (event: string, frame: unknown) => void) {
+        events.on("outgoing", listener);
+      },
+    });
+    attachInstallationLease(socket as unknown as AgentHubSocket, provisional, performance.now());
+    const command = { method: "agent.getProfile", id: "same-id" };
+    const frame = { data: command };
+    markRegistrationPull(command);
+    markRegistrationFrame(command, frame);
+    socket.emit("outgoing", "rpc:request", frame);
+    socket.emit("outgoing", "rpc:request", frame);
+    if (copy) {
+      const other = structuredClone(frame);
+      markRegistrationFrame(other.data, other);
+      socket.emit("outgoing", "rpc:request", other);
+    }
+    socket.emit("disconnect");
+    if (copy) expect(service.release).toHaveBeenCalledExactlyOnceWith(provisional, true);
+    else expect(service.release).toHaveBeenCalledExactlyOnceWith(provisional);
+  },
+);

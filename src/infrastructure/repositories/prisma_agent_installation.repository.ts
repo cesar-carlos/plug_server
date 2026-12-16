@@ -33,6 +33,7 @@ export class PrismaAgentInstallationRepository implements IAgentInstallationRepo
         installationVersion: true,
         installationId: true,
         installationHash: true,
+        provisionalHash: true,
       },
     });
   }

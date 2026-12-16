@@ -10,6 +10,7 @@
  * and the canonical-registration helpers.
  */
 
+import { markRegistrationPull } from "./handshake/registration_pull";
 import {
   handleAgentHeartbeat,
   cleanupAgentHeartbeatState,
@@ -158,7 +159,10 @@ const agentProfileSyncScheduler = new AgentProfileSyncScheduler({
     container.agentProfileSyncService.syncFromConnectedAgent({
       agentId: input.agentId,
       ...(input.userId !== undefined ? { userId: input.userId } : {}),
-      dispatch: dispatchRpcCommandToAgent,
+      dispatch: (request) => {
+        markRegistrationPull(request.command);
+        return dispatchRpcCommandToAgent(request);
+      },
       timeoutMs: input.timeoutMs,
     }),
   acquireSlot: acquireAgentProfileSyncSlot,
