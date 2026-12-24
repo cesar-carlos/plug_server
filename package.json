@@ -98,7 +98,7 @@
     "engine.io-client": {
       "ws": "8.23.1"
     },
-    "mysql2": "3.24.4",
+    "mysql2": "3.25.0",
     "minimatch": "11.0.12",
     "swagger-jsdoc": {
       "glob": "14.0.9"
