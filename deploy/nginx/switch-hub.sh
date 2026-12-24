@@ -35,8 +35,16 @@ probe() {
 }
 wait_edge() {
   count=0
+  consecutive=0
+  # Old and new workers can both accept fresh TLS connections during a reload.
+  # Sample independent connections within the original 15-probe budget.
   while [ "$count" -lt 15 ]; do
-    if probe "$1" "https://$host"; then return 0; fi
+    if probe "$1" "https://$host"; then
+      consecutive=$((consecutive+1))
+      if [ "$consecutive" -eq 3 ]; then return 0; fi
+    else
+      consecutive=0
+    fi
     count=$((count+1))
     sleep 0.2
   done

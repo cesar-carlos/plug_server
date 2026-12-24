@@ -7,9 +7,15 @@ cp /fixture/conf.d/02-plug-upstream.conf .
 export CURL_CA_BUNDLE=/tls/cert.pem
 dd if=/dev/zero of=/tmp/inflight bs=1024 count=128 2>/dev/null
 cat >default.conf <<'EOF'
+log_format edge_probe '$status $upstream_http_x_hub_instance_id';
+map $uri $record_probe {
+    default 0;
+    /api/v1/health/ready 1;
+}
 server {
     listen 443 ssl;
     server_name hub.test;
+    access_log /tmp/edge-probes edge_probe if=$record_probe;
     ssl_certificate /tls/cert.pem;
     ssl_certificate_key /tls/key.pem;
     location / {
@@ -43,6 +49,13 @@ EOF
 cp /fixture/conf.d/00-connection-upgrade-map.conf .
 nginx
 switch() { sh /fixture/switch-hub.sh hub.test "$@"; }
+assert_stable_edge() {
+  if [ "$(tail -n 3 /tmp/edge-probes | grep -Fxc "200 $1")" != 3 ]; then
+    echo "Unstable edge after switching to $1" >&2
+    tail -n 3 /tmp/edge-probes >&2
+    exit 1
+  fi
+}
 drained() { sh /fixture/check-hub-drain.sh "$1"; }
 request() { curl -q -fsS --max-time 2 --resolve hub.test:443:127.0.0.1 -d fixture https://hub.test/write; }
 [ "$(request)" = blue ]
@@ -79,6 +92,7 @@ done
 ) >/tmp/responses &
 traffic=$!
 switch 4000 blue 4001 green
+assert_stable_edge green
 [ "$(request)" = green ]
 if drained 4000 >/tmp/drain 2>&1; then exit 1; fi
 grep -q 'connections remain' /tmp/drain
@@ -99,6 +113,7 @@ until drained 4000 >/tmp/drain 2>&1; do
 done
 echo "Connection drain confirmed only after the WebSocket and transfer closed"
 switch 4001 green 4000 blue
+assert_stable_edge blue
 touch /tmp/done
 wait "$traffic"
 grep -q blue /tmp/responses
@@ -106,6 +121,7 @@ grep -q green /tmp/responses
 echo "Successful POST requests during forward and reverse switch: $(wc -l </tmp/responses)"
 if switch 4000 blue 4002 broken >/tmp/result 2>&1; then exit 1; fi
 grep -q 'Reverting upstream' /tmp/result
+assert_stable_edge blue
 [ "$(request)" = blue ]
 cmp 02-plug-upstream.conf /fixture/conf.d/02-plug-upstream.conf
 echo "Automatic rollback confirmed"

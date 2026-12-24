@@ -135,8 +135,11 @@ balanceamento personalizado, arquivo montado individualmente ou proxy compartilh
 2. Execute, por exemplo, `sh deploy/nginx/switch-hub.sh api.exemplo.com 4000 azul 4001 verde`.
    Os argumentos são o domínio, a porta e o ID atuais, seguidos da porta e do ID novos.
    O comando confere a prontidão e a identidade, substitui o arquivo por renomeação
-   atômica, valida a configuração e recarrega o Nginx. Confere a nova instância
-   pelo TLS local e diretamente. Em falha tenta restaurar a configuração anterior.
+   atômica, valida a configuração e recarrega o Nginx. Exige três confirmações
+   consecutivas da identidade esperada em novas conexões TLS locais, com 200 ms
+   entre elas e até 15 tentativas. Confere também a instância diretamente.
+   Em falha tenta restaurar a configuração anterior e aplica o mesmo critério
+   à verificação do retorno pela borda.
    Se o retorno não puder ser confirmado, conserve os dois processos e inspecione
    `nginx -T`, o arquivo e as respostas locais antes de qualquer nova ação.
 3. Verifique a borda externa, erros e latências. Aguarde o término dos workers
