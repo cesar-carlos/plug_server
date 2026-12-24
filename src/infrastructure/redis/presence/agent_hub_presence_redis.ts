@@ -243,8 +243,8 @@ export const publishBridgeCommand = async (
     return false;
   }
   const channel = agentHubBridgeCmdChannel(targetHubInstanceId);
-  await recordCommandLatency(() => pub.publish(channel, payload));
-  return true;
+  const subscribers = await recordCommandLatency(() => pub.publish(channel, payload));
+  return subscribers === 1;
 };
 
 export const publishBridgeReply = async (
@@ -256,11 +256,16 @@ export const publishBridgeReply = async (
     return false;
   }
   const channel = agentHubBridgeReplyChannel(correlationId);
-  await recordCommandLatency(() => pub.publish(channel, payload));
-  return true;
+  const subscribers = await recordCommandLatency(() => pub.publish(channel, payload));
+  return subscribers === 1;
 };
 
-export const waitForBridgeReply = (correlationId: string, timeoutMs: number): Promise<string> => {
+export const waitForBridgeReply = (
+  correlationId: string,
+  timeoutMs: number,
+  publish: () => Promise<boolean>,
+  signal?: AbortSignal,
+): Promise<string> => {
   const sub = pubSubClients?.sub;
   if (sub === undefined) {
     return Promise.reject(new Error("Bridge forward Redis subscriber unavailable"));
@@ -277,28 +282,42 @@ export const waitForBridgeReply = (correlationId: string, timeoutMs: number): Pr
       }
       settled = true;
       clearTimeout(timer);
-      void sub.unsubscribe(replyChannel).catch(() => undefined);
+      signal?.removeEventListener("abort", abort);
+      void sub.unsubscribe(replyChannel, listener).catch(() => undefined);
       fn();
     };
 
     const listener = (message: string): void => {
       finish(() => resolve(message));
     };
+    const abort = (): void => finish(() => reject(new Error("Bridge forward aborted")));
 
     const timer = setTimeout(() => {
       finish(() => reject(new Error("Bridge forward reply timed out")));
     }, timeoutMs);
     timer.unref?.();
 
-    void sub.subscribe(replyChannel, listener).catch((error: unknown) => {
-      finish(() =>
-        reject(error instanceof Error ? error : new Error("Bridge forward subscribe failed")),
-      );
-    });
+    if (signal?.aborted) return abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    // SUBSCRIBE and PUBLISH use different TCP connections. Await the server's
+    // acknowledgement so even an immediate owner response cannot be lost.
+    void sub
+      .subscribe(replyChannel, listener)
+      .then(async () => {
+        if (settled) return;
+        if (pubSubClients?.sub !== sub || !(await publish())) {
+          finish(() => reject(new Error("Bridge forward publish unavailable")));
+        }
+      })
+      .catch((error: unknown) => {
+        finish(() => reject(error instanceof Error ? error : new Error("Bridge forward failed")));
+      });
   });
 };
 
-const subscribeBridgeCommandChannel = (): void => {
+// A stable listener avoids duplicate dispatch on repeated initialization.
+const receiveBridgeCommand = (message: string): void => bridgeCommandHandler?.(message);
+const subscribeBridgeCommandChannel = async (): Promise<void> => {
   const hubInstanceId = env.hubInstanceId.trim();
   const sub = pubSubClients?.sub;
   if (sub === undefined || hubInstanceId === "") {
@@ -308,21 +327,23 @@ const subscribeBridgeCommandChannel = (): void => {
     return;
   }
   const channel = agentHubBridgeCmdChannel(hubInstanceId);
-  void sub
-    .subscribe(channel, (message) => {
-      bridgeCommandHandler?.(message);
-    })
-    .catch((error: unknown) => {
-      logger.error("agent_hub_bridge_subscribe_failed", {
-        channel,
-        message: toSafeErrorMessage(error),
-      });
-    });
+  try {
+    await sub.subscribe(channel, receiveBridgeCommand);
+  } catch {
+    if (pubSubClients?.sub !== sub) return;
+    logger.error("agent_hub_bridge_subscribe_failed");
+    noteAgentHubPresenceFallback();
+    await closeAgentHubPresenceRedis();
+  }
 };
 
 export const startBridgeCommandSubscriber = (handler: (message: string) => void): void => {
   bridgeCommandHandler = handler;
-  subscribeBridgeCommandChannel();
+  if (pubSubClients) {
+    void subscribeBridgeCommandChannel().catch(() =>
+      logger.error("agent_hub_bridge_subscribe_failed"),
+    );
+  }
 };
 
 export async function initAgentHubPresenceRedis(): Promise<void> {
@@ -339,7 +360,7 @@ export async function initAgentHubPresenceRedis(): Promise<void> {
 
   if (dataConnection.isConnectedTo(url) && pubSubClients !== undefined && pubSubUrlInUse === url) {
     presencePort = new AgentHubPresenceRedis(true);
-    subscribeBridgeCommandChannel();
+    await subscribeBridgeCommandChannel();
     return;
   }
 
@@ -395,8 +416,10 @@ export async function initAgentHubPresenceRedis(): Promise<void> {
   const pubSub = await createPubSubInstrumentedRedisClients({
     url,
     logName: "agent_hub_bridge_pubsub",
-    buildClientOptions: () =>
-      buildResilientRedisClientOptions({ url, logName: "agent_hub_bridge_pubsub" }),
+    buildClientOptions: () => ({
+      ...buildResilientRedisClientOptions({ url, logName: "agent_hub_bridge_pubsub" }),
+      disableOfflineQueue: true,
+    }),
     isCurrent: isPubSubCurrent,
     callbacks: {
       onConnected: () => {
@@ -404,7 +427,6 @@ export async function initAgentHubPresenceRedis(): Promise<void> {
           return;
         }
         logger.info("agent_hub_bridge_pubsub_connected");
-        subscribeBridgeCommandChannel();
       },
       onError: () => {
         if (!isPubSubCurrent()) {
@@ -441,7 +463,7 @@ export async function initAgentHubPresenceRedis(): Promise<void> {
     sampleKeys: [agentHubPresenceKey("probe"), agentHubBridgeCmdChannel("probe")],
   });
 
-  subscribeBridgeCommandChannel();
+  await subscribeBridgeCommandChannel();
 }
 
 export async function closeAgentHubPresenceRedis(): Promise<void> {

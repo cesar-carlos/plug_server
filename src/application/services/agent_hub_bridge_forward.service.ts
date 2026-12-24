@@ -7,9 +7,13 @@ import type {
 import { AgentDisconnectedBeforeDispatchError } from "../../shared/errors/agent_disconnected_before_dispatch.error";
 import { AppError } from "../../shared/errors/app_error";
 import { notFound, serviceUnavailable } from "../../shared/errors/http_errors";
+import { actionOutcomeUnknown, sqlOutcomeUnknown } from "../../shared/errors/uncertain_delivery";
 import { env } from "../../shared/config/env";
 import { logger } from "../../shared/utils/logger";
 import type { BridgeCommand, PayloadFrameCompression } from "../../shared/validators/agent_command";
+import { isActionMutationMethod } from "../agent_commands/action_io_method_policy";
+import { requiresLiveCommandCapability } from "../agent_commands/command_transport_guard";
+import { isProtectedBatch } from "../agent_commands/sql_operation_transport_guard";
 import {
   noteBridgeCommandHandled,
   noteBridgeForwardError,
@@ -45,7 +49,12 @@ export interface AgentHubBridgeForwardDeps {
   readonly localDispatch: (input: DispatchRpcCommandInput) => Promise<DispatchRpcCommandResult>;
   readonly publishCommand: (targetHubInstanceId: string, payload: string) => Promise<boolean>;
   readonly publishReply: (correlationId: string, payload: string) => Promise<boolean>;
-  readonly waitForReply: (correlationId: string, timeoutMs: number) => Promise<string>;
+  readonly waitForReply: (
+    correlationId: string,
+    timeoutMs: number,
+    publish: () => Promise<boolean>,
+    signal?: AbortSignal,
+  ) => Promise<string>;
   readonly onBridgeCommand: (handler: (message: string) => void) => void;
 }
 
@@ -93,6 +102,8 @@ const mapReplyToError = (reply: BridgeForwardReplyPayload, command: BridgeComman
     return new AppError(reply.message, {
       statusCode: reply.statusCode ?? 503,
       code: reply.code ?? "BRIDGE_FORWARD_ERROR",
+      ...(reply.code === "SQL_OPERATION_OUTCOME_UNKNOWN" ? { details: sqlOutcomeUnknown } : {}),
+      ...(reply.code === "ACTION_OUTCOME_UNKNOWN" ? { details: actionOutcomeUnknown } : {}),
     });
   }
   return serviceUnavailable("Invalid bridge forward reply");
@@ -171,13 +182,16 @@ const handleIncomingBridgeCommand = async (
     );
   }
 
-  const published = await deps.publishReply(envelope.correlationId, serializeReply(reply));
-  if (!published) {
-    logger.warn("agent_hub_bridge_reply_publish_failed", {
-      correlationId: envelope.correlationId,
-      agentId: envelope.agentId,
-    });
+  try {
+    if (await deps.publishReply(envelope.correlationId, serializeReply(reply))) return;
+  } catch {
+    // The dispatch is complete. A Redis error cannot safely trigger another execution.
+    noteBridgeForwardError();
   }
+  logger.warn("agent_hub_bridge_reply_publish_failed", {
+    correlationId: envelope.correlationId,
+    agentId: envelope.agentId,
+  });
 };
 
 function throwNoRouteForAgent(
@@ -215,15 +229,14 @@ const resolveRouteWithBriefRetry = async (
 const peerHubInstanceIds = (localHubId: string): readonly string[] =>
   env.agentHubClusterInstanceIds.filter((hubInstanceId) => hubInstanceId !== localHubId);
 
-const isPeerForwardRetryable = (error: unknown): boolean => {
-  if (error instanceof AgentDisconnectedBeforeDispatchError) {
-    return false;
-  }
-  if (error instanceof AppError) {
-    return error.statusCode === 404;
-  }
-  return error instanceof Error && error.message.includes("timed out");
-};
+// A lost reply or a protected command's 404 is not proof of non-execution.
+const isPeerForwardRetryable = (error: unknown, command: BridgeCommand): boolean =>
+  error instanceof AppError &&
+  error.statusCode === 404 &&
+  !requiresLiveCommandCapability(command) &&
+  !(Array.isArray(command) ? command : [command]).some((item) =>
+    isActionMutationMethod(item.method),
+  );
 
 export const createDispatchOrForwardRpcCommand = (
   deps: AgentHubBridgeForwardDeps,
@@ -248,22 +261,24 @@ export const createDispatchOrForwardRpcCommand = (
     );
 
     noteBridgeForwardRequest();
-    // Subscribe for the reply before publishing the command so a fast owner response
-    // cannot arrive before the subscriber is active.
-    const rawReplyPromise = deps.waitForReply(correlationId, forwardTimeoutMs);
-    const published = await deps.publishCommand(route.hubInstanceId, JSON.stringify(envelope));
-    if (!published) {
-      noteBridgeForwardError();
-      throw serviceUnavailable("Bridge forward publish unavailable");
-    }
-
+    let sent = false;
+    let answered = false;
     try {
-      const rawReply = await rawReplyPromise;
+      const rawReply = await deps.waitForReply(
+        correlationId,
+        forwardTimeoutMs,
+        () => {
+          sent = true;
+          return deps.publishCommand(route.hubInstanceId, JSON.stringify(envelope));
+        },
+        input.signal,
+      );
       const reply = parseReplyPayload(rawReply);
       if (reply === null) {
         noteBridgeForwardError();
         throw serviceUnavailable("Invalid bridge forward reply");
       }
+      answered = true;
       if (reply.kind === "success") {
         noteBridgeForwardSuccess();
         return reply.result;
@@ -278,6 +293,29 @@ export const createDispatchOrForwardRpcCommand = (
         !(error instanceof AppError)
       ) {
         noteBridgeForwardError();
+      }
+      if (sent && !answered) {
+        const commands = Array.isArray(input.command) ? input.command : [input.command];
+        const sql = commands.some(
+          (item) => item.method === "sql.operation.execute" || isProtectedBatch(item),
+        );
+        if (sql || commands.some((item) => isActionMutationMethod(item.method))) {
+          throw new AppError("Delivery uncertain. Reconcile before another execution.", {
+            statusCode: 503,
+            code: sql ? "SQL_OPERATION_OUTCOME_UNKNOWN" : "ACTION_OUTCOME_UNKNOWN",
+            details: sql ? sqlOutcomeUnknown : actionOutcomeUnknown,
+          });
+        }
+      }
+      if (
+        !(error instanceof AppError) &&
+        !(error instanceof AgentDisconnectedBeforeDispatchError)
+      ) {
+        throw serviceUnavailable(
+          error instanceof Error && error.message.includes("timed out")
+            ? "Bridge forward reply timed out"
+            : "Bridge forward unavailable",
+        );
       }
       throw error;
     }
@@ -298,7 +336,7 @@ export const createDispatchOrForwardRpcCommand = (
         return await forwardToHub(input, { hubInstanceId: peerHubId });
       } catch (error: unknown) {
         lastError = error;
-        if (!isPeerForwardRetryable(error)) {
+        if (!isPeerForwardRetryable(error, input.command)) {
           throw error;
         }
       }
@@ -325,7 +363,7 @@ export const createDispatchOrForwardRpcCommand = (
       try {
         return await forwardToHub(input, route);
       } catch (error: unknown) {
-        if (!isPeerForwardRetryable(error) || localHubId === "") {
+        if (!isPeerForwardRetryable(error, input.command) || localHubId === "") {
           throw error;
         }
         const peerResult = await forwardToPeerHubs(input, localHubId);
@@ -347,6 +385,7 @@ export const createDispatchOrForwardRpcCommand = (
   };
 
   return async (input: DispatchRpcCommandInput): Promise<DispatchRpcCommandResult> => {
+    if (input.signal?.aborted) throw serviceUnavailable("Request aborted before dispatch");
     if (!deps.presence.isEnabled) {
       return deps.localDispatch(input);
     }

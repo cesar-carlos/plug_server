@@ -1,9 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   closeAgentHubPresenceRedis,
   getAgentHubPresencePort,
   initAgentHubPresenceRedis,
+  publishBridgeReply,
+  waitForBridgeReply,
 } from "../../src/infrastructure/redis/presence/agent_hub_presence_redis";
 import {
   assertInfrastructureOrSkip,
@@ -34,6 +37,25 @@ describe("agent hub presence redis (integration)", () => {
 
   afterAll(async () => {
     await closeAgentHubPresenceRedis();
+  });
+
+  it("receives an immediate owner reply and never publishes an aborted request", async (ctx) => {
+    assertInfrastructureOrSkip(ctx, infrastructureProbe);
+    const id = randomUUID();
+    const send = vi.fn(() => publishBridgeReply(id, "immediate"));
+    await expect(waitForBridgeReply(id, 2000, send)).resolves.toBe("immediate");
+    await expect.poll(() => publishBridgeReply(id, "late")).toBe(false);
+    await expect(waitForBridgeReply(randomUUID(), 2000, send, AbortSignal.abort())).rejects.toThrow(
+      /aborted/,
+    );
+    const controller = new AbortController();
+    const pending = waitForBridgeReply(randomUUID(), 2000, send, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toThrow(/aborted/);
+    await expect(waitForBridgeReply(randomUUID(), 2000, async () => false)).rejects.toThrow(
+      /publish unavailable/,
+    );
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it("upserts, resolves, touches, and removes presence with socket guard", async (ctx) => {

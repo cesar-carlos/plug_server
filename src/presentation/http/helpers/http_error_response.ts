@@ -1,3 +1,4 @@
+import { sqlOutcomeUnknown } from "../../../shared/errors/uncertain_delivery";
 import { actionIoErrorDetails } from "../../../shared/utils/action_io_error_details";
 
 export interface HttpErrorResponseBody {
@@ -14,6 +15,19 @@ export interface HttpErrorResponseBody {
   readonly requestId?: string;
 }
 
+const publicDetails = (code: string, details: unknown, expose: boolean): unknown => {
+  if (code === "SQL_OPERATION_OUTCOME_UNKNOWN") return sqlOutcomeUnknown;
+  if (
+    code.startsWith("ACTION_") ||
+    code === "OUTPUT_EXPIRED" ||
+    code === "CAPABILITY_UNAVAILABLE"
+  ) {
+    const safe = actionIoErrorDetails(details);
+    return Object.keys(safe).length > 0 ? safe : undefined;
+  }
+  return expose ? details : undefined;
+};
+
 export const buildHttpErrorResponseBody = (input: {
   readonly code: string;
   readonly message: string;
@@ -22,20 +36,7 @@ export const buildHttpErrorResponseBody = (input: {
   readonly exposeDetails?: boolean | undefined;
   readonly issues?: ReadonlyArray<{ readonly field: string; readonly message: string }> | undefined;
 }): HttpErrorResponseBody => {
-  const actionDetails =
-    input.code.startsWith("ACTION_") ||
-    input.code === "OUTPUT_EXPIRED" ||
-    input.code === "CAPABILITY_UNAVAILABLE"
-      ? actionIoErrorDetails(input.details)
-      : undefined;
-  const exposedDetails =
-    actionDetails !== undefined
-      ? Object.keys(actionDetails).length > 0
-        ? actionDetails
-        : undefined
-      : input.exposeDetails === true
-        ? input.details
-        : undefined;
+  const exposedDetails = publicDetails(input.code, input.details, input.exposeDetails === true);
   const validationDetails = input.issues !== undefined ? { issues: input.issues } : undefined;
   const errorDetails = validationDetails ?? exposedDetails;
 

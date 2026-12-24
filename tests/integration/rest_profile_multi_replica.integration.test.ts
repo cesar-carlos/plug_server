@@ -85,6 +85,7 @@ const registerAgentAndWaitReady = async (socket: ClientSocket, agentId: string):
 };
 
 interface RelayAgentFixture {
+  readonly ownerAccessToken: string;
   readonly agentId: string;
   readonly agentAccessToken: string;
   readonly clientId: string;
@@ -132,6 +133,7 @@ const seedRelayAgentFixture = async (
 
   return {
     agentId,
+    ownerAccessToken: session.owner.accessToken,
     agentAccessToken: agentLoginRes.body.accessToken as string,
     clientId: session.client.clientId,
     clientAccessToken: session.client.accessToken,
@@ -164,6 +166,45 @@ describe("REST profiles with two Prisma/Redis replicas", () => {
     for (const socket of sockets) socket.disconnect();
     await Promise.all([serverA?.close(), serverB?.close()]);
   });
+  it("keeps the same agent socket and dispatches REST exactly once across a switch and rollback", async (ctx) => {
+    assertInfrastructureOrSkip(ctx, probe);
+    if (!serverA || !serverB) throw new Error("Missing distributed hubs");
+    const blue = serverA.baseUrl;
+    const green = serverB.baseUrl;
+    const fixture = await seedRelayAgentFixture(blue, "handover-" + Date.now());
+    const agent = await connectAgent(blue, fixture.agentAccessToken);
+    sockets.push(agent);
+    const socketId = agent.id;
+    const received: string[] = [];
+    agent.on(socketEvents.rpcRequest, (raw: unknown) => {
+      const decoded = decodePayloadFrame(raw);
+      if (!decoded.ok || !isRecord(decoded.value.data)) throw new Error("Malformed RPC");
+      const { id, method } = decoded.value.data;
+      if (method !== "agent.getHealth" || typeof id !== "string") return;
+      received.push(id);
+      agent.emit(
+        socketEvents.rpcResponse,
+        encodePayloadFrame({ jsonrpc: "2.0", id, result: { ok: true } }, { requestId: id }),
+      );
+    });
+    await registerAgentAndWaitReady(agent, fixture.agentId);
+    const command = (url: string, id: string): request.Test =>
+      request(url)
+        .post("/api/v1/agents/commands")
+        .set("Authorization", "Bearer " + fixture.ownerAccessToken)
+        .send({
+          agentId: fixture.agentId,
+          command: { jsonrpc: "2.0", method: "agent.getHealth", id, params: {} },
+        });
+    await command(blue, "before").expect(200);
+    await command(green, "after").expect(200);
+    await command(blue, "return").expect(200);
+    expect(agent.connected).toBe(true);
+    expect(agent.id).toBe(socketId);
+    expect(received).toEqual(["before", "after", "return"]);
+    agent.disconnect();
+  });
+
   it("revalidates remote REST presence and keeps the persisted fallback across replicas", async (ctx) => {
     assertInfrastructureOrSkip(ctx, probe);
     if (serverA === undefined || serverB === undefined) throw new Error("Missing distributed hubs");

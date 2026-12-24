@@ -37,6 +37,10 @@ import {
 } from "../../../../application/agent_commands/bridge_command_replay_guard";
 import { env } from "../../../../shared/config/env";
 import { AgentDisconnectedBeforeDispatchError } from "../../../../shared/errors/agent_disconnected_before_dispatch.error";
+import {
+  actionOutcomeUnknown,
+  sqlOutcomeUnknown,
+} from "../../../../shared/errors/uncertain_delivery";
 import { AppError } from "../../../../shared/errors/app_error";
 import {
   badRequest,
@@ -741,7 +745,7 @@ export const createDispatchRpcCommandToAgent = (
           {
             statusCode: 503,
             code: "SQL_OPERATION_OUTCOME_UNKNOWN",
-            details: { retryable: false, outcome_unknown: true },
+            details: sqlOutcomeUnknown,
           },
         );
       }
@@ -750,11 +754,7 @@ export const createDispatchRpcCommandToAgent = (
           statusCode: 503,
           code: "ACTION_OUTCOME_UNKNOWN",
           details: {
-            retryable: false,
-            outcome_unknown: true,
-            phase: "await_response",
-            origin: "hub",
-            recovery: "reconcile_execution",
+            ...actionOutcomeUnknown,
             hint: "Reconcile input using agent.action.getInputStatus; reconcile execution using agent.action.getExecution or agent.action.findExecution. Do not resend automatically.",
           },
         });

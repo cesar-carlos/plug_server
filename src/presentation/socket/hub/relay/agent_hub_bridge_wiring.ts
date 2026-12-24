@@ -24,7 +24,10 @@ export const createAgentHubBridgeDispatch = (
 ): ((input: DispatchRpcCommandInput) => Promise<DispatchRpcCommandResult>) => {
   const localDispatch = createDispatchRpcCommandToAgent(bridgeDeps);
   const forwardDeps = {
-    presence: getAgentHubPresencePort(),
+    // This module is loaded before Redis boot. The port also changes on reconnect.
+    get presence() {
+      return getAgentHubPresencePort();
+    },
     isAgentRegisteredLocally: (agentId: string): boolean => agentRegistry.isRegistered(agentId),
     hasKnownAgentId: (agentId: string): boolean => agentRegistry.hasKnownAgentId(agentId),
     localDispatch: async (fwdInput: ForwardDispatchInput): Promise<DispatchRpcCommandResult> =>

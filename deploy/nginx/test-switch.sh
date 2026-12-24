@@ -43,8 +43,11 @@ EOF
 cp /fixture/conf.d/00-connection-upgrade-map.conf .
 nginx
 switch() { sh /fixture/switch-hub.sh hub.test "$@"; }
+drained() { sh /fixture/check-hub-drain.sh "$1"; }
 request() { curl -q -fsS --max-time 2 --resolve hub.test:443:127.0.0.1 -d fixture https://hub.test/write; }
 [ "$(request)" = blue ]
+if drained 4000; then exit 1; fi
+drained 4001
 if switch 4000 blue 4001 unexpected; then exit 1; fi
 [ "$(request)" = blue ]
 (
@@ -77,6 +80,8 @@ done
 traffic=$!
 switch 4000 blue 4001 green
 [ "$(request)" = green ]
+if drained 4000 >/tmp/drain 2>&1; then exit 1; fi
+grep -q 'connections remain' /tmp/drain
 touch /tmp/switched
 wait "$socket"
 printf '\201\004blue\201\005still\210\000' >/tmp/expected
@@ -86,6 +91,13 @@ kill -0 "$transfer"
 wait "$transfer"
 cmp /tmp/inflight /tmp/download
 echo "In-flight transfer finished on the previous instance"
+attempt=0
+until drained 4000 >/tmp/drain 2>&1; do
+  attempt=$((attempt+1))
+  [ "$attempt" -lt 100 ] || { cat /tmp/drain; exit 1; }
+  sleep 0.05
+done
+echo "Connection drain confirmed only after the WebSocket and transfer closed"
 switch 4001 green 4000 blue
 touch /tmp/done
 wait "$traffic"

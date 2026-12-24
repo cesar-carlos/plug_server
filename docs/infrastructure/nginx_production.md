@@ -124,7 +124,10 @@ balanceamento personalizado, arquivo montado individualmente ou proxy compartilh
 
 1. Siga as [fases do banco](../api/management_migrations.md). Em cada troca,
    mantenha a instância atual e inicie outra em porta distinta com novo
-   `HUB_INSTANCE_ID`. Confira Redis de presença, armazenamento compartilhado,
+   `HUB_INSTANCE_ID`. Use identificadores distintos também após a normalização
+   das chaves Redis. As duas instâncias precisam compartilhar o mesmo Redis de
+   presença e namespace. Cada instância tem seu próprio canal de comandos,
+   com uma única assinatura por destino. Confira o armazenamento compartilhado,
    compatibilidade de escritores, sessões e tarefas exclusivas antes de prosseguir.
    Use transporte WebSocket. Se houver sessões Socket.IO em polling, garanta
    afinidade durante toda a sessão antes de mudar o tráfego. O modelo de destino
@@ -142,6 +145,33 @@ balanceamento personalizado, arquivo montado individualmente ou proxy compartilh
    WebSockets podem prolongar a drenagem. O comando não encerra conexões nem
    repete requisições. Enquanto o esquema permitir, inverta os pares de porta
    e ID para voltar à versão compatível.
+
+### Agentes conectados durante a troca
+
+O WebSocket permanece no processo que aceitou a conexão. O novo Hub resolve
+a presença a cada comando REST remoto e aguarda a assinatura do canal de resposta
+antes do envio. O Hub que mantém o agente conectado valida o transporte e
+executa o encaminhamento local. Uma resposta perdida não autoriza reenvio.
+Se a execução de SQL ou uma ação mutável ficar com resultado incerto,
+consulte o estado da operação antes de decidir como prosseguir. Um erro
+`404` da réplica também não autoriza reenviar comandos protegidos.
+Se a resposta não alcançar um assinante, procure
+`agent_hub_bridge_reply_publish_failed` nos logs da réplica do agente.
+Conversas de relay e callbacks de streaming ao vivo continuam exigindo afinidade
+na mesma instância. A troca do proxy não migra esses estados entre processos.
+
+Monitore também os retornos de `/api/v1/agents/commands`. A prontidão HTTP e
+os contadores de comandos pendentes podem estar normais com agentes ociosos na
+porta anterior. Mantenha o processo e sua política de reinício enquanto houver
+conexões. Não recrie seu serviço Compose para instalar a próxima versão.
+
+No mesmo namespace de rede do Hub Linux, confira a porta anterior com
+`sh deploy/nginx/check-hub-drain.sh 4000`. O comando recusa a porta ativa,
+configuração desconhecida, troca concorrente ou sessões TCP ainda abertas.
+Ele não encerra processos. Mesmo com saída zero, confira separadamente os
+workers antigos do Nginx, jobs, outros escritores e requisições em andamento.
+Se os agentes continuarem conectados, aguarde a desconexão natural. Adie
+qualquer migração incompatível até a retirada efetiva dos escritores antigos.
 
 O [ensaio da CI](../../deploy/nginx/test-switch.sh) usa Nginx real com TLS e
 respostas simuladas de duas versões. Exercita POSTs durante a troca e o retorno,

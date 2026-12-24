@@ -12,10 +12,12 @@ vi.mock("../../../../src/shared/config/env", () => ({
 
 import {
   createDispatchOrForwardRpcCommand,
+  installBridgeCommandSubscriber,
   type AgentHubBridgeForwardDeps,
 } from "../../../../src/application/services/agent_hub_bridge_forward.service";
 import { AgentDisconnectedBeforeDispatchError } from "../../../../src/shared/errors/agent_disconnected_before_dispatch.error";
 import { notFound } from "../../../../src/shared/errors/http_errors";
+import { logger } from "../../../../src/shared/utils/logger";
 
 const buildDeps = (
   overrides: Partial<AgentHubBridgeForwardDeps> = {},
@@ -37,17 +39,123 @@ const buildDeps = (
   }),
   publishCommand: vi.fn().mockResolvedValue(true),
   publishReply: vi.fn().mockResolvedValue(true),
-  waitForReply: vi.fn().mockResolvedValue(
-    JSON.stringify({
+  waitForReply: vi.fn(async (_id, _timeout, publish: () => Promise<boolean>) => {
+    await publish();
+    return JSON.stringify({
       kind: "success",
       result: { requestId: "fwd-1", response: { forwarded: true } },
-    }),
-  ),
+    });
+  }),
   onBridgeCommand: vi.fn(),
   ...overrides,
 });
 
+describe("installBridgeCommandSubscriber", () => {
+  it("reports a failed owner reply without an unhandled rejection or a second dispatch", async () => {
+    const subscribe = vi.fn<(handler: (message: string) => void) => void>();
+    const deps = buildDeps({
+      onBridgeCommand: subscribe,
+      publishReply: vi.fn().mockRejectedValue(new Error("private Redis connection details")),
+    });
+    const warning = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    try {
+      installBridgeCommandSubscriber(deps);
+      const [receive] = subscribe.mock.calls[0]!;
+      receive(
+        JSON.stringify({
+          kind: "bridge_forward_command",
+          correlationId: "test-reply",
+          agentId: "agent-1",
+          command: { jsonrpc: "2.0", method: "agent.getHealth", id: "1", params: {} },
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(warning).toHaveBeenCalledWith("agent_hub_bridge_reply_publish_failed", {
+          correlationId: "test-reply",
+          agentId: "agent-1",
+        }),
+      );
+      expect(deps.localDispatch).toHaveBeenCalledOnce();
+      expect(deps.publishReply).toHaveBeenCalledOnce();
+    } finally {
+      warning.mockRestore();
+    }
+  });
+});
+
 describe("createDispatchOrForwardRpcCommand", () => {
+  it.each(["timeout", "owner"] as const)(
+    "preserves action reconciliation metadata on an uncertain %s reply",
+    async (outcome) => {
+      const deps = buildDeps({
+        waitForReply: async (_id, _timeout, publish) => {
+          await publish();
+          if (outcome === "timeout") throw new Error("Bridge forward reply timed out");
+          return JSON.stringify({
+            kind: "error",
+            code: "ACTION_OUTCOME_UNKNOWN",
+            statusCode: 503,
+            message: "Reconcile the execution",
+          });
+        },
+      });
+      await expect(
+        createDispatchOrForwardRpcCommand(deps)({
+          agentId: "agent-1",
+          command: {
+            jsonrpc: "2.0",
+            id: "1",
+            method: "agent.action.cancel",
+            params: { execution_id: "exec-1", trace_id: "trace-1", client_token: "fixture" },
+          },
+        }),
+      ).rejects.toMatchObject({
+        code: "ACTION_OUTCOME_UNKNOWN",
+        details: {
+          retryable: false,
+          outcome_unknown: true,
+          phase: "await_response",
+          origin: "hub",
+          recovery: "reconcile_execution",
+        },
+      });
+      expect(deps.publishCommand).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("does not replay a protected operation on a peer after an owner 404", async () => {
+    mockEnv.agentHubClusterInstanceIds = ["hub-local", "hub-remote", "hub-next"];
+    try {
+      const deps = buildDeps({
+        waitForReply: async (_id, _timeout, publish) => {
+          await publish();
+          return JSON.stringify({ kind: "error", statusCode: 404, message: "Unknown operation" });
+        },
+      });
+      await expect(
+        createDispatchOrForwardRpcCommand(deps)({
+          agentId: "agent-1",
+          command: {
+            jsonrpc: "2.0",
+            id: "1",
+            method: "sql.operation.cancel",
+            params: {
+              contractVersion: 1,
+              operationId: "11111111-1111-4111-8111-111111111111",
+              fingerprint: "a".repeat(64),
+              sourcePhysicalId: "b".repeat(64),
+              database: "fixture",
+              client_token: "fixture",
+            },
+          },
+        }),
+      ).rejects.toMatchObject({ statusCode: 404 });
+      expect(deps.publishCommand).toHaveBeenCalledOnce();
+    } finally {
+      mockEnv.agentHubClusterInstanceIds = [];
+    }
+  });
+
   it("dispatches locally when the agent is on this replica", async () => {
     const localDispatch = vi.fn().mockResolvedValue({ requestId: "local", response: {} });
     const dispatch = createDispatchOrForwardRpcCommand(
@@ -76,6 +184,71 @@ describe("createDispatchOrForwardRpcCommand", () => {
 
     expect(deps.publishCommand).toHaveBeenCalledWith("hub-remote", expect.any(String));
     expect(result).toEqual({ requestId: "fwd-1", response: { forwarded: true } });
+  });
+
+  it("does not resend a command to peers after an ambiguous timeout", async () => {
+    mockEnv.agentHubClusterInstanceIds = ["hub-local", "hub-remote", "hub-next"];
+    try {
+      const deps = buildDeps({
+        waitForReply: vi.fn(async (_id, _timeout, publish: () => Promise<boolean>) => {
+          await publish();
+          throw new Error("Bridge forward reply timed out");
+        }),
+      });
+      const dispatch = createDispatchOrForwardRpcCommand(deps);
+      await expect(
+        dispatch({
+          agentId: "agent-1",
+          command: { jsonrpc: "2.0", method: "sql.execute", id: "1", params: { sql: "SELECT 1" } },
+        }),
+      ).rejects.toThrow(/timed out/);
+      expect(deps.publishCommand).toHaveBeenCalledOnce();
+    } finally {
+      mockEnv.agentHubClusterInstanceIds = [];
+    }
+  });
+
+  it("keeps an uncertain SQL execution non-retryable when the owner reply is lost", async () => {
+    const deps = buildDeps({
+      waitForReply: vi.fn(async (_id, _timeout, publish: () => Promise<boolean>) => {
+        await publish();
+        throw new Error("Bridge forward reply timed out");
+      }),
+    });
+    await expect(
+      createDispatchOrForwardRpcCommand(deps)({
+        agentId: "agent-1",
+        command: {
+          jsonrpc: "2.0",
+          id: "1",
+          method: "sql.operation.execute",
+          params: {
+            contractVersion: 1,
+            operationId: "11111111-1111-4111-8111-111111111111",
+            fingerprint: "a".repeat(64),
+            sourcePhysicalId: "b".repeat(64),
+            database: "fixture",
+            client_token: "fixture",
+            timeoutMs: 1000,
+            maxAffectedRows: 1,
+            steps: [
+              {
+                id: "write",
+                effect: "update",
+                sql: "UPDATE fixture SET value=:value WHERE id=:id",
+                params: {},
+                outputs: {},
+                affectedRows: { min: 1, max: 1 },
+              },
+            ],
+          },
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "SQL_OPERATION_OUTCOME_UNKNOWN",
+      details: { retryable: false, outcome_unknown: true },
+    });
+    expect(deps.publishCommand).toHaveBeenCalledOnce();
   });
 
   it("refuses remote forward when streamHandlers are bound (live streaming needs sticky)", async () => {

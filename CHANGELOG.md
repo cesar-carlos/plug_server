@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- Durante a troca de versão, o Hub encaminha comandos REST sem streaming ao processo que mantém o agente conectado. Uma resposta perdida não dispara novo envio a outras réplicas. Operações SQL e ações com resultado incerto preservam as indicações de reconciliação na resposta HTTP. O operador pode conferir as conexões da porta anterior com `deploy/nginx/check-hub-drain.sh`.
+
 - O contrato Client 2.3.0 admite ações vinculadas ao hash da definição e inserções e lotes protegidos pelo journal de operações. O Hub verifica capacidades da sessão autenticada e impede reenvios automáticos de solicitações protegidas.
 
 - Lotes JSON-RPC com consultas vinculadas à identidade da base exigem suporte explícito a lotes na sessão autenticada do agente. Um item sem os recursos exigidos bloqueia o envio inteiro. O Hub evita reenvios de consultas verificadas quando falta a confirmação de recebimento.

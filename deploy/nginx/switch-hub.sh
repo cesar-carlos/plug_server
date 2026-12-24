@@ -75,3 +75,4 @@ wait_edge "$after" || die "candidate not verified through TLS"
 probe "$after" "http://127.0.0.1:$next" || die "candidate lost readiness"
 changed=no
 echo "Active upstream $after. Keep $before running until all old connections drain."
+echo "Before retiring it, run sh deploy/nginx/check-hub-drain.sh $old in the Hub network namespace and verify pending jobs."

@@ -128,8 +128,9 @@ const shutdown = async (): Promise<void> => {
 
 const bootstrap = async (): Promise<void> => {
   await initClientSocketEventPublishIdempotencyRedis();
-  if (process.env.DISTRIBUTED_TEST_PRESENCE === "true") await initAgentHubPresenceRedis();
+  // server.ts imports the socket dispatch before initializing Redis.
   socketRuntime = await import("../../../src/socket");
+  if (process.env.DISTRIBUTED_TEST_PRESENCE === "true") await initAgentHubPresenceRedis();
 
   const { registerHttpRateLimits } =
     await import("../../../src/presentation/http/middlewares/rate_limit.middleware");

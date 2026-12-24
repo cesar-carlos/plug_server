@@ -1,6 +1,17 @@
 import { expect, it } from "vitest";
 import { buildHttpErrorResponseBody } from "../../../../src/presentation/http/helpers/http_error_response";
 
+it("exposes only the two documented SQL uncertainty flags in production", () => {
+  const result = buildHttpErrorResponseBody({
+    code: "SQL_OPERATION_OUTCOME_UNKNOWN",
+    message: "Reconcile the operation",
+    exposeDetails: false,
+    details: { retryable: false, outcome_unknown: true, sql: "private", client_token: "private" },
+  });
+  expect(result.error.details).toEqual({ retryable: false, outcome_unknown: true });
+  expect(JSON.stringify(result)).not.toContain("private");
+});
+
 it("preserves safe action reconciliation metadata in production without leaking private details", () => {
   const result = buildHttpErrorResponseBody({
     code: "ACTION_OUTCOME_UNKNOWN",
