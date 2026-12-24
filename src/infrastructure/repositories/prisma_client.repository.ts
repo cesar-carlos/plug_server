@@ -18,7 +18,7 @@ import type {
   ManagedClientListPage,
 } from "../../domain/repositories/client.repository.interface";
 import { conflict } from "../../shared/errors/http_errors";
-import { prismaClient } from "../database/prisma/client";
+import { getPrismaPool, prismaClient } from "../database/prisma/client";
 
 export class PrismaClientRepository implements IClientRepository, IManagedClientQueryPort {
   async findById(id: string): Promise<Client | null> {
@@ -41,26 +41,14 @@ export class PrismaClientRepository implements IClientRepository, IManagedClient
    * every socket event.
    */
   async findActiveSnapshotById(id: string): Promise<ClientActiveSnapshot | null> {
-    const row = await prismaClient.client.findUnique({
-      where: { id },
-      select: {
-        id: true,
-        status: true,
-        credentialsUpdatedAt: true,
-        authorityVersion: true,
-      },
-    });
-
-    if (!row) {
-      return null;
-    }
-
-    return {
-      id: row.id,
-      status: row.status as ClientStatus,
-      credentialsUpdatedAt: row.credentialsUpdatedAt,
-      authorityVersion: row.authorityVersion,
-    };
+    const pool = await getPrismaPool();
+    const result = await pool.query<ClientActiveSnapshot>(
+      `SELECT id, status, authority_version AS "authorityVersion",
+              credentials_updated_at AT TIME ZONE 'UTC' AS "credentialsUpdatedAt"
+         FROM public.clients WHERE id = $1`,
+      [id],
+    );
+    return result.rows[0] ?? null;
   }
 
   async findByEmail(email: string): Promise<Client | null> {

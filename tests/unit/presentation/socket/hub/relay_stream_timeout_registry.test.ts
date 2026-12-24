@@ -15,7 +15,23 @@ describe("relay_stream_timeout_registry", () => {
 
   afterEach(() => {
     resetRelayStreamTimeouts();
+    vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it("refreshes the idle deadline for every pull and chunk without allocating new timers", () => {
+    const onTimeout = vi.fn();
+    registerRelayStreamTimeouts("req-hot", onTimeout);
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    for (let i = 0; i < 16; i++) {
+      vi.advanceTimersByTime(1);
+      touchRelayStreamTimeout("req-hot");
+    }
+    expect(timers).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(env.socketRelayStreamIdleTimeoutMs - 1);
+    expect(onTimeout).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(onTimeout).toHaveBeenCalledExactlyOnceWith("idle");
   });
 
   it("fires idle timeout when a stream is not touched", async () => {

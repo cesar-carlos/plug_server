@@ -17,7 +17,12 @@ import {
   getRelayRequestRoute,
   removeRelayRequestRoute,
 } from "../registries/relay_request_registry";
-import { addRelayStreamFlowCredits, getRelayStreamForwardedRows } from "./relay_stream_flow_state";
+import {
+  addRelayStreamFlowCredits,
+  getRelayStreamForwardedRows,
+  getRelayStreamBufferedChunkCount,
+  getRelayStreamPendingComplete,
+} from "./relay_stream_flow_state";
 import {
   buildRelayStreamPullDrainOnComplete,
   scheduleRelayStreamDrain,
@@ -177,9 +182,16 @@ export const createPrepareAgentStreamPull = (
       if (route.mode === "relay") {
         relayMetrics.streamPulls += sampledMetricDelta(1);
         touchRelayStreamTimeout(route.requestId);
-        const relayRouteForAudit = getRelayRequestRoute(route.requestId);
         addRelayStreamFlowCredits(route.requestId, windowSize);
+        // The next chunk or terminal frame schedules its own drain.
+        if (
+          getRelayStreamBufferedChunkCount(route.requestId) === 0 &&
+          !getRelayStreamPendingComplete(route.requestId)
+        ) {
+          return { requestId: route.requestId, streamId, windowSize };
+        }
 
+        const relayRouteForAudit = getRelayRequestRoute(route.requestId);
         let pullDrainScheduled = false;
         const schedulePullDrain = (): void => {
           scheduleRelayStreamDrain({

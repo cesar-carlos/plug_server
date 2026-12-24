@@ -13,11 +13,10 @@ import type { Request, Response } from "express";
  * The cost is one SHA-1 pass over the response body, traded for skipping the
  * entire downstream response write when nothing changed.
  */
-export const buildWeakETag = (payload: unknown): string => {
-  const json = JSON.stringify(payload);
-  const digest = createHash("sha1").update(json).digest("base64");
-  return `W/"${digest}"`;
-};
+export const buildWeakETag = (payload: unknown): string => serializedETag(JSON.stringify(payload));
+
+const serializedETag = (json: string | Buffer): string =>
+  `W/"${createHash("sha1").update(json).digest("base64")}"`;
 
 /**
  * Sets ETag before checking Express freshness (including tag lists, HEAD and
@@ -33,24 +32,60 @@ export const sendIfNoneMatch = (request: Request, response: Response, etag: stri
   return false;
 };
 
+const hasCustomJson = (response: Response): boolean =>
+  response.app.get("json replacer") !== undefined ||
+  response.app.get("json spaces") !== undefined ||
+  response.app.get("json escape") !== undefined;
+
+interface JsonRepresentation {
+  readonly json: string | Buffer;
+  readonly etag: string;
+}
+
+const MAX_RETAINED_JSON_BYTES = 64 * 1024;
+
+const sendRepresentation = (
+  request: Request,
+  response: Response,
+  { json, etag }: JsonRepresentation,
+): void => {
+  if (sendIfNoneMatch(request, response, etag)) return;
+  if (!response.getHeader("Content-Type")) {
+    response.setHeader("Content-Type", "application/json; charset=utf-8");
+  }
+  response.status(200).send(json);
+};
+
+/** Only for immutable snapshots already resolved by the authorization and generation checks. */
+export const createSnapshotSender = <T extends object>(
+  serialize: (snapshot: T) => unknown,
+): ((request: Request, response: Response, snapshot: T) => void) => {
+  const representations = new WeakMap<T, JsonRepresentation>();
+  return (request: Request, response: Response, snapshot: T): void => {
+    if (hasCustomJson(response))
+      return sendJsonWithWeakETag(request, response, serialize(snapshot));
+    let representation = representations.get(snapshot);
+    if (!representation) {
+      const json = Buffer.from(JSON.stringify(serialize(snapshot)), "utf8");
+      representation = { json, etag: serializedETag(json) };
+      // Bound extra retention for pages with unusually long profile fields.
+      if (json.length <= MAX_RETAINED_JSON_BYTES) representations.set(snapshot, representation);
+    }
+    sendRepresentation(request, response, representation);
+  };
+};
+
 /** Default Express JSON settings allow hashing and sending the exact same serialization. */
 export const sendJsonWithWeakETag = (
   request: Request,
   response: Response,
   payload: unknown,
 ): void => {
-  if (
-    response.app.get("json replacer") !== undefined ||
-    response.app.get("json spaces") !== undefined ||
-    response.app.get("json escape") !== undefined
-  ) {
+  if (hasCustomJson(response)) {
     if (!sendIfNoneMatch(request, response, buildWeakETag(payload)))
       response.status(200).json(payload);
     return;
   }
   const json = JSON.stringify(payload);
-  const etag = `W/"${createHash("sha1").update(json).digest("base64")}"`;
-  if (sendIfNoneMatch(request, response, etag)) return;
-  if (!response.getHeader("Content-Type")) response.type("application/json");
-  response.status(200).send(json);
+  sendRepresentation(request, response, { json, etag: serializedETag(json) });
 };

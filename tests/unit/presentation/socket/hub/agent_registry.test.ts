@@ -12,12 +12,19 @@ describe("agent_registry session policies", () => {
         userId: null,
         capabilities: {},
       });
+    for (let index = 0; index < 10_000; index++) agentRegistry.touchLiveness(`page-${index}`);
     const iso = vi.spyOn(Date.prototype, "toISOString");
     const page = agentRegistry.listPage({ page: 2, pageSize: 20 });
     expect(page.total).toBe(10_000);
     expect(page.items).toHaveLength(20);
     expect(page.items[0]?.agentId).toBe("page-20");
     expect(iso).toHaveBeenCalledTimes(20);
+    iso.mockClear();
+    expect(agentRegistry.listPage({ page: 2, pageSize: 20 })).toEqual(page);
+    expect(iso).not.toHaveBeenCalled();
+    agentRegistry.touchLiveness("page-27");
+    agentRegistry.listPage({ page: 2, pageSize: 20 });
+    expect(iso).toHaveBeenCalledTimes(1);
     iso.mockClear();
     expect(agentRegistry.listIds()).toHaveLength(10_000);
     expect(iso).not.toHaveBeenCalled();

@@ -16,6 +16,7 @@ describe("RestAgentBridgeService", () => {
   });
 
   it("should project only visible connected agents in registry order and reflect disconnects", () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.now());
     for (let i = 0; i < 1000; i += 1)
       agentRegistry.upsert({
         agentId: `agent-${i}`,
@@ -37,6 +38,8 @@ describe("RestAgentBridgeService", () => {
     );
     const allowed = new Set(["agent-99", "offline", "agent-3"]);
     const expected = agentRegistry.listAll().filter((agent) => allowed.has(agent.agentId));
+    // Invalidate every cached timestamp so projecting hidden agents is still observable.
+    for (let i = 0; i < 1000; i += 1) agentRegistry.touchLiveness(`agent-${i}`);
     const iso = vi.spyOn(Date.prototype, "toISOString");
     expect(service.listConnectedAgents(allowed)).toEqual(expected);
     expect(iso).toHaveBeenCalledTimes(2);

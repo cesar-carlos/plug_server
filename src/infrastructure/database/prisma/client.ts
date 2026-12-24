@@ -5,8 +5,28 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { env } from "../../../shared/config/env";
 import { logger } from "../../../shared/utils/logger";
 
+type PgAdapter = Awaited<ReturnType<PrismaPg["connect"]>>;
+type Pool = ReturnType<PgAdapter["underlyingDriver"]>;
+
+// Expose the driver's pool for hot projections only. Prisma still owns its
+// creation, error handlers, shutdown and replacement after a reconnect.
+class HubPrismaPg extends PrismaPg {
+  pool?: Pool;
+
+  override async connect(): Promise<PgAdapter> {
+    const adapter = await super.connect();
+    this.pool = adapter.underlyingDriver();
+    return adapter;
+  }
+}
+
+interface Database {
+  readonly client: PrismaClient;
+  readonly adapter: HubPrismaPg;
+}
+
 declare global {
-  var prismaClientSingleton: PrismaClient | undefined;
+  var prismaDatabaseSingleton: Database | undefined;
 }
 
 /**
@@ -25,7 +45,8 @@ const resolveLogDefinitions = (): Prisma.LogDefinition[] => {
   ];
 };
 
-const createPrismaClient = (): PrismaClient => {
+const createDatabase = (): Database => {
+  const adapter = new HubPrismaPg({ connectionString: env.databaseUrl });
   /**
    * Cast is needed because `PrismaClient`'s generic log type is computed from
    * the literal `log` array supplied at construction time; passing an
@@ -33,7 +54,7 @@ const createPrismaClient = (): PrismaClient => {
    * `$on` overload cannot narrow. The runtime contract is unchanged.
    */
   const client = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: env.databaseUrl }),
+    adapter,
     log: resolveLogDefinitions(),
   });
   client.$on("warn" as never, (event: Prisma.LogEvent) => {
@@ -48,11 +69,19 @@ const createPrismaClient = (): PrismaClient => {
       target: event.target,
     });
   });
-  return client;
+  return { client, adapter };
 };
 
-export const prismaClient = globalThis.prismaClientSingleton ?? createPrismaClient();
+const database = globalThis.prismaDatabaseSingleton ?? createDatabase();
+export const prismaClient = database.client;
 
 if (process.env.NODE_ENV !== "production") {
-  globalThis.prismaClientSingleton = prismaClient;
+  globalThis.prismaDatabaseSingleton = database;
 }
+
+export const getPrismaPool = async (): Promise<Pool> => {
+  const { adapter } = database;
+  if (!adapter.pool || adapter.pool.ending) await prismaClient.$connect();
+  if (!adapter.pool || adapter.pool.ending) throw new Error("Database pool unavailable");
+  return adapter.pool;
+};

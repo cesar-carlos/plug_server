@@ -5,7 +5,8 @@ import {
 } from "../../../application/policies/agent_visibility.policy";
 import { container } from "../../../shared/di/container";
 import { forbidden } from "../../../shared/errors/http_errors";
-import { sendJsonWithWeakETag } from "../helpers/weak_etag";
+import { createSnapshotSender, sendJsonWithWeakETag } from "../helpers/weak_etag";
+import type { PaginatedAgentList } from "../../../domain/repositories/agent.repository.interface";
 import { getValidated } from "../middlewares/validate.middleware";
 import { getAuthUser, getCurrentManagementRole } from "../middlewares/auth.middleware";
 import type {
@@ -16,6 +17,14 @@ import type {
 import { toAgentCatalogDto } from "../serializers/agent_catalog.serializer";
 
 export { toAgentCatalogDto };
+
+const sendCatalogPage = createSnapshotSender((page: PaginatedAgentList) => ({
+  agents: page.items.map(toAgentCatalogDto),
+  count: page.items.length,
+  total: page.total,
+  page: page.page,
+  pageSize: page.pageSize,
+}));
 
 export const listAgents = async (
   request: Request,
@@ -44,18 +53,7 @@ export const listAgents = async (
     baseFilter,
     authorization,
   );
-  const payload = {
-    agents: pageResult.items.map(toAgentCatalogDto),
-    count: pageResult.items.length,
-    total: pageResult.total,
-    page: pageResult.page,
-    pageSize: pageResult.pageSize,
-  };
-  /**
-   * Catalog reads change rarely; a weak ETag lets pollers short-circuit with
-   * 304 when nothing moved. Headers preserved on both 200 and 304 paths.
-   */
-  sendJsonWithWeakETag(request, response, payload);
+  sendCatalogPage(request, response, pageResult);
 };
 
 export const getAgent = async (

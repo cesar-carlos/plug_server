@@ -13,7 +13,11 @@ import {
   setMyClientStatus,
 } from "../controllers/user_clients.controller";
 import { asyncHandler } from "../middlewares/async_handler";
-import { requireAuthAndActiveAccount, requireRole } from "../middlewares/auth.middleware";
+import {
+  requireAuthAndActiveAccount,
+  requireAuthAndActiveAccountSnapshot,
+  requireRole,
+} from "../middlewares/auth.middleware";
 import { meClientDecisionRateLimit } from "../middlewares/rate_limit.middleware";
 import { validateRequest } from "../middlewares/validate.middleware";
 import {
@@ -85,7 +89,7 @@ export const userClientsRouter = Router();
  */
 userClientsRouter.get(
   "/me/clients",
-  ...requireAuthAndActiveAccount,
+  ...requireAuthAndActiveAccountSnapshot,
   requireRole("user", "admin"),
   validateRequest({ query: userListClientsQuerySchema }),
   asyncHandler(listMyClients),

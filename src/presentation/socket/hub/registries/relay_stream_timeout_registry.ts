@@ -12,7 +12,8 @@ const timeoutByRequestId = new Map<string, RelayStreamTimeoutEntry>();
 
 const armIdleTimer = (requestId: string, entry: RelayStreamTimeoutEntry): void => {
   if (entry.idleHandle) {
-    clearTimeout(entry.idleHandle);
+    entry.idleHandle.refresh();
+    return;
   }
   entry.idleHandle = setTimeout(() => {
     entry.idleHandle = null;

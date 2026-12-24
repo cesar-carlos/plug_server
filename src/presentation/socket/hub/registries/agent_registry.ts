@@ -29,6 +29,7 @@ interface InternalRegisteredAgent {
   /** Pre-computed ISO string for `connectedAt` — never changes after creation. */
   readonly connectedAtIso: string;
   lastSeenAtMs: number;
+  lastSeenAtIso: string | undefined;
   /**
    * Dispatch limits resolved from `capabilities` at registration time.
    * Capabilities are immutable after register, so this can be read directly
@@ -197,7 +198,7 @@ class InMemoryAgentRegistry {
       userId: internal.userId,
       capabilities: internal.capabilities,
       connectedAt: internal.connectedAtIso,
-      lastSeenAt: new Date(internal.lastSeenAtMs).toISOString(),
+      lastSeenAt: (internal.lastSeenAtIso ??= new Date(internal.lastSeenAtMs).toISOString()),
     };
   }
 
@@ -334,6 +335,7 @@ class InMemoryAgentRegistry {
           ? existing.connectedAtIso
           : new Date(connectedAtMs).toISOString(),
       lastSeenAtMs: nowMs,
+      lastSeenAtIso: undefined,
       dispatchPolicy: resolveDispatchPolicy(input.capabilities),
       streamPullWindowPolicy: resolveStreamPullWindowPolicy(input.capabilities),
       healthPiggybackFreshnessThresholdMs: resolveNegotiatedHealthPiggybackFreshnessThresholdMs(
@@ -398,6 +400,7 @@ class InMemoryAgentRegistry {
     }
 
     existing.lastSeenAtMs = Date.now();
+    existing.lastSeenAtIso = undefined;
     this.agents.set(agentId, existing);
     if (options?.markProtocolReady) {
       this.clearReadyTimer(agentId);

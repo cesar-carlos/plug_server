@@ -13,7 +13,13 @@ import {
 import { createPrepareAgentStreamPull } from "../../../../../src/presentation/socket/hub/relay/rpc_bridge_stream_pull";
 import { agentRegistry } from "../../../../../src/presentation/socket/hub/registries/agent_registry";
 import { resetRelayOutboundQueueState } from "../../../../../src/presentation/socket/hub/relay/relay_outbound_queue";
-import { addRelayStreamForwardedRows } from "../../../../../src/presentation/socket/hub/relay/relay_stream_flow_state";
+import {
+  addRelayStreamForwardedRows,
+  getRelayStreamFlowCredits,
+  addRelayStreamBufferedChunk,
+  resetRelayStreamFlowState,
+} from "../../../../../src/presentation/socket/hub/relay/relay_stream_flow_state";
+import * as scheduler from "../../../../../src/presentation/socket/hub/relay/relay_stream_drain_scheduler";
 import { socketEvents } from "../../../../../src/shared/constants/socket_events";
 import { env } from "../../../../../src/shared/config/env";
 import { decodePayloadFrame } from "../../../../../src/shared/utils/payload_frame";
@@ -25,6 +31,7 @@ describe("rpc_bridge_stream_pull", () => {
     resetActiveStreamRegistry();
     resetRelayRequestRegistry();
     resetRelayOutboundQueueState();
+    resetRelayStreamFlowState();
     agentRegistry.clear();
     vi.restoreAllMocks();
     for (const handle of timeoutHandles.splice(0)) {
@@ -100,6 +107,42 @@ describe("rpc_bridge_stream_pull", () => {
 
     expect(getActiveStreamRouteByRequestId("req-1")).toBeUndefined();
     expect(getRelayRequestRoute("req-1")).toBeUndefined();
+  });
+
+  it("grants credits without scheduling empty drains and resumes buffered work on pull", () => {
+    const drain = vi
+      .spyOn(scheduler, "scheduleRelayStreamDrain")
+      .mockImplementation(() => undefined);
+    const emit = vi.fn();
+    const prepare = createPrepareAgentStreamPull({
+      hasRegisteredAgentSocketBridge: () => true,
+      findAgentSocketById: () => ({ emit }),
+      emitToConsumer: vi.fn(),
+    });
+    const requestId = "req-pull";
+    upsertActiveStreamRoute({
+      requestId,
+      agentSocketId: "agent-socket-1",
+      agentId: "agent-1",
+      streamId: "stream-1",
+      streamHandlers: {
+        consumerSocketId: "consumer-1",
+        conversationId: "conv-1",
+        mode: "relay",
+        onChunk: vi.fn(),
+        onComplete: vi.fn(),
+      },
+    });
+    const pull = (): void => {
+      prepare({ requestId, consumerSocketId: "consumer-1", windowSize: 1 }).execute();
+    };
+    pull();
+    expect(getRelayStreamFlowCredits(requestId)).toBe(1);
+    expect(drain).not.toHaveBeenCalled();
+    addRelayStreamBufferedChunk(requestId, { rows: [] }, 11);
+    pull();
+    expect(emit).toHaveBeenCalledTimes(2);
+    expect(drain).toHaveBeenCalledTimes(1);
   });
 
   it("rejects stream pull payloads with mismatched streamId and requestId", () => {

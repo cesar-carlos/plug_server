@@ -10,7 +10,15 @@ import type {
   UserActiveSnapshot,
 } from "../../domain/repositories/user.repository.interface";
 import { conflict } from "../../shared/errors/http_errors";
-import { prismaClient } from "../database/prisma/client";
+import { getPrismaPool, prismaClient } from "../database/prisma/client";
+
+// Only the SQL plan is reusable. Each execution takes a new PostgreSQL snapshot.
+// Prisma stores TIMESTAMP(3) in UTC even when the Node process uses local time.
+const userAuthoritySql = `SELECT id, status, role, authority_version AS "authorityVersion",
+       credentials_updated_at AT TIME ZONE 'UTC' AS "credentialsUpdatedAt"
+  FROM public.users WHERE id = $1`;
+const userAuthorityPlan = "plug_server_user_authority_v1";
+const unnamedPools = new WeakSet<Awaited<ReturnType<typeof getPrismaPool>>>();
 
 export class PrismaUserRepository implements IUserRepository {
   async findById(id: string): Promise<User | null> {
@@ -31,28 +39,30 @@ export class PrismaUserRepository implements IUserRepository {
    * event.
    */
   async findActiveSnapshotById(id: string): Promise<UserActiveSnapshot | null> {
-    const row = await prismaClient.user.findUnique({
-      where: { id },
-      select: {
-        id: true,
-        status: true,
-        credentialsUpdatedAt: true,
-        role: true,
-        authorityVersion: true,
-      },
-    });
-
-    if (!row) {
-      return null;
+    const pool = await getPrismaPool();
+    const values = [id];
+    if (!unnamedPools.has(pool)) {
+      try {
+        const result = await pool.query<UserActiveSnapshot>({
+          name: userAuthorityPlan,
+          text: userAuthoritySql,
+          values,
+        });
+        return result.rows[0] ?? null;
+      } catch (error: unknown) {
+        // Transaction poolers can lose or collide with a named statement.
+        // Retry only this read without a name. All other errors fail closed.
+        if (!(
+          error instanceof Error &&
+          "code" in error &&
+          (error.code === "26000" || error.code === "42P05")
+        ))
+          throw error;
+        unnamedPools.add(pool);
+      }
     }
-
-    return {
-      id: row.id,
-      status: row.status as UserStatus,
-      credentialsUpdatedAt: row.credentialsUpdatedAt,
-      role: row.role,
-      authorityVersion: row.authorityVersion,
-    };
+    const fresh = await pool.query<UserActiveSnapshot>(userAuthoritySql, values);
+    return fresh.rows[0] ?? null;
   }
 
   async findByIds(ids: readonly string[]): Promise<User[]> {

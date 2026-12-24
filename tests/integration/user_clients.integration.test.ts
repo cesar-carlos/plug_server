@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createApp } from "../../src/app";
 import { getTestNoopEmailSender, getTestRepositoryAccess } from "../../src/shared/di/container";
@@ -13,6 +13,29 @@ const emailSender = getTestNoopEmailSender();
 const repositories = getTestRepositoryAccess();
 
 describe("User client governance API", () => {
+  it("lists managed clients without reading the owner's password hash and rejects a revoked token", async () => {
+    const owner = await registerOwnerSession(app, { emailPrefix: "owner-projection" });
+    const current = await repositories.user.findActiveSnapshotById(owner.userId);
+    if (!current) throw new Error("Expected owner");
+    const full = vi.spyOn(repositories.user, "findById");
+    const read = vi.spyOn(repositories.user, "findActiveSnapshotById");
+    try {
+      await request(app)
+        .get("/api/v1/me/clients")
+        .set("Authorization", `Bearer ${owner.accessToken}`)
+        .expect(200);
+      expect(full).not.toHaveBeenCalled();
+      read.mockResolvedValueOnce({ ...current, authorityVersion: current.authorityVersion + 1 });
+      await request(app)
+        .get("/api/v1/me/clients")
+        .set("Authorization", `Bearer ${owner.accessToken}`)
+        .expect(401);
+    } finally {
+      read.mockRestore();
+      full.mockRestore();
+    }
+  });
+
   it("registers client under authenticated owner and lists owner clients", async () => {
     const owner = await registerOwnerSession(app, { emailPrefix: "owner-clients" });
     const ownerProfile = await request(app)

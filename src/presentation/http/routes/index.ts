@@ -30,12 +30,13 @@ httpRouter.use("/client/me/pwa", pwaRouter);
 httpRouter.use("/auth", authRouter);
 httpRouter.use("/client-auth/persona-delegations", clientDelegationRouter);
 httpRouter.use("/client-auth", clientAuthRouter);
+// Resolve these prefixes before entering the unrelated catch-all client routers.
+httpRouter.use("/agents/catalog", agentCatalogRouter);
+httpRouter.use("/agents", agentsRouter);
 httpRouter.use("/", clientAgentsRouter);
 httpRouter.use("/", clientSocketEventsRouter);
 httpRouter.use("/client-access", clientAccessReviewRouter);
 httpRouter.use("/admin/users", adminUsersRouter);
-httpRouter.use("/agents/catalog", agentCatalogRouter);
-httpRouter.use("/agents", agentsRouter);
 httpRouter.use("/", userAgentsRouter);
 httpRouter.use("/", userClientsRouter);
 
