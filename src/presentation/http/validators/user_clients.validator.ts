@@ -1,3 +1,4 @@
+import { decisionProof } from "./client_agents.validator";
 import { z } from "zod";
 
 import { uuidSchema } from "../../../shared/validators/schemas";
@@ -58,6 +59,7 @@ export type UserListClientAccessRequestsQuery = z.infer<
 export const userRejectClientAccessRequestBodySchema = z.preprocess(
   (value) => (value === undefined || value === null ? {} : value),
   z.object({
+    ...decisionProof,
     reason: z.preprocess(
       (value) => (value === "" ? undefined : value),
       z.string().trim().max(500).optional(),

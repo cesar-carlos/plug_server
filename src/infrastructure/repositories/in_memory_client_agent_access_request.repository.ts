@@ -9,6 +9,15 @@ export class InMemoryClientAgentAccessRequestRepository implements IClientAgentA
     return this.store.get(id) ?? null;
   }
 
+  async findByPublicRef(publicRef: string): Promise<ClientAgentAccessRequest | null> {
+    for (const request of this.store.values()) {
+      if (request.publicRef === publicRef) {
+        return request;
+      }
+    }
+    return null;
+  }
+
   async findByClientAndAgent(
     clientId: string,
     agentId: string,

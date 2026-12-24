@@ -54,7 +54,11 @@ const makeService = (deps: {
       listByAgentId: vi.fn().mockResolvedValue([]),
       ...deps.accessRepository,
     } as never,
-    { findById: vi.fn(), ...deps.requestRepository } as never,
+    {
+      findById: vi.fn(),
+      findByPublicRef: vi.fn().mockResolvedValue(null),
+      ...deps.requestRepository,
+    } as never,
     {
       findById: vi.fn(),
       findReviewSummaryById: vi.fn(),
@@ -116,17 +120,19 @@ describe("ClientAgentAccessDecisionService remaining branches", () => {
   });
 
   it("builds a fallback review summary when the client still exists", async () => {
+    const row = makeRequest();
     const service = makeService({
       tokenRepository: {
         findReviewSummaryById: vi.fn().mockResolvedValue(null),
         findById: vi.fn().mockResolvedValue({
           id: tokenId,
+          roundId: row.roundId,
           requestId,
           expiresAt: new Date("2000-01-01T00:00:00.000Z"),
           createdAt: new Date(),
         }),
       },
-      requestRepository: { findById: vi.fn().mockResolvedValue(makeRequest()) },
+      requestRepository: { findById: vi.fn().mockResolvedValue(row) },
       clientRepository: { findById: vi.fn().mockResolvedValue(makeClient()) },
       agentRepository: { findById: vi.fn().mockResolvedValue(makeAgent()) },
     });

@@ -155,6 +155,7 @@ export const actionValidateRunResultSchema = z
     action_id: z.string().min(1),
     action_type: z.string().min(1),
     definition_snapshot_hash: z.string().optional(),
+    definition_guard_version: z.literal(1).optional(),
     would_replay_existing_execution: z.boolean(),
     existing_execution_id: z.string().min(1).optional(),
   })

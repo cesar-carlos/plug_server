@@ -1,0 +1,137 @@
+{
+  "tasks": {
+    "F03/V26": "O catálogo em memória não observa o segundo processo. Demonstrar presença remota com isolamento por titular.",
+    "F04/V16": "O diagnóstico requer agente ativo e duas réplicas. Registrar a resposta RPC e a visibilidade da conexão remota.",
+    "F05/H069-H070": "O simulador não cobre HTTP persistente. Comprovar PUT e DELETE autenticados contra PostgreSQL, além de pwa_push_store.",
+    "F05/WebPush": "Falta provedor autorizado. Confirmar entrega real e invalidação da inscrição com recibo sanitizado.",
+    "F06/V18": "O socket local não atravessa réplicas. Confirmar distribuição e deduplicação pelo broker entre dois processos.",
+    "F07/V19": "Sem agente de homologação, a execução externa fica desligada. Verificar RPC e ação autorizada com confirmação do efeito.",
+    "I03/H066": "A simulação parcial não cobre todos os métodos. Reconciliar cada linha R com evidência de execução RPC.",
+    "F08/V16": "Falta conexão F04 com agente real. Registrar o retorno RPC sobre a conexão autorizada.",
+    "F08/V20": "Sem fixtures privadas dos três motores. Reunir relatório isolado de PostgreSQL, SQL Server e SQL Anywhere.",
+    "F09/V22": "A simulação de autoridade não cobre réplicas. Confirmar bloqueio e revogação nas duas instâncias.",
+    "F09/H024": "Falta socket real para recuperação. Verificar a invalidação de sessão após H024.",
+    "F10/V15": "Faltam instalador e agente Windows isolados. Verificar pareamento, reserva concorrente e registro após recuperação.",
+    "I03/V21": "Falta imagem candidata de CI. Ensaiar atualização e retorno e registrar os digests.",
+    "I03/V22": "A matriz estática não exercita concorrência. Demonstrar isolamento e revogação em duas réplicas.",
+    "Q01/V22": "O perfil padrão usa memória. Executar em PostgreSQL o teste de duas réplicas HTTP com health independente.",
+    "I02/V05": "O filho I02 usa memória. Verificar locks, CAS e preservação das rodadas no teste PostgreSQL do writer."
+  },
+  "cases": [
+    {
+      "file": "tests/integration/gestao_f03_catalog.integration.test.ts",
+      "test": "F03 catalog H020–H023 (V26) V26 connection observed on another Prisma replica (no two-replica fixture; skip ≠ pass)",
+      "task": "F03/V26"
+    },
+    {
+      "file": "tests/integration/gestao_f04_diagnosis.integration.test.ts",
+      "test": "F04 hub diagnosis H072/H074–H077 and H066 R001/R002/R023 (V16) V16 live agent socket returning HTTP 200 + JSON-RPC (no agent fixture; skip ≠ pass)",
+      "task": "F04/V16"
+    },
+    {
+      "file": "tests/integration/gestao_f04_diagnosis.integration.test.ts",
+      "test": "F04 hub diagnosis H072/H074–H077 and H066 R001/R002/R023 (V16) V16 connection observed on another Prisma replica (no two-replica fixture; skip ≠ pass)",
+      "task": "F04/V16"
+    },
+    {
+      "file": "tests/integration/gestao_f05_pwa.integration.test.ts",
+      "test": "F05 hub PWA HTTP (H067 H068; H069/H070 Prisma skipped) H069/H070 against Prisma production store",
+      "task": "F05/H069-H070"
+    },
+    {
+      "file": "tests/integration/gestao_f05_pwa.integration.test.ts",
+      "test": "F05 hub PWA HTTP (H067 H068; H069/H070 Prisma skipped) Real Web Push provider delivery",
+      "task": "F05/WebPush"
+    },
+    {
+      "file": "tests/integration/gestao_f06_socket_events.integration.test.ts",
+      "test": "F06 H071 REST socket events (V09 / V18 / V25) V18 emission across two hub replicas (no two-replica fixture; skip ≠ pass)",
+      "task": "F06/V18"
+    },
+    {
+      "file": "tests/integration/gestao_f07_actions.integration.test.ts",
+      "test": "F07 hub actions H066 R003–R012 (V09 / V16 / V19) V19 live agent socket returning HTTP 200 + JSON-RPC (no agent fixture; skip ≠ pass)",
+      "task": "F07/V19"
+    },
+    {
+      "file": "tests/integration/gestao_f07_actions.integration.test.ts",
+      "test": "F07 hub actions H066 R003–R012 (V09 / V16 / V19) V19 ENABLE_ACTION_IO_HOMOLOGATION live path (flag stays off; skip ≠ pass)",
+      "task": "F07/V19"
+    },
+    {
+      "file": "tests/integration/gestao_f07_actions.integration.test.ts",
+      "test": "F07 hub actions H066 R003–R012 (V09 / V16 / V19) H066 closed with all RPC lines (I03 only; skip ≠ pass)",
+      "task": "I03/H066"
+    },
+    {
+      "file": "tests/integration/gestao_f08_sql.integration.test.ts",
+      "test": "F08 hub SQL H066 R015–R022 (V10 / V16 / V20) V16 live F04 agent socket returning HTTP 200 + JSON-RPC (not assumed; skip ≠ pass)",
+      "task": "F08/V16"
+    },
+    {
+      "file": "tests/integration/gestao_f08_sql.integration.test.ts",
+      "test": "F08 hub SQL H066 R015–R022 (V10 / V16 / V20) V20 real PostgreSQL/MSSQL/SQL Anywhere engine (no private fixture; skip ≠ pass)",
+      "task": "F08/V20"
+    },
+    {
+      "file": "tests/integration/gestao_f09_admin.integration.test.ts",
+      "test": "F09 hub HTTP (H025 H026 H027 H073) Prisma two replicas are not available in this slice",
+      "task": "F09/V22"
+    },
+    {
+      "file": "tests/integration/gestao_f09_admin.integration.test.ts",
+      "test": "F09 hub HTTP (H025 H026 H027 H073) Live F04 sockets and H024 recovery are not assumed",
+      "task": "F09/H024"
+    },
+    {
+      "file": "tests/integration/gestao_f10_instalacao.integration.test.ts",
+      "test": "F10 instalação H024 H064 H065 (V15) V15 Windows plug_agente pairing and recover (cooperation unavailable; skip ≠ pass)",
+      "task": "F10/V15"
+    },
+    {
+      "file": "tests/integration/gestao_f10_instalacao.integration.test.ts",
+      "test": "F10 instalação H024 H064 H065 (V15) V15 reservation on another Prisma replica (no two-replica fixture; skip ≠ pass)",
+      "task": "F10/V15"
+    },
+    {
+      "file": "tests/integration/gestao_f10_instalacao.integration.test.ts",
+      "test": "F10 instalação H024 H064 H065 (V15) V15 live socket F04 register after recover (no live socket; skip ≠ pass)",
+      "task": "F10/V15"
+    },
+    {
+      "file": "tests/integration/gestao_i03_cobertura.integration.test.ts",
+      "test": "I03 hub skips (skip ≠ pass) V21 update/return with CI image (no image; skip ≠ pass)",
+      "task": "I03/V21"
+    },
+    {
+      "file": "tests/integration/gestao_i03_cobertura.integration.test.ts",
+      "test": "I03 hub skips (skip ≠ pass) H066 live RPC with all R lines (no socket; skip ≠ pass)",
+      "task": "I03/H066"
+    },
+    {
+      "file": "tests/integration/gestao_i03_cobertura.integration.test.ts",
+      "test": "I03 hub skips (skip ≠ pass) Prisma two replicas (skip ≠ pass)",
+      "task": "I03/V22"
+    },
+    {
+      "file": "tests/integration/gestao_i03_cobertura.integration.test.ts",
+      "test": "I03 hub skips (skip ≠ pass) F10 Windows/plug_agente (skip ≠ pass)",
+      "task": "F10/V15"
+    },
+    {
+      "file": "tests/integration/gestao_q01_v22.integration.test.ts",
+      "test": "Q01 V22 replicas spawns two HTTP replicas sharing the hub control database",
+      "task": "Q01/V22"
+    },
+    {
+      "file": "tests/unit/application/services/gestao_f05_pwa.test.ts",
+      "test": "F05 hub PWA invariants (H067–H070, simulated provider) Real Web Push provider delivery",
+      "task": "F05/WebPush"
+    },
+    {
+      "file": "tests/integration/gestao_i02_isolated.integration.test.ts",
+      "test": "I02 hub isolado (processo próprio, pin REST, sem /management) Prisma/$queryRaw neste isolado — persistência é memória; skip não é V05",
+      "task": "I02/V05"
+    }
+  ]
+}

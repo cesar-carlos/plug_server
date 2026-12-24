@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import Ajv2020 from "ajv/dist/2020";
+import draft07 from "ajv/dist/refs/json-schema-draft-07.json";
 import addFormats from "ajv-formats";
 
 export const ACTION_IO_SCHEMA_FILES = [
@@ -126,6 +127,17 @@ const withId = (schema: Record<string, unknown>, $id: string): Record<string, un
 
 export const registerPlugAgenteSchemas = (ajv: PlugAgenteAjv, schemasDir: string): void => {
   const read = (name: string): Record<string, unknown> => readJsonFile(join(schemasDir, name));
+
+  // Current batch schemas refer to the journalled operation plan by absolute URI.
+  // Older catalogs have no such dependency. Resolve it locally only.
+  ajv.addMetaSchema(draft07);
+  for (const name of [
+    "rpc.params.sql-operation-execute.schema.json",
+    "rpc.result.sql-operation.schema.json",
+  ]) {
+    if (existsSync(join(schemasDir, name)))
+      ajv.addSchema(withId(read(name), "https://plugagente.dev/schemas/" + name));
+  }
 
   const error = read("rpc.error.schema.json");
   ajv.addSchema(error);

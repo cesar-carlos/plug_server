@@ -1,6 +1,11 @@
 import nodemailer from "nodemailer";
 import type { Transporter } from "nodemailer";
 
+import {
+  buildPublicReviewUrl,
+  HUB_EMAIL_PUBLIC_PATHS,
+  MCP_EMAIL_PUBLIC_PATHS,
+} from "../../application/services/mcp_email_return_urls";
 import type { IEmailSender } from "../../domain/ports/email_sender.port";
 import { logger } from "../../shared/utils/logger";
 import { redactEmail } from "../../shared/utils/pii_redaction";
@@ -8,6 +13,7 @@ import { redactEmail } from "../../shared/utils/pii_redaction";
 export interface NodemailerEmailSenderConfig {
   readonly appName: string;
   readonly appBaseUrl: string;
+  readonly mcpEmailReturnOrigin?: string | null;
   readonly adminEmail: string;
   readonly smtpHost: string;
   readonly smtpPort: number;
@@ -77,7 +83,13 @@ export class NodemailerEmailSender implements IEmailSender {
   }
 
   private reviewPageUrl(reviewToken: string): string {
-    return `${this.normalizedBaseUrl}/api/v1/auth/registration/review?token=${encodeURIComponent(reviewToken)}`;
+    return buildPublicReviewUrl({
+      appBaseUrl: this.normalizedBaseUrl,
+      mcpEmailReturnOrigin: this.config.mcpEmailReturnOrigin ?? null,
+      hubPath: HUB_EMAIL_PUBLIC_PATHS.userRegistrationReview,
+      mcpPath: MCP_EMAIL_PUBLIC_PATHS.userRegistrationReview,
+      token: reviewToken,
+    });
   }
 
   private clientAccessReviewPageUrl(reviewToken: string): string {
@@ -85,11 +97,23 @@ export class NodemailerEmailSender implements IEmailSender {
   }
 
   private clientRegistrationReviewPageUrl(reviewToken: string): string {
-    return `${this.normalizedBaseUrl}/api/v1/client-auth/registration/review?token=${encodeURIComponent(reviewToken)}`;
+    return buildPublicReviewUrl({
+      appBaseUrl: this.normalizedBaseUrl,
+      mcpEmailReturnOrigin: this.config.mcpEmailReturnOrigin ?? null,
+      hubPath: HUB_EMAIL_PUBLIC_PATHS.clientRegistrationReview,
+      mcpPath: MCP_EMAIL_PUBLIC_PATHS.clientRegistrationReview,
+      token: reviewToken,
+    });
   }
 
   private clientPasswordRecoveryReviewPageUrl(recoveryToken: string): string {
-    return `${this.normalizedBaseUrl}/api/v1/client-auth/password-recovery/review?token=${encodeURIComponent(recoveryToken)}`;
+    return buildPublicReviewUrl({
+      appBaseUrl: this.normalizedBaseUrl,
+      mcpEmailReturnOrigin: this.config.mcpEmailReturnOrigin ?? null,
+      hubPath: HUB_EMAIL_PUBLIC_PATHS.clientPasswordRecoveryReview,
+      mcpPath: MCP_EMAIL_PUBLIC_PATHS.clientPasswordRecoveryReview,
+      token: recoveryToken,
+    });
   }
 
   private logSkippedEmail(message: string, emailLabel: string, email: string): void {

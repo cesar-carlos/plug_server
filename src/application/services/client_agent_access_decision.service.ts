@@ -7,6 +7,7 @@ import type { IClientAgentAccessApprovalTxn } from "../../domain/ports/client_ag
 import type { IClientAgentAccessRequestRepository } from "../../domain/repositories/client_agent_access_request.repository.interface";
 import type { IClientRepository } from "../../domain/repositories/client.repository.interface";
 import type { IEmailSender } from "../../domain/ports/email_sender.port";
+import type { ClientAgentAccessRequest } from "../../domain/entities/client_agent_access_request.entity";
 import {
   agentAccessDenied,
   conflict,
@@ -43,6 +44,19 @@ import {
   notifyClientAccessRejected,
 } from "./client_agent_access_notifications";
 import { loadClientsById, toRequestRecord } from "./client_agent_access_request_records";
+import {
+  eligibleActionsForPedido,
+  pedidoEstadoFromRequest,
+  resolveLegacyAccessRequestId,
+  tokenMatchesCurrentRound,
+} from "../../domain/management/access_cycle";
+import { managementTransitionKey } from "../../domain/entities/management_grant.entity";
+import type {
+  H02ComprovanteV1,
+  H02DecisaoV1,
+  H02PedidoV1,
+  H02PublicLinkViewV1,
+} from "../management/h02_contract.v1";
 import type {
   ClientAccessTokenDecisionOptions,
   ClientAgentAccessRequestPage,
@@ -72,9 +86,35 @@ export class ClientAgentAccessDecisionService {
     private readonly pushEnabled = false,
   ) {}
 
+  async verifyDecisionTarget(input: {
+    readonly actor: { userId: string; requestId: string } | { token: string };
+    readonly expectedRevision: number;
+    readonly publicRef?: string | undefined;
+  }): Promise<{ userId: string; requestId: string }> {
+    const actor = input.actor;
+    const token =
+      "token" in actor ? await this.approvalTokenRepository.findById(actor.token) : null;
+    const id = "requestId" in actor ? actor.requestId : token?.requestId;
+    if (!id) throw conflict("Decision target unavailable");
+    const resolved = await this.resolveOwnerRequest(id, input.expectedRevision);
+    if (!resolved.ok) throw resolved.error;
+    const row = resolved.value;
+    const owner = await this.agentIdentityRepository.findOwnerUserId(row.agentId);
+    if (!owner || ("userId" in actor && actor.userId !== owner))
+      throw agentAccessDenied(row.agentId);
+    if (
+      row.status !== "pending" ||
+      (input.publicRef !== undefined && input.publicRef !== row.publicRef) ||
+      (token && (token.roundId !== row.roundId || isExpired(token.expiresAt)))
+    )
+      throw conflict("Access round changed");
+    return { userId: owner, requestId: row.id };
+  }
+
   async getReviewSummaryByToken(tokenId: string): Promise<ClientAgentAccessReviewSummary | null> {
     const summary = await this.approvalTokenRepository.findReviewSummaryById(tokenId);
     if (summary) {
+      if (summary.roundId !== summary.tokenRoundId) return null;
       return {
         clientEmail: summary.clientEmail,
         clientName: summary.clientName,
@@ -91,7 +131,7 @@ export class ClientAgentAccessDecisionService {
     }
 
     const request = await this.clientAgentAccessRequestRepository.findById(token.requestId);
-    if (!request) {
+    if (!request || request.roundId !== token.roundId) {
       return null;
     }
 
@@ -149,11 +189,25 @@ export class ClientAgentAccessDecisionService {
         });
         return err(notFound("Access request"));
       }
-      if (isExpired(token.expiresAt)) {
-        await this.clientAgentAccessRequestRepository.setStatus(request.id, "expired", {
-          reason: clientAgentAccessExpiredDecisionReason,
+      if (!tokenMatchesCurrentRound(token.roundId, request.roundId)) {
+        this.recordPublicDecisionOutcome("approve", "already_processed", startedAtMs);
+        this.logClientAccessDecision("client_access_token_decision_finished", {
+          ...baseLog,
+          accessRequestId: request.id,
+          clientId: request.clientId,
+          agentId: request.agentId,
+          requestStatus: request.status,
+          tokenStatus: "superseded",
+          result: "round_mismatch",
         });
-        await this.approvalTokenRepository.deleteById(tokenId);
+        return err(conflict("Access request round does not match this approval link"));
+      }
+      if (isExpired(token.expiresAt)) {
+        if (request.status === "pending") {
+          await this.clientAgentAccessRequestRepository.setStatus(request.id, "expired", {
+            reason: clientAgentAccessExpiredDecisionReason,
+          });
+        }
         this.recordPublicDecisionOutcome("approve", "expired", startedAtMs);
         this.logClientAccessDecision("client_access_token_decision_finished", {
           ...baseLog,
@@ -249,6 +303,14 @@ export class ClientAgentAccessDecisionService {
           clientId: request.clientId,
           agentId: request.agentId,
           approvedAt,
+          expectedRevision: request.revision,
+          roundId: request.roundId,
+          notificationTransitionKey: managementTransitionKey(
+            request.id,
+            request.roundId,
+            "pending",
+            "approved",
+          ),
           ...(this.pushEnabled
             ? { pushEventId: `approved:${request.id}:${request.requestedAt.toISOString()}` }
             : {}),
@@ -284,7 +346,12 @@ export class ClientAgentAccessDecisionService {
         return err(conflict("Access request already processed"));
       }
 
-      await notifyClientAccessApproved(this.emailSender, client.email, request.agentId);
+      await this.notifyApprovedIfRoundHolds(
+        request.id,
+        request.roundId,
+        client.email,
+        request.agentId,
+      );
       await grantConsumerClientAccessRooms({
         clientId: request.clientId,
         agentId: request.agentId,
@@ -350,11 +417,25 @@ export class ClientAgentAccessDecisionService {
         });
         return err(notFound("Access request"));
       }
-      if (isExpired(token.expiresAt)) {
-        await this.clientAgentAccessRequestRepository.setStatus(request.id, "expired", {
-          reason: clientAgentAccessExpiredDecisionReason,
+      if (!tokenMatchesCurrentRound(token.roundId, request.roundId)) {
+        this.recordPublicDecisionOutcome("reject", "already_processed", startedAtMs);
+        this.logClientAccessDecision("client_access_token_decision_finished", {
+          ...baseLog,
+          accessRequestId: request.id,
+          clientId: request.clientId,
+          agentId: request.agentId,
+          requestStatus: request.status,
+          tokenStatus: "superseded",
+          result: "round_mismatch",
         });
-        await this.approvalTokenRepository.deleteById(tokenId);
+        return err(conflict("Access request round does not match this rejection link"));
+      }
+      if (isExpired(token.expiresAt)) {
+        if (request.status === "pending") {
+          await this.clientAgentAccessRequestRepository.setStatus(request.id, "expired", {
+            reason: clientAgentAccessExpiredDecisionReason,
+          });
+        }
         this.recordPublicDecisionOutcome("reject", "expired", startedAtMs);
         this.logClientAccessDecision("client_access_token_decision_finished", {
           ...baseLog,
@@ -388,6 +469,14 @@ export class ClientAgentAccessDecisionService {
         rejected = await this.approvalTxn.rejectPendingAndConsumeToken({
           requestId: request.id,
           decidedAt,
+          expectedRevision: request.revision,
+          roundId: request.roundId,
+          notificationTransitionKey: managementTransitionKey(
+            request.id,
+            request.roundId,
+            "pending",
+            "rejected",
+          ),
           ...(reason !== undefined ? { reason } : {}),
           consumeTokenId: tokenId,
         });
@@ -436,7 +525,13 @@ export class ClientAgentAccessDecisionService {
         });
         return ok({ clientEmail: "", agentId: request.agentId });
       }
-      await notifyClientAccessRejected(this.emailSender, client.email, request.agentId, reason);
+      await this.notifyRejectedIfRoundHolds(
+        request.id,
+        request.roundId,
+        client.email,
+        request.agentId,
+        reason,
+      );
       this.recordPublicDecisionOutcome("reject", "rejected", startedAtMs);
       this.logClientAccessDecision("client_access_token_decision_finished", {
         ...baseLog,
@@ -468,10 +563,12 @@ export class ClientAgentAccessDecisionService {
     if (!request) {
       return err(notFound("Access request"));
     }
+    if (!tokenMatchesCurrentRound(token.roundId, request.roundId)) {
+      return ok({ status: "expired" });
+    }
     if (isExpired(token.expiresAt)) {
-      // Persist expiry for pending requests so list filters match public status polls
-      // without waiting for the maintenance sweep. Keep the token so a later
-      // approve/reject still returns REGISTRATION_TOKEN_EXPIRED (410), not 404.
+      // Same-round expiry by consultation keeps list filters in sync. An old
+      // code never expires a newer round (H058).
       if (request.status === "pending") {
         await this.clientAgentAccessRequestRepository.setStatus(request.id, "expired", {
           reason: clientAgentAccessExpiredDecisionReason,
@@ -530,11 +627,13 @@ export class ClientAgentAccessDecisionService {
   async approveByOwner(
     ownerUserId: string,
     requestId: string,
+    options?: { readonly expectedRevision?: number },
   ): Promise<Result<{ clientEmail: string; agentId: string }>> {
-    const request = await this.clientAgentAccessRequestRepository.findById(requestId);
-    if (!request) {
-      return err(notFound("Access request"));
+    const resolved = await this.resolveOwnerRequest(requestId, options?.expectedRevision);
+    if (!resolved.ok) {
+      return resolved;
     }
+    const request = resolved.value;
     const ownerResult = await this.assertAgentOwnership(ownerUserId, request.agentId);
     if (!ownerResult.ok) {
       return ownerResult;
@@ -569,6 +668,14 @@ export class ClientAgentAccessDecisionService {
         clientId: request.clientId,
         agentId: request.agentId,
         approvedAt,
+        expectedRevision: request.revision,
+        roundId: request.roundId,
+        notificationTransitionKey: managementTransitionKey(
+          request.id,
+          request.roundId,
+          "pending",
+          "approved",
+        ),
         ...(this.pushEnabled
           ? { pushEventId: `approved:${request.id}:${request.requestedAt.toISOString()}` }
           : {}),
@@ -583,7 +690,12 @@ export class ClientAgentAccessDecisionService {
       return err(conflict("Access request already processed"));
     }
 
-    await notifyClientAccessApproved(this.emailSender, client.email, request.agentId);
+    await this.notifyApprovedIfRoundHolds(
+      request.id,
+      request.roundId,
+      client.email,
+      request.agentId,
+    );
     await grantConsumerClientAccessRooms({
       clientId: request.clientId,
       agentId: request.agentId,
@@ -595,11 +707,13 @@ export class ClientAgentAccessDecisionService {
     ownerUserId: string,
     requestId: string,
     reason?: string,
+    options?: { readonly expectedRevision?: number },
   ): Promise<Result<{ clientEmail: string; agentId: string }>> {
-    const request = await this.clientAgentAccessRequestRepository.findById(requestId);
-    if (!request) {
-      return err(notFound("Access request"));
+    const resolved = await this.resolveOwnerRequest(requestId, options?.expectedRevision);
+    if (!resolved.ok) {
+      return resolved;
     }
+    const request = resolved.value;
     const ownerResult = await this.assertAgentOwnership(ownerUserId, request.agentId);
     if (!ownerResult.ok) {
       return ownerResult;
@@ -614,6 +728,14 @@ export class ClientAgentAccessDecisionService {
       rejected = await this.approvalTxn.rejectPendingAndConsumeToken({
         requestId: request.id,
         decidedAt,
+        expectedRevision: request.revision,
+        roundId: request.roundId,
+        notificationTransitionKey: managementTransitionKey(
+          request.id,
+          request.roundId,
+          "pending",
+          "rejected",
+        ),
         ...(reason !== undefined ? { reason } : {}),
       });
     } catch (error: unknown) {
@@ -631,7 +753,13 @@ export class ClientAgentAccessDecisionService {
       logger.warn("client_access_reject_owner_missing_client", { requestId: request.id });
       return ok({ clientEmail: "", agentId: request.agentId });
     }
-    await notifyClientAccessRejected(this.emailSender, client.email, request.agentId, reason);
+    await this.notifyRejectedIfRoundHolds(
+      request.id,
+      request.roundId,
+      client.email,
+      request.agentId,
+      reason,
+    );
     return ok({ clientEmail: client.email, agentId: request.agentId });
   }
 
@@ -723,12 +851,29 @@ export class ClientAgentAccessDecisionService {
     if (!client) {
       return err(notFound("Client"));
     }
+    const current = await this.clientAgentAccessRequestRepository.findByClientAndAgent(
+      clientId,
+      agentId,
+    );
     let hadAccess: boolean;
     try {
       hadAccess = await this.approvalTxn.revokeAccess({
         clientId,
         agentId,
         reason: clientAgentAccessRevokedByOwnerDecisionReason,
+        ...(current !== null
+          ? {
+              requestId: current.id,
+              roundId: current.roundId,
+              expectedRevision: current.revision,
+              notificationTransitionKey: managementTransitionKey(
+                current.id,
+                current.roundId,
+                current.status,
+                "revoked",
+              ),
+            }
+          : {}),
         ...(this.pushEnabled ? { pushEventId: `revoked:${randomUUID()}` } : {}),
       });
     } catch (error: unknown) {
@@ -744,6 +889,174 @@ export class ClientAgentAccessDecisionService {
       });
     }
     return ok(undefined);
+  }
+
+  async readPair(input: {
+    readonly clientId: string;
+    readonly agentId: string;
+    readonly viewer: "client" | "owner";
+    readonly retryAfter?: string | null;
+  }): Promise<H02PedidoV1 | null> {
+    const request = await this.clientAgentAccessRequestRepository.findByClientAndAgent(
+      input.clientId,
+      input.agentId,
+    );
+    if (!request) {
+      return null;
+    }
+    const hasAccess = await this.clientAgentAccessRepository.hasAccess(
+      request.clientId,
+      request.agentId,
+    );
+    const estado = pedidoEstadoFromRequest(request.status, hasAccess);
+    return {
+      requestId: request.id,
+      roundId: request.roundId,
+      revision: request.revision,
+      clientId: request.clientId,
+      agentId: request.agentId,
+      estado,
+      eligibleActions: eligibleActionsForPedido({
+        estado,
+        viewer: input.viewer,
+        debounced: false,
+      }),
+      retryAfter: input.retryAfter ?? null,
+    };
+  }
+
+  async decideVersioned(decision: H02DecisaoV1): Promise<Result<H02ComprovanteV1>> {
+    const supportId = randomUUID();
+    const result =
+      decision.action === "approve"
+        ? await this.approveByOwner(decision.actorUserId, decision.requestId, {
+            expectedRevision: decision.expectedRevision,
+          })
+        : await this.rejectByOwner(decision.actorUserId, decision.requestId, undefined, {
+            expectedRevision: decision.expectedRevision,
+          });
+    if (!result.ok) {
+      const conflicted = result.error.code === "CONFLICT";
+      const forbidden = result.error.statusCode === 403;
+      return ok({
+        attemptId: decision.attemptId,
+        requestId: decision.requestId,
+        revision: decision.expectedRevision,
+        estado: conflicted ? "conflict" : forbidden ? "forbidden" : "unknown",
+        nextAction: conflicted ? "conferir" : forbidden ? "nenhuma" : "conferir",
+        supportId,
+      });
+    }
+    const request = await this.clientAgentAccessRequestRepository.findById(decision.requestId);
+    return ok({
+      attemptId: decision.attemptId,
+      requestId: request?.id ?? decision.requestId,
+      revision: request?.revision ?? decision.expectedRevision,
+      estado: request?.status ?? "unknown",
+      nextAction: "conferir",
+      supportId,
+    });
+  }
+
+  /**
+   * H057/H058 typed GET for M03/W01. Review never writes. Status may expire
+   * only the round bound to this code.
+   */
+  async readPublicLink(tokenId: string): Promise<H02PublicLinkViewV1 | null> {
+    const summary = await this.approvalTokenRepository.findReviewSummaryById(tokenId);
+    const token = summary === null ? await this.approvalTokenRepository.findById(tokenId) : null;
+    if (summary === null && token === null) {
+      return null;
+    }
+    const requestId = summary?.requestId ?? token?.requestId;
+    if (requestId === undefined) {
+      return null;
+    }
+    const request = await this.clientAgentAccessRequestRepository.findById(requestId);
+    if (!request) {
+      return null;
+    }
+    const tokenRoundId = summary?.tokenRoundId ?? token?.roundId;
+    const currentRound = tokenMatchesCurrentRound(tokenRoundId, request.roundId);
+    const expiresAt = summary?.expiresAt ?? token?.expiresAt;
+    const tokenStatus =
+      expiresAt !== undefined && isExpired(expiresAt)
+        ? "expired"
+        : currentRound
+          ? "pending"
+          : "superseded";
+    const hasAccess = await this.clientAgentAccessRepository.hasAccess(
+      request.clientId,
+      request.agentId,
+    );
+    const estado = pedidoEstadoFromRequest(request.status, hasAccess);
+    return {
+      requestId: request.id,
+      roundId: request.roundId,
+      revision: request.revision,
+      currentRound,
+      estado,
+      tokenStatus,
+      clientEmail: summary?.clientEmail ?? "",
+      clientName: summary?.clientName ?? "",
+      agentId: request.agentId,
+      ...(summary?.agentName !== undefined ? { agentName: summary.agentName } : {}),
+      eligibleActions: currentRound
+        ? eligibleActionsForPedido({ estado, viewer: "owner", debounced: false })
+        : ["conferir"],
+    };
+  }
+
+  private async resolveOwnerRequest(
+    requestId: string,
+    expectedRevision?: number,
+  ): Promise<Result<ClientAgentAccessRequest>> {
+    const [byId, byPublicRef] = await Promise.all([
+      this.clientAgentAccessRequestRepository.findById(requestId),
+      this.clientAgentAccessRequestRepository.findByPublicRef(requestId),
+    ]);
+    const resolved = resolveLegacyAccessRequestId({
+      requestId,
+      byId,
+      byPublicRef,
+      ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+    });
+    if (!resolved.ok) {
+      return resolved.reason === "conflict"
+        ? err(conflict("Access request round proof is missing"))
+        : err(notFound("Access request"));
+    }
+    if (expectedRevision !== undefined && resolved.request.revision !== expectedRevision) {
+      return err(conflict("Access request revision does not match"));
+    }
+    return ok(resolved.request);
+  }
+
+  private async notifyApprovedIfRoundHolds(
+    requestId: string,
+    roundId: string,
+    clientEmail: string,
+    agentId: string,
+  ): Promise<void> {
+    const current = await this.clientAgentAccessRequestRepository.findById(requestId);
+    if (current === null || current.roundId !== roundId || current.status !== "approved") {
+      return;
+    }
+    await notifyClientAccessApproved(this.emailSender, clientEmail, agentId);
+  }
+
+  private async notifyRejectedIfRoundHolds(
+    requestId: string,
+    roundId: string,
+    clientEmail: string,
+    agentId: string,
+    reason?: string,
+  ): Promise<void> {
+    const current = await this.clientAgentAccessRequestRepository.findById(requestId);
+    if (current === null || current.roundId !== roundId || current.status !== "rejected") {
+      return;
+    }
+    await notifyClientAccessRejected(this.emailSender, clientEmail, agentId, reason);
   }
 
   private async assertAgentOwnership(ownerUserId: string, agentId: string): Promise<Result<void>> {

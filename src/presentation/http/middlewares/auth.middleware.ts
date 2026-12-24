@@ -2,6 +2,8 @@ import type { NextFunction, Request, RequestHandler, Response } from "express";
 
 import type { Client } from "../../../domain/entities/client.entity";
 import type { User } from "../../../domain/entities/user.entity";
+import { assertManagementChannel } from "../../../domain/policies/account_authority.policy";
+import type { UserActiveSnapshot } from "../../../domain/repositories/user.repository.interface";
 import { container } from "../../../shared/di/container";
 import { forbidden, unauthorized } from "../../../shared/errors/http_errors";
 import type { Result } from "../../../shared/errors/result";
@@ -72,8 +74,22 @@ export const requireRole =
   (...roles: string[]) =>
   (_request: Request, response: Response, next: NextFunction): void => {
     const user = response.locals.authUser as JwtAccessPayload | undefined;
-    const role = user?.role;
-    if (!user || !role || !roles.includes(role)) {
+    if (!user?.sub) {
+      next(unauthorized("Authentication required"));
+      return;
+    }
+    const channel = assertManagementChannel({
+      ...(user.principal_type !== undefined ? { principalType: user.principal_type } : {}),
+      ...(user.agent_id !== undefined ? { agentId: user.agent_id } : {}),
+    });
+    if (!channel.ok) {
+      next(channel.error);
+      return;
+    }
+    const loadedUser = response.locals.activeAccountUser as User | undefined;
+    const snapshot = response.locals.activeAccountUserSnapshot as UserActiveSnapshot | undefined;
+    const currentRole = loadedUser?.role ?? snapshot?.role;
+    if (!currentRole || !roles.includes(currentRole)) {
       next(forbidden("Insufficient permissions"));
       return;
     }
@@ -91,6 +107,12 @@ export const getAuthClient = (response: Response): JwtAccessPayload => {
   const client = response.locals.authClient as JwtAccessPayload | undefined;
   if (!client) throw unauthorized("Client authentication required");
   return client;
+};
+
+export const getCurrentManagementRole = (response: Response): string | undefined => {
+  const loadedUser = response.locals.activeAccountUser as User | undefined;
+  const snapshot = response.locals.activeAccountUserSnapshot as UserActiveSnapshot | undefined;
+  return loadedUser?.role ?? snapshot?.role;
 };
 
 /**
@@ -115,6 +137,7 @@ export const requireActiveAccount = async (
     authUser.sub,
     response.locals.activeAccountUser,
     authUser.credentials_version,
+    authUser.authority_version,
   );
   if (!result.ok) {
     next(result.error);
@@ -137,6 +160,7 @@ export const resolveActiveAccountUser = async (
     userId,
     response.locals.activeAccountUser,
     authUser?.credentials_version,
+    authUser?.authority_version,
   );
 };
 
@@ -170,9 +194,10 @@ export const requireActiveAccountSnapshot = async (
     next(forbidden("User token required"));
     return;
   }
-  const result = await container.authService.getActiveAccountUserSnapshot(
+  const result = await container.authService.getFreshActiveAccountUserSnapshot(
     authUser.sub,
     authUser.credentials_version,
+    authUser.authority_version,
   );
   if (!result.ok) {
     next(result.error);
@@ -204,6 +229,7 @@ const requirePrincipalActiveAccount = async (
       authPrincipal.sub,
       undefined,
       authPrincipal.credentials_version,
+      authPrincipal.authority_version,
     );
     if (!result.ok) {
       next(result.error);
@@ -218,6 +244,7 @@ const requirePrincipalActiveAccount = async (
     authPrincipal.sub,
     response.locals.activeAccountUser,
     authPrincipal.credentials_version,
+    authPrincipal.authority_version,
   );
   if (!result.ok) {
     next(result.error);
@@ -247,6 +274,7 @@ export const requireClientActiveAccount = async (
     authClient.sub,
     undefined,
     authClient.credentials_version,
+    authClient.authority_version,
   );
   if (!result.ok) {
     next(result.error);
@@ -286,6 +314,7 @@ const requireClientFreshActiveAccount = async (
   const result = await container.clientAuthService.getFreshActiveClientSnapshot(
     principal.sub,
     principal.credentials_version,
+    principal.authority_version,
   );
   if (!result.ok) {
     next(result.error);
@@ -310,10 +339,12 @@ const requirePrincipalFreshActiveAccount = async (
       ? await container.clientAuthService.getFreshActiveClientSnapshot(
           principal.sub,
           principal.credentials_version,
+          principal.authority_version,
         )
       : await container.authService.getFreshActiveAccountUserSnapshot(
           principal.sub,
           principal.credentials_version,
+          principal.authority_version,
         );
   if (!result.ok) {
     next(result.error);

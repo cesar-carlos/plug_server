@@ -1,3 +1,5 @@
+import { env } from "../../../shared/config/env";
+import { createManagementRouter } from "./management.routes";
 import { pwaRouter } from "./pwa.routes";
 import { clientDelegationRouter } from "./client_delegation.routes";
 import { Router } from "express";
@@ -21,6 +23,7 @@ import { clientSocketEventsRouter } from "./client_socket_events.routes";
 import { userClientsRouter } from "./user_clients.routes";
 
 export const httpRouter = Router();
+if (env.managementOrigins.size > 0) httpRouter.use(createManagementRouter());
 
 httpRouter.use("/client/me/pwa", pwaRouter);
 

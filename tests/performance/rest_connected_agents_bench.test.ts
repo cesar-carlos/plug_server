@@ -31,6 +31,7 @@ it("measures connected-agent listing over HTTP with fixed authorization results"
       `/${role}`,
       (_req, res, next) => {
         res.locals.authUser = { sub: "benchmark-user", role };
+        res.locals.activeAccountUserSnapshot = { role };
         res.locals.validated = { query: {} };
         next();
       },

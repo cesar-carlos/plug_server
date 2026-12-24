@@ -39,7 +39,11 @@ const writeTree = (
 };
 
 const runCheck = (root?: string): { status: number | null; stderr: string } => {
-  const result = spawnSync("python3", root ? [script, root] : [script], { encoding: "utf8" });
+  const result = spawnSync(
+    process.platform === "win32" ? "python" : "python3",
+    root ? [script, root] : [script],
+    { encoding: "utf8" },
+  );
   return { status: result.status, stderr: result.stderr };
 };
 

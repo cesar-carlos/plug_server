@@ -18,6 +18,7 @@ export interface JwtAccessPayload {
   readonly installation_version?: number;
   readonly provisional_hash?: string;
   readonly credentials_version?: number;
+  readonly authority_version?: number;
   readonly iat?: number;
   /** JWT standard expiration (unix seconds). Always present in tokens we sign. */
   readonly exp?: number;

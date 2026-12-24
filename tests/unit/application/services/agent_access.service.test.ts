@@ -97,7 +97,7 @@ describe("AgentAccessService.assertPrincipalAccess — access cache", () => {
     expect(accessSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("returns ok on second call without hitting the DB (cache hit)", async () => {
+  it("revalidates the grant on every call so a warm replica cannot keep revoked access", async () => {
     const { service, snapshotSpy, accessSpy } = await buildService();
     await service.assertPrincipalAccess({ type: "client", id: clientId }, agentId);
     snapshotSpy.mockClear();
@@ -105,8 +105,7 @@ describe("AgentAccessService.assertPrincipalAccess — access cache", () => {
 
     const result = await service.assertPrincipalAccess({ type: "client", id: clientId }, agentId);
     expect(result.ok).toBe(true);
-    expect(snapshotSpy).toHaveBeenCalledTimes(0);
-    expect(accessSpy).toHaveBeenCalledTimes(0);
+    expect(snapshotSpy.mock.calls.length + accessSpy.mock.calls.length).toBeGreaterThan(0);
   });
 
   it("re-queries the DB after cache TTL expires", async () => {
@@ -231,5 +230,44 @@ describe("AgentAccessService.assertPrincipalAccess — access cache", () => {
       type: "client",
       clientId,
     });
+  });
+
+  it("rechecks the actual Admin on every access even after a previous success", async () => {
+    const agents = new InMemoryAgentRepository();
+    await agents.save(Agent.create({ agentId, name: "Admin test" }));
+    let role = "admin";
+    const service = new AgentAccessService(
+      agents,
+      new InMemoryAgentIdentityRepository(),
+      new InMemoryClientAgentAccessRepository(),
+      {
+        findActiveSnapshotById: async (id) => ({
+          id,
+          role,
+          status: "active",
+          authorityVersion: 1,
+          credentialsUpdatedAt: new Date(),
+        }),
+      },
+    );
+    const principal = { type: "user", id: "actor", role: "admin" } as const;
+    expect((await service.assertPrincipalAccess(principal, agentId)).ok).toBe(true);
+    role = "user";
+    expect((await service.assertPrincipalAccess(principal, agentId)).ok).toBe(false);
+  });
+
+  it("does not treat JWT admin as data-channel access to an unowned agent", async () => {
+    const agentRepository = new InMemoryAgentRepository();
+    await agentRepository.save(Agent.create({ agentId, name: "Test Agent" }));
+    const service = new AgentAccessService(
+      agentRepository,
+      new InMemoryAgentIdentityRepository(),
+      new InMemoryClientAgentAccessRepository(),
+    );
+    const result = await service.assertPrincipalAccess(
+      { type: "user", id: "stranger", role: "admin" },
+      agentId,
+    );
+    expect(result.ok).toBe(false);
   });
 });

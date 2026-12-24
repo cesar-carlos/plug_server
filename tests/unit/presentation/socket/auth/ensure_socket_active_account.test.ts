@@ -4,7 +4,7 @@ import {
   assertJwtUserAccountActive,
   ensureJwtUserAccountActive,
 } from "../../../../../src/presentation/socket/auth/ensure_socket_active_account";
-import { forbidden, notFound } from "../../../../../src/shared/errors/http_errors";
+import { forbidden, invalidToken, notFound } from "../../../../../src/shared/errors/http_errors";
 import { err, ok } from "../../../../../src/shared/errors/result";
 import * as authAccountMetrics from "../../../../../src/shared/metrics/auth_account.metrics";
 import * as socketConsumerMetrics from "../../../../../src/shared/metrics/socket_consumer.metrics";
@@ -38,6 +38,7 @@ const activeUserSnapshot = (id: string) =>
     status: "active" as const,
     credentialsUpdatedAt: new Date(0),
     role: "user",
+    authorityVersion: 1,
   }) as const;
 
 const userPayload = { sub: "u1", role: "user", tokenType: "access" as const };
@@ -122,6 +123,7 @@ describe("assertJwtUserAccountActive", () => {
         id: "client-1",
         status: "active",
         credentialsUpdatedAt: new Date(0),
+        authorityVersion: 1,
       }),
     );
 
@@ -131,29 +133,67 @@ describe("assertJwtUserAccountActive", () => {
       tokenType: "access",
     });
 
-    expect(mockedGetActiveClient).toHaveBeenCalledWith("client-1", undefined);
+    expect(mockedGetActiveClient).toHaveBeenCalledWith("client-1", undefined, undefined);
     expect(mockedGetActiveUser).not.toHaveBeenCalled();
   });
 
-  it("skips DB validation when auth snapshot is still within TTL", async () => {
+  it("V22: ignores TTL > 0 and revalidates a warm socket snapshot against the database", async () => {
     overrideEnv("socketAuthAccountSnapshotTtlMs", 60_000);
+    mockedGetActiveUser.mockResolvedValue(ok(activeUserSnapshot("u1")));
     const socket = {
       data: {
         authSnapshot: {
           subjectId: "u1",
           principalType: "user" as const,
           credentialsVersion: 7,
+          authorityVersion: 1,
           validatedAtMs: Date.now(),
         },
       },
     };
 
     await assertJwtUserAccountActive(
-      { sub: "u1", role: "user", tokenType: "access", credentials_version: 7 },
+      {
+        sub: "u1",
+        role: "user",
+        tokenType: "access",
+        credentials_version: 7,
+        authority_version: 1,
+      },
       socket as never,
     );
 
-    expect(mockedGetActiveUser).not.toHaveBeenCalled();
+    expect(mockedGetActiveUser).toHaveBeenCalledWith("u1", 7, 1);
+  });
+
+  it("V22: replica B with a warm snapshot still observes block before TTL", async () => {
+    overrideEnv("socketAuthAccountSnapshotTtlMs", 30_000);
+    mockedGetActiveUser.mockResolvedValue(err(forbidden("Account is blocked")));
+    const replicaB = {
+      data: {
+        authSnapshot: {
+          subjectId: "u1",
+          principalType: "user" as const,
+          credentialsVersion: 7,
+          authorityVersion: 1,
+          validatedAtMs: Date.now(),
+        },
+      },
+    };
+
+    await expect(
+      assertJwtUserAccountActive(
+        {
+          sub: "u1",
+          role: "admin",
+          tokenType: "access",
+          credentials_version: 7,
+          authority_version: 1,
+        },
+        replicaB as never,
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(mockedGetActiveUser).toHaveBeenCalledWith("u1", 7, 1);
   });
 
   it("revalidates against DB when credentials_version no longer matches snapshot", async () => {
@@ -165,18 +205,56 @@ describe("assertJwtUserAccountActive", () => {
           subjectId: "u1",
           principalType: "user" as const,
           credentialsVersion: 1,
+          authorityVersion: 1,
           validatedAtMs: Date.now(),
         },
       },
     };
 
     await assertJwtUserAccountActive(
-      { sub: "u1", role: "user", tokenType: "access", credentials_version: 2 },
+      {
+        sub: "u1",
+        role: "user",
+        tokenType: "access",
+        credentials_version: 2,
+        authority_version: 1,
+      },
       socket as never,
     );
 
-    expect(mockedGetActiveUser).toHaveBeenCalledWith("u1", 2);
+    expect(mockedGetActiveUser).toHaveBeenCalledWith("u1", 2, 1);
     expect(socket.data.authSnapshot?.credentialsVersion).toBe(2);
+    expect(socket.data.authSnapshot?.authorityVersion).toBe(1);
+  });
+
+  it("V22: replica B with a warm snapshot still observes role fence before TTL", async () => {
+    overrideEnv("socketAuthAccountSnapshotTtlMs", 60_000);
+    mockedGetActiveUser.mockResolvedValue(err(invalidToken("Invalid or expired access token")));
+    const replicaB = {
+      data: {
+        authSnapshot: {
+          subjectId: "u1",
+          principalType: "user" as const,
+          credentialsVersion: 7,
+          authorityVersion: 1,
+          validatedAtMs: Date.now(),
+        },
+      },
+    };
+
+    await expect(
+      assertJwtUserAccountActive(
+        {
+          sub: "u1",
+          role: "admin",
+          tokenType: "access",
+          credentials_version: 7,
+          authority_version: 1,
+        },
+        replicaB as never,
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_TOKEN" });
+    expect(mockedGetActiveUser).toHaveBeenCalledWith("u1", 7, 1);
   });
 
   it("dedupes concurrent DB validations for the same socket", async () => {
@@ -199,6 +277,7 @@ describe("assertJwtUserAccountActive", () => {
       expect.objectContaining({
         subjectId: "u1",
         principalType: "user",
+        authorityVersion: undefined,
       }),
     );
   });

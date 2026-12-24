@@ -19,6 +19,7 @@ export type RegisterBody = z.infer<typeof registerBodySchema>;
 
 export const registrationTokenQuerySchema = z.object({
   token: registrationOpaqueTokenSchema,
+  format: z.enum(["json"]).optional(),
 });
 
 export type RegistrationTokenQuery = z.infer<typeof registrationTokenQuerySchema>;

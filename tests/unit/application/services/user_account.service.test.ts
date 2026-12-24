@@ -45,9 +45,13 @@ const makeService = (
   },
   authService: AccountAuthService = createAccountAuthService(),
   updateMyCelularResult: unknown = ok(makeUser()),
+  setRoleResult: unknown = adminSetUserStatusResult,
 ): UserAccountService =>
   new UserAccountService(
-    { execute: vi.fn().mockResolvedValue(adminSetUserStatusResult) } as never,
+    {
+      execute: vi.fn().mockResolvedValue(adminSetUserStatusResult),
+      setRole: vi.fn().mockResolvedValue(setRoleResult),
+    } as never,
     { execute: vi.fn().mockResolvedValue(updateMyCelularResult) } as never,
     agentAccessService as never,
     authService,
@@ -123,8 +127,8 @@ describe("UserAccountService", () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(authService.invalidateSnapshotCache).not.toHaveBeenCalled();
-    expect(agentAccessService.invalidateAccessCacheForUser).not.toHaveBeenCalled();
+    expect(authService.invalidateSnapshotCache).toHaveBeenCalledWith(activeUser.id);
+    expect(agentAccessService.invalidateAccessCacheForUser).toHaveBeenCalledWith(activeUser.id);
     expect(disconnectConsumer).not.toHaveBeenCalled();
     expect(disconnectAgent).not.toHaveBeenCalled();
   });
@@ -175,5 +179,40 @@ describe("UserAccountService", () => {
 
     expect(result.ok).toBe(false);
     expect(authService.getMeProfile).not.toHaveBeenCalled();
+  });
+
+  it("evicts authority and disconnects sockets when an admin role is dropped", async () => {
+    const demoted = User.copy(makeUser("active"), { role: "user", authorityVersion: 2 });
+    const disconnectAgent = vi.fn().mockResolvedValue(undefined);
+    const disconnectConsumer = vi.fn().mockResolvedValue(undefined);
+    const agentAccessService = { invalidateAccessCacheForUser: vi.fn() };
+    const authService = createAccountAuthService();
+    disposers.push(registerAgentSocketControlHandler({ disconnectPrincipal: disconnectAgent }));
+    disposers.push(
+      registerConsumerSocketControlHandler({
+        disconnectPrincipal: disconnectConsumer,
+        revokeClientAccess: vi.fn(),
+        grantClientAccess: vi.fn(),
+        invalidateUserAccessSnapshot: vi.fn().mockResolvedValue(undefined),
+      }),
+    );
+
+    const service = makeService(
+      ok(demoted),
+      agentAccessService,
+      authService,
+      ok(demoted),
+      ok(demoted),
+    );
+    const result = await service.adminSetUserRole({
+      targetUserId: demoted.id,
+      role: "user",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(authService.invalidateSnapshotCache).toHaveBeenCalledWith(demoted.id);
+    expect(agentAccessService.invalidateAccessCacheForUser).toHaveBeenCalledWith(demoted.id);
+    expect(disconnectConsumer).toHaveBeenCalled();
+    expect(disconnectAgent).toHaveBeenCalled();
   });
 });

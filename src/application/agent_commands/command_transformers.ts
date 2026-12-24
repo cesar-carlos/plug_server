@@ -136,7 +136,10 @@ export const extractSqlStatementTimeoutMs = (
         item.method === "sql.executeBatch" ||
         item.method === "sql.bulkInsert"
       ) {
-        const t = item.params.options?.timeout_ms;
+        const t =
+          "protectedOperation" in item.params
+            ? item.params.timeoutMs
+            : item.params.options?.timeout_ms;
         if (typeof t === "number" && Number.isFinite(t)) {
           max = max === undefined ? t : Math.max(max, t);
         }
@@ -150,7 +153,10 @@ export const extractSqlStatementTimeoutMs = (
     command.method === "sql.executeBatch" ||
     command.method === "sql.bulkInsert"
   ) {
-    const t = command.params.options?.timeout_ms;
+    const t =
+      "protectedOperation" in command.params
+        ? command.params.timeoutMs
+        : command.params.options?.timeout_ms;
     return typeof t === "number" && Number.isFinite(t) ? t : undefined;
   }
 

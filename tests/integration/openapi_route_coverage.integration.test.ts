@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { Router } from "express";
 import request from "supertest";
 import { expect, it, vi } from "vitest";
@@ -32,7 +34,15 @@ it("documents exactly the HTTP methods and paths mounted under /api/v1", async (
       });
     }
     visit(httpRouter, "");
+    const documentedPairs = documented.map((row) => row.toUpperCase());
     expect(documented.sort()).toEqual(registered.sort());
+    expect(documentedPairs).toHaveLength(77);
+    const management = JSON.parse(
+      readFileSync(resolve("contracts/plug-mcp-management-v1.json"), "utf8"),
+    ) as { api: { operations: { method: string; path: string }[] } };
+    expect(
+      management.api.operations.map((row) => `${row.method.toLowerCase()} ${row.path}`).sort(),
+    ).toEqual(documented.sort());
   } finally {
     mounts.mockRestore();
   }

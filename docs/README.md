@@ -1,16 +1,16 @@
 # Documentação do plug_server
 
+Para mudar código, comece pelas [regras](../AGENTS.md) e busque uma linha no
+[índice de implementações](implementacoes.md). Para integrar ou operar o hub,
+escolha o guia abaixo. Consulte decisões e estudos só para recuperar o histórico.
+
 ## Por onde começar
 
-| Quero… | Comece por | Consulte também |
-| --- | --- | --- |
-| Executar o servidor | [Instalação local](../README.md#executar-localmente) | [Configuração](configuration.md) |
-| Atualizar o Node do servidor | [Versão e dependências](configuration.md#atualizar-o-node-do-servidor) | [Cobertura da CI](performance/performance_hub_agent.md#cobertura-da-ci-para-mudanças-de-node) |
-| Entender o fluxo de comandos | [Arquitetura e canais](PROJECT_OVERVIEW.md) | [Integração com o agente](plug_agente/README.md) |
-| Configurar acesso | [Propriedade, aprovação e revogação](api/client_agent_business_rules.md) | [Estados de usuário](api/user_status.md) |
-| Integrar por HTTP | [Ponte REST e exemplos](api/api_rest_bridge.md) | [Contrato versionado do MCP](api/api_rest_bridge.md#contrato-versionado-do-plug_mcp) |
-| Receber resultados em tempo real | [Cliente Socket.IO](socket/socket_client_sdk.md) | [Protocolo relay](socket/socket_relay_protocol.md) |
-| Revisar uma alteração | [Testes e evidências](../README.md#revisões-correções-e-evidências) | [Histórico](../CHANGELOG.md) |
+- [Executar localmente](../README.md#executar-localmente), [configurar o ambiente](configuration.md) ou [atualizar o Node](configuration.md#atualizar-o-node-do-servidor).
+- [Entender os canais](PROJECT_OVERVIEW.md#canais-de-comunicação) e [integrar o agente](plug_agente/README.md).
+- [Aprovar ou revogar acesso](api/client_agent_business_rules.md) e [verificar o estado da conta](api/user_status.md).
+- [Enviar comandos REST](api/api_rest_bridge.md) ou [usar Socket.IO](socket/socket_client_sdk.md) com o [protocolo relay](socket/socket_relay_protocol.md).
+- [Revisar uma alteração](../README.md#revisões-correções-e-evidências) e [conferir a cobertura da CI](performance/performance_hub_agent.md#cobertura-da-ci-para-mudanças-de-node).
 
 ## Integrações
 
@@ -19,8 +19,16 @@
 - [Operações SQL persona-v2](api/api_rest_bridge.md#persona-v2-sql-operation-contract-in-progress) — negociação, resultados incertos e reconciliação.
 - [Colmeia PWA e Web Push](pwa.md).
 
+### MCP e gestão
+
+- [Contrato de execução](api/api_rest_bridge.md#contrato-versionado-do-plug_mcp) e [projeção de gestão](api/management_mcp.md) têm versões e verificações independentes.
+- [Concessões HTTP opcionais](api/management_grants.md) e [decisões por rodada](api/management_mcp.md#decisões-por-rodada).
+- [Instalação F10](gestao-f10.md), [testes Q01](gestao-q01-harness.md), [hub isolado I02](api/gestao-i02-isolated.md) e [limites da cobertura I03](gestao-i03.md).
+
 ## Operação
 
+- [Migrações em bases existentes](api/management_migrations.md) e [troca de versão no proxy](infrastructure/nginx_production.md#troca-de-versão-sem-parar-o-proxy).
+- [Auditoria Socket](observability/observability.md#recuperação-da-auditoria-socket), [alertas da fila](observability/alerts/socket_audit.yml) e [cenários do promtool](observability/alerts/socket_audit.test.yml).
 - [Limites e quotas](limits/limites_acesso_e_quotas.md) — diagnóstico de respostas 429 e 503.
 - [Nginx em produção](infrastructure/nginx_production.md) — proxy, Socket.IO e Swagger.
 - [Observabilidade](observability/observability.md) — métricas, traces e alertas.
@@ -77,7 +85,7 @@
 
 ## Manutenção
 
-- Consulte [AGENTS.md](../AGENTS.md) e a [governança](../.cursor/rules/governance.mdc) para as regras do projeto.
+- Atualize o [índice de implementações](implementacoes.md) se o guia, o código ou o teste de entrada mudar. Use palavras que aparecem no chamado, no log ou no código.
 - Mantenha contratos e instruções nos guias de referência. Estudos, experimentos e decisões registram o contexto da época.
 - Confira os valores padrão em [env.ts](../src/shared/config/env.ts) e os valores configurados na instância.
 - Antes de criar uma página, procure o documento responsável pelo assunto neste

@@ -139,6 +139,31 @@ export const deletePrismaTestPrincipals = async (ids: PrismaTestPrincipalIds): P
           ? { agentId: { in: deletableAgentIds } }
           : undefined;
 
+  const principalWhere =
+    deletableUserIds.length > 0 && deletableClientIds.length > 0
+      ? { OR: [{ userId: { in: deletableUserIds } }, { clientId: { in: deletableClientIds } }] }
+      : deletableUserIds.length > 0
+        ? { userId: { in: deletableUserIds } }
+        : deletableClientIds.length > 0
+          ? { clientId: { in: deletableClientIds } }
+          : undefined;
+
+  if (principalWhere !== undefined) {
+    const grants = await prismaClient.managementGrant.findMany({
+      where: principalWhere,
+      select: { id: true },
+    });
+    const grantIds = grants.map((row) => row.id);
+    if (grantIds.length > 0) {
+      await prismaClient.managementGrantRevocation.deleteMany({
+        where: { grantId: { in: grantIds } },
+      });
+      await prismaClient.managementGrant.deleteMany({ where: { id: { in: grantIds } } });
+    }
+    await prismaClient.managementAttempt.deleteMany({ where: principalWhere });
+    await prismaClient.accountStatusRevision.deleteMany({ where: principalWhere });
+  }
+
   if (accessWhere !== undefined) {
     await prismaClient.clientAgentAccess.deleteMany({ where: accessWhere });
     await prismaClient.clientAgentAccessRequest.deleteMany({ where: accessWhere });

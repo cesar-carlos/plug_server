@@ -214,6 +214,7 @@ describe("agent_data_maintenance.service (integration)", () => {
     await prismaClient.clientAgentAccessRequest.create({
       data: {
         id: pendingRequestId,
+        roundId: pendingRequestId,
         clientId: client.id,
         agentId: pendingAgent.agentId,
         status: "pending",
@@ -223,6 +224,7 @@ describe("agent_data_maintenance.service (integration)", () => {
       data: {
         id: `pending-token-${randomUUID()}`,
         requestId: pendingRequestId,
+        roundId: pendingRequestId,
         createdAt: tokenCreatedAt,
         expiresAt: expiredAt,
       },
@@ -231,6 +233,7 @@ describe("agent_data_maintenance.service (integration)", () => {
     await prismaClient.clientAgentAccessRequest.create({
       data: {
         id: approvedRequestId,
+        roundId: approvedRequestId,
         clientId: client.id,
         agentId: approvedAgent.agentId,
         status: "approved",
@@ -241,6 +244,7 @@ describe("agent_data_maintenance.service (integration)", () => {
       data: {
         id: `approved-token-${randomUUID()}`,
         requestId: approvedRequestId,
+        roundId: approvedRequestId,
         createdAt: tokenCreatedAt,
         expiresAt: expiredAt,
       },

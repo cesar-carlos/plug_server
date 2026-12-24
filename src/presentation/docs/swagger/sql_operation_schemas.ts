@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  protectedBatchParamsSchema,
+  protectedInsertParamsSchema,
   sqlOperationExecuteParamsSchema,
   sqlOperationReferenceParamsSchema,
 } from "../../../shared/validators/sql_operation";
@@ -12,6 +14,16 @@ const commands = [
 
 /** Derived from the same transport validators; refinements still run on every request. */
 export const sqlOperationBridgeSchemas = {
+  ProtectedBatchParams: {
+    ...z.toJSONSchema(protectedBatchParamsSchema, { target: "openapi-3.0" }),
+    description:
+      "Send separately with a non-null id. Requires sqlOperations.protectedBatch v1, sourceIdentity v1 and an approved transaction plan. Never retry automatically.",
+  },
+  ProtectedInsertParams: {
+    ...z.toJSONSchema(protectedInsertParamsSchema, { target: "openapi-3.0" }),
+    description:
+      "Insert steps only. Send separately with a non-null id. Requires sqlOperations.protectedBatch v1 and sourceIdentity v1. Never retry automatically.",
+  },
   SqlOperationExecuteParams: z.toJSONSchema(sqlOperationExecuteParamsSchema, {
     target: "openapi-3.0",
   }),

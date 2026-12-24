@@ -7,35 +7,15 @@ o [relay](../socket/socket_relay_protocol.md) e o [guia do cliente](../socket/so
 
 ## 0) Resumo executivo do modelo
 
-O modelo de negocio do `plug_server` passa a considerar tres entidades principais:
-`User`, `Agent` e `Client`.
+Um User pode gerir o cadastro de um Client e outro User pode ser o
+proprietário do Agent solicitado. A aprovação do cadastro permite autenticar
+o Client. Somente o proprietário do agente decide a solicitação de acesso.
+O vínculo concedido vale para o par Client e Agent.
 
-Regras estruturais:
-
-- um `User` pode gerir varios `Agent`s
-- um `User` pode gerir varios `Client`s
-- um `Agent` pertence a um unico `User`
-- um `Client` pertence a um unico `User`
-- um `Client` pode ter acesso a varios `Agent`s, desde que cada acesso seja aprovado
-
-Regra principal de ownership do agente:
-
-- o `Agent` nao e vinculado manualmente por endpoint
-- o vinculo nasce automaticamente quando o agente autentica com email e senha do `User` em `agent-login` e conclui `agent:register`
-- ao concluir `agent:register`, o servidor cria ou atualiza o cadastro do agente e formaliza o ownership em `AgentIdentity`
-
-Regra principal de acesso do `Client` ao agente:
-
-- o `Client` solicita acesso informando o `agentId`
-- o pedido e submetido ao `User` responsavel por aquele `Agent`
-- somente apos aprovacao o `Client` pode consultar aquele agente na sua propria lista
-- o `Client` pode listar os seus agentes aprovados e consultar diretamente um agente especifico ja aprovado
-
-Governanca do `User`:
-
-- o `User` e responsavel pela governanca dos seus `Agent`s
-- o `User` e responsavel pela governanca dos seus `Client`s
-- a governanca do `User` sobre `Client`s tambem esta exposta por rotas HTTP autenticadas
+- [Registro e propriedade](#21-fluxo-de-ownership-automatica-do-agent)
+- [Solicitação](#31-solicitar-acesso), [decisão](#32-aprovarrejeitar) e [revogação](#33-revogar-acesso)
+- [Bloqueio e efeitos no Socket](#4-bloqueio-revogacao-e-efeito-em-socket)
+- [Delegação para persona-v2](#delegação-de-identidade-client-para-persona-v2) e [concessões de gestão](management_grants.md)
 
 ## 1) Entidades e responsabilidades
 
@@ -79,34 +59,19 @@ Governanca do `User`:
 
 ## 2.1 Fluxo de ownership automatica do Agent
 
-Regras oficiais:
+O `agent-login` emite a credencial da sessão. No primeiro `agent:register`
+válido de um ID novo, o hub cria o cadastro e vincula o proprietário. Um
+novo registro do mesmo proprietário mantém o vínculo, sujeito à versão da
+instalação e à [reserva de sessão](../configuration.md#registro-e-prontidão-do-agente).
+O hub recusa outro proprietário e IDs retirados.
 
-- o `User` nao vincula mais `Agent`s manualmente por endpoint
-- o agente autentica com as credenciais do `User` via `agent-login`
-- o `agent-login` apenas autentica e cria a sessao do agente
-- o ownership oficial do `Agent` nasce somente no primeiro `agent:register` valido
-- quando o protocolo está pronto, o hub sincroniza o perfil com o snapshot de registro ou via `agent.getProfile`
-- o servidor cria o cadastro no primeiro registro válido de um ID novo. IDs retirados ficam bloqueados
-- para um ID existente, a sincronização respeita as versões do perfil e a credencial da instalação
-- o proprietário não cria cadastros nem transfere a propriedade por HTTP. O próprio agente pode atualizar seu perfil
-- o catalogo passa a ser mantido pelo proprio fluxo do agente; excecao: `admin` ainda pode desativar um agente
+O catálogo oferece leitura em `GET /api/v1/agents/catalog` e
+`GET /api/v1/agents/catalog/{agentId}`. O `DELETE` administrativo desativa
+o agente. A desativação e o bloqueio da conta preservam o vínculo histórico.
 
-Semantica esperada:
-
-- se o `agentId` ainda nao possui owner, o servidor cria o bind em `AgentIdentity`
-- se o `agentId` ja pertence ao mesmo `User`, o fluxo e idempotente
-- se o `agentId` ja pertence a outro `User`, o registro deve ser rejeitado
-- apos um `agent:register` valido, o agente passa a constar automaticamente na lista de agentes geridos por aquele `User`
-
-Importante:
-
-- `agent-login` isolado nao cria ownership
-- `lastLoginUserId` nao define owner
-- `AgentIdentity` continua sendo a unica fonte de verdade de ownership
-- `GET /api/v1/agents/catalog` e `GET /api/v1/agents/catalog/{agentId}` sao leitura
-- `DELETE /api/v1/agents/catalog/{agentId}` e apenas desativacao administrativa, nao criacao/edicao de cadastro
-- Não existe endpoint HTTP para desvincular o proprietário. A desativação administrativa do agente e o bloqueio da conta preservam o vínculo histórico.
-- A [recuperação após reinstalação](../runbooks/agent_installation_recovery.md) preserva o ID original, o proprietário e os acessos aprovados. A única remoção automática nesse fluxo é a de um cadastro provisório comprovadamente criado pela instalação e sem dependências.
+A [recuperação após reinstalação](../runbooks/agent_installation_recovery.md)
+preserva o ID original, o proprietário e os acessos. A exclusão automática
+se limita ao [provisório elegível](../runbooks/agent_installation_recovery.md#quando-o-provisório-pode-ser-excluído).
 
 ### Perfil no catalogo: versao, pull sync e tempo real
 
@@ -159,9 +124,8 @@ Endpoints:
 
 Regras:
 
-- token de aprovacao deve existir e estar valido
-- pedido deve estar `pending` para decisao
-- `GET /api/v1/client-access/status` com token expirado devolve `{ status: "expired" }` e, se o pedido ainda estiver `pending`, marca-o como `expired` (o token permanece para que approve/reject ainda respondam `410`)
+- A decisão pública exige token válido da rodada vigente e pedido pendente. Na caixa autenticada, valide o proprietário do agente. Consulte as [provas de revisão e tentativa](management_mcp.md#decisões-por-rodada).
+- Em `GET /api/v1/client-access/status`, um token de rodada anterior ainda armazenado retorna `expired` sem expirar o pedido novo. Se o token vencido pertence à rodada atual, o hub marca o pedido pendente como expirado.
 - `Client` deve continuar `active` no momento da aprovacao
 - `Agent` deve continuar `active` no momento da aprovacao
 - aprovacao cria (ou mantem) vinculo em `ClientAgentAccess`
@@ -173,7 +137,7 @@ Regras:
 - rotas publicas baseadas em token devem ser limitadas por rate limit; a pagina HTML de revisao e sempre read-only em `GET`, com mutacao somente pelos formularios `POST`
 - quando a transacao de aprovacao/rejeicao falha em infra/persistencia, as rotas publicas retornam HTML amigavel `503` com `requestId` visivel e logs estruturados (`client_agent_access_txn_failed` / `client_agent_access_txn_prisma_error`)
 - observabilidade do fluxo publico inclui metricas Prometheus para `started`, `outcomes` e `latency` por decisao (`approve` / `reject`) via `GET /metrics`
-- **CORS / links por email:** navegadores embutidos em apps de email e algumas WebViews enviam o cabecalho `Origin` com o valor literal `null` (origem opaca), nao apenas ausencia do cabecalho. Sem tratamento explicito, o middleware CORS pode recusar `GET`/`POST` nas rotas publicas acima antes de qualquer regra de negocio. O servidor aceita esse caso na funcao `buildCorsOptions` (`src/shared/config/cors.ts`), alinhado ao mesmo criterio usado quando `Origin` esta ausente. O mesmo vale para aprovacao de cadastro de **User** e **Client** (`/api/v1/auth/registration/*`, `/api/v1/client-auth/registration/*`); ver `docs/api/user_status.md` (secao "Public approval links and CORS"). Cobertura: testes unitarios em `tests/unit/shared/config/cors.test.ts` e integracao HTTP em `tests/integration/client_agents.integration.test.ts` (fluxos publicos `client-access` approve/reject), `tests/integration/auth.integration.test.ts`, `tests/integration/client_auth.integration.test.ts` (`approve`/`reject` com `Origin: null` e preflight `OPTIONS` onde aplicavel).
+- Em navegadores de e-mail, confira o [tratamento de `Origin: null`](user_status.md#public-approval-links-and-cors) e os [testes das decisões públicas](../../tests/integration/client_agents.integration.test.ts).
 
 ### 3.2.1 Retentativas de aprovacoes por email
 
@@ -189,7 +153,6 @@ Regras:
 - cadastros publicos (`User` e `Client`) respondem genericamente com `202` para contas inexistentes, senha incorreta ou status nao elegivel
 - retry de `Client` exige `ownerEmail`, email/senha do client e owner ativo; reabre `rejected -> pending` ou reenvia aprovacao para `pending` com link publico expirado
 - retry de acesso `Client -> Agent` exige JWT de `Client` ativo e ownership do pedido pelo client autenticado
-- pedidos ja `pending` devem permanecer idempotentes/debounced para evitar spam de emails
 
 ### 3.3 Revogar acesso
 
@@ -220,18 +183,8 @@ Regras:
 - a listagem retorna dados gerais e de perfil do agente ja liberado para aquele `Client`
 - a consulta individual por `agentId` retorna `403` quando o agente nao estiver aprovado para aquele `Client`
 - a listagem suporta filtros por `status`, busca por `search` e paginacao com `page` e `pageSize`
-- cada agente na resposta inclui `isHubConnected` (boolean): indica se **este processo do hub** tem o agente registado no namespace Socket `/agents` apos `agent:register` (mesma nocao que o hub usa para despacho de comandos). O valor e um **instantaneo** no momento da resposta HTTP (pode mudar entre pedidos; com `refresh=true` reflecte o estado apos o trabalho de perfil desse pedido). Com varias instancias do servidor, o valor pode ser `false` numa replica em que o agente nao esta ligado, mesmo estando ligado a outra; nao confundir com `status` active/inactive do catalogo na BD. Se a variavel de ambiente `HUB_INSTANCE_ID` estiver definida, a resposta pode incluir o header `X-Hub-Instance-Id` para correlacionar com a replica
-- A [política de sessão](../configuration.md) usa `reject_active` por padrão. O PostgreSQL também controla a reserva por agente entre instâncias. Instalações recuperadas não permitem substituir uma reserva ativa.
-- em ambiente com load balancer na frente de varias replicas, integradores que precisem alinhar o resultado destes GET com o socket do agente devem usar **a mesma base URL** para REST e WebSocket ou **sticky sessions** de modo a bater na mesma instancia que mantem o socket do agente; caso contrario `isHubConnected` pode parecer `false` mesmo com o agente ligado a outra replica (ver tambem `docs/studies/scaling_and_roadmap.md`). Isto evita depender de servicos ou pacotes adicionais no hub: o boolean continua derivado apenas do registo em memoria deste processo
-
-## 4) Bloqueio, revogacao e efeito em Socket
-
-Regras operacionais adicionais:
-
-- `User` bloqueado: novas operacoes HTTP/Socket passam a falhar e sockets ativos em `/consumers` do proprio user sao desconectados com `ACCOUNT_BLOCKED`
-- `Client` bloqueado: novas operacoes HTTP/Socket passam a falhar e sockets ativos em `/consumers` do client sao desconectados com `ACCOUNT_BLOCKED`
-- revogacao de `ClientAgentAccess`: o client deixa de receber `client:agent.profile.updated` para aquele agente e o hub encerra a sessao Socket atual para forcar novo bootstrap/autorizacao
-- `client:agent.profile.updated` considera apenas clients **ativos** e com acesso efetivo no momento do fan-out; client bloqueado ou acesso revogado nao deve continuar a receber push
+- `isHubConnected` informa a [presença observada](../../src/presentation/socket/hub/agent_hub_connection.ts) naquele instante. Sem presença distribuída vale o registro local. Com presença Redis habilitada, o hub também consulta as rotas de outras réplicas.
+- O estado do cadastro, a prontidão para RPC e as [capacidades negociadas localmente](api_rest_bridge.md#structural-capability-discovery) são verificações independentes. O [relay](../socket/socket_relay_protocol.md#modelo-multi-replica-p1) ainda exige afinidade. Use `X-Hub-Instance-Id` quando disponível para identificar a réplica.
 
 ### 3.5 Consultar pedidos de acesso
 
@@ -263,8 +216,8 @@ Endpoints:
 Regras:
 
 - o owner (`User`) pode listar e consultar apenas `Clients` sob seu `userId`
-- o owner pode bloquear/reativar seus `Client`s`; ao bloquear, refresh tokens do `Client` sao revogados
-- `PATCH /api/v1/me/clients/{clientId}/status` nao processa `Client` em `pending`; nesse estado a decisao deve passar pelo fluxo oficial de aprovacao/rejeicao do cadastro (`POST /api/v1/me/clients/{clientId}/registration/approve|reject` ou links publicos por token)
+- O gestor pode bloquear ou reativar seus Clients conforme as [transições permitidas](user_status.md#client-account-status-clientstatus). O bloqueio revoga os tokens de renovação.
+- Para cadastros pendentes, use a aprovação ou a rejeição do cadastro. Para rejeitados, siga o fluxo de nova solicitação.
 - `POST /api/v1/me/clients/{clientId}/registration/approve|reject` decide cadastros `pending` do owner autenticado mesmo quando o link publico por email expirou
 - o owner possui inbox autenticada para listar pedidos de acesso aos seus agentes e decidir por `requestId`
 - a listagem `GET /api/v1/me/client-access-requests` inclui `clientEmail` e `clientName` do solicitante (alem de `agentName`, `retryCount` e timestamps ISO)
@@ -272,6 +225,12 @@ Regras:
 - o owner pode listar quais `Clients` estao aprovados para um agente especifico seu
 - o owner pode revogar um acesso aprovado `clientId + agentId` sem alterar ownership do agente; se o pedido estava `approved`, passa a `revoked` com motivo `owner_revoked_access`; sockets `/consumers` so sao derrubados quando o access existia
 - o fluxo por token/email continua valido como canal alternativo para approve/reject
+
+## 4) Bloqueio, revogacao e efeito em Socket
+
+- Ao bloquear um User ou Client, o hub solicita a desconexão das sessões afetadas em `/consumers` com `ACCOUNT_BLOCKED`. A [validação da conta](user_status.md#api-behaviour) também protege os novos pedidos.
+- Revogar `ClientAgentAccess` interrompe o envio de `client:agent.profile.updated` para o par e força nova autorização. Enquanto a desconexão não se completa, as [verificações por evento](#52-socket) continuam obrigatórias.
+- O envio de atualizações de perfil exige Client ativo e acesso efetivo no momento da entrega.
 
 ## 5) Regras de autorizacao por principal
 
@@ -309,7 +268,7 @@ O sistema usa `principal_type` no JWT para distinguir sessao de `user` e `client
 - conta `Client` bloqueada nao pode autenticar/operar por HTTP nem por socket
 - conta `User` bloqueada nao pode autenticar/operar por HTTP nem por socket
 - conta owner (`User`) bloqueada nao pode ser usada para novos cadastros de `Client`
-- pedido pode estar em: `pending`, `approved`, `rejected`, `expired`
+- Estados de [pedido](../../src/domain/entities/client_agent_access_request.entity.ts) incluem `pending`, `approved`, `rejected`, `expired` e `revoked`.
 - acesso efetivo para executar comando existe apenas com registro em `ClientAgentAccess`
 
 ## 7) Matriz resumida
@@ -324,48 +283,14 @@ O sistema usa `principal_type` no JWT para distinguir sessao de `user` e `client
 
 ## 8) Rotas relacionadas
 
-Autenticacao de client:
+Consulte o [roteador HTTP](../../src/presentation/http/routes/index.ts) para
+os prefixos e o [OpenAPI](api_rest_bridge.md#como-ler-este-documento) para os
+parâmetros. Localize a família de rotas pelo papel de quem faz o pedido.
 
-- `POST /api/v1/client-auth/register` (resposta inclui `registrationPollToken` para polling de status)
-- `GET /api/v1/client-auth/registration/review`
-- `GET /api/v1/client-auth/registration/status` (poll por `registrationPollToken`; `unknown` em token invalido)
-- `POST /api/v1/client-auth/registration/retry`
-- `POST /api/v1/client-auth/registration/approve`
-- `POST /api/v1/client-auth/registration/reject`
-- `POST /api/v1/client-auth/login`
-- `POST /api/v1/client-auth/refresh`
-- `POST /api/v1/client-auth/logout`
-- `GET /api/v1/client-auth/me`
-
-Acesso client-agente:
-
-- `GET /api/v1/client/me/agents`
-- `GET /api/v1/client/me/agents/{agentId}`
-- `POST /api/v1/client/me/agents`
-- `DELETE /api/v1/client/me/agents`
-- `GET /api/v1/client/me/agent-access-requests`
-- `GET /api/v1/client-access/review`
-- `GET /api/v1/client-access/status`
-- `POST /api/v1/client-access/approve`
-- `POST /api/v1/client-access/reject`
-
-Agentes do proprietário e recuperação de instalação
-
-- `GET /api/v1/me/agents`
-- `POST /api/v1/agents/{agentId}/recover-installation`
-
-Governanca do user sobre clients:
-
-- `GET /api/v1/me/clients`
-- `GET /api/v1/me/clients/{clientId}`
-- `PATCH /api/v1/me/clients/{clientId}/status`
-- `POST /api/v1/me/clients/{clientId}/registration/approve`
-- `POST /api/v1/me/clients/{clientId}/registration/reject`
-- `GET /api/v1/me/client-access-requests`
-- `POST /api/v1/me/client-access-requests/{requestId}/approve`
-- `POST /api/v1/me/client-access-requests/{requestId}/reject`
-- `GET /api/v1/me/agents/{agentId}/clients`
-- `DELETE /api/v1/me/agents/{agentId}/clients/{clientId}`
+- **Client** — [conta e cadastro](../../src/presentation/http/routes/client_auth.routes.ts), [agentes, pedidos e decisões públicas](../../src/presentation/http/routes/client_agents.routes.ts).
+- **Gestor ou proprietário** — [cadastros e caixa de pedidos](../../src/presentation/http/routes/user_clients.routes.ts) e [catálogo próprio](../../src/presentation/http/routes/user_agents.routes.ts).
+- **Instalação** — [sequência de recuperação](../runbooks/agent_installation_recovery.md#sequência-para-quem-integra-o-agente).
+- **Gestão delegada** — [operações opcionais e limites](management_grants.md).
 
 ## Delegação de identidade Client para persona-v2
 

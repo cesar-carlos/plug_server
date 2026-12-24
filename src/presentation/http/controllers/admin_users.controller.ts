@@ -17,7 +17,11 @@ export const patchUserStatus = async (
 
   const result = await container.userAccountService.adminSetUserStatus({
     targetUserId: id,
+    ...(_request.get("X-MCP-Expected-Version") !== undefined
+      ? { expectedAuthorityVersion: _request.get("X-MCP-Expected-Version")! }
+      : {}),
     status: body.status,
+    actorUserId: authUser.sub,
   });
 
   if (!result.ok) {

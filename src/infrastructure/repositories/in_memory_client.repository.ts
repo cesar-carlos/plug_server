@@ -37,6 +37,7 @@ export class InMemoryClientRepository implements IClientRepository, IManagedClie
       id: client.id,
       status: client.status,
       credentialsUpdatedAt: client.credentialsUpdatedAt,
+      authorityVersion: client.authorityVersion,
     };
   }
 

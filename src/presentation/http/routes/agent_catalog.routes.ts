@@ -6,7 +6,11 @@ import {
   requireRole,
 } from "../middlewares/auth.middleware";
 import { validateRequest } from "../middlewares/validate.middleware";
-import { agentIdParamSchema, listAgentsQuerySchema } from "../validators/agent_catalog.validator";
+import {
+  agentIdParamSchema,
+  catalogScopeQuerySchema,
+  listAgentsQuerySchema,
+} from "../validators/agent_catalog.validator";
 import { listAgents, getAgent, deactivateAgent } from "../controllers/agent_catalog.controller";
 
 export const agentCatalogRouter = Router();
@@ -17,8 +21,8 @@ export const agentCatalogRouter = Router();
  *   get:
  *     summary: List agents in the catalog
  *     description: >
- *       Admins see the full catalog with optional filters. Non-admin users only see agents linked to their account;
- *       pagination totals apply within that visible subset. Same query parameters apply to both roles.
+ *       Personal scope lists only agents linked to the authenticated owner, including when that user is Admin.
+ *       Global scope is Admin only. Pagination totals apply after the effective scope. Same filters apply to both.
  *     tags: [Agent catalog]
  *     security:
  *       - bearerAuth: []
@@ -44,6 +48,15 @@ export const agentCatalogRouter = Router();
  *           type: integer
  *           minimum: 1
  *           maximum: 100
+ *       - in: query
+ *         name: scope
+ *         schema:
+ *           type: string
+ *           enum: [personal, global]
+ *         description: >
+ *           personal restricts totals and pages to the authenticated owner's
+ *           linked agents even when that user is Admin. global is Admin only.
+ *           Omitted keeps the previous default (Admin global, User personal).
  *     responses:
  *       200:
  *         description: List of catalog agents
@@ -79,6 +92,12 @@ agentCatalogRouter.get(
  *         schema:
  *           type: string
  *           format: uuid
+ *       - in: query
+ *         name: scope
+ *         schema:
+ *           type: string
+ *           enum: [personal, global]
+ *         description: personal never expands by Admin role. global is Admin only.
  *     responses:
  *       200:
  *         description: Agent found
@@ -100,7 +119,7 @@ agentCatalogRouter.get(
 agentCatalogRouter.get(
   "/:agentId",
   ...requireAuthAndActiveAccountSnapshot,
-  validateRequest({ params: agentIdParamSchema }),
+  validateRequest({ params: agentIdParamSchema, query: catalogScopeQuerySchema }),
   asyncHandler(getAgent),
 );
 

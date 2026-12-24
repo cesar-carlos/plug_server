@@ -1,0 +1,2 @@
+deploy/nginx/*.sh text eol=lf
+prisma/management-bridge.patch text eol=lf

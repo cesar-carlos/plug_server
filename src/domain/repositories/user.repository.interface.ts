@@ -9,6 +9,7 @@ export interface UserActiveSnapshot {
   readonly status: UserStatus;
   readonly credentialsUpdatedAt: Date;
   readonly role: string;
+  readonly authorityVersion: number;
 }
 
 export interface IUserRepository {
@@ -19,5 +20,6 @@ export interface IUserRepository {
   findByCelular(celular: string): Promise<User | null>;
   /** Lightweight projection for hot-path active-account checks (auth handshake, consumer guard). */
   findActiveSnapshotById(id: string): Promise<UserActiveSnapshot | null>;
+  saveAuthorityChange?(previous: User, next: User): Promise<boolean>;
   save(user: User): Promise<void>;
 }

@@ -143,7 +143,8 @@ export const runRestApiBench = async (): Promise<{
     sqlQueries++;
     return Reflect.apply(originalQuery, this, args);
   };
-  const ownerId = randomUUID(),
+  const adminId = randomUUID(),
+    ownerId = randomUUID(),
     smallOwnerId = randomUUID(),
     clientId = randomUUID(),
     remoteClientId = randomUUID();
@@ -155,22 +156,25 @@ export const runRestApiBench = async (): Promise<{
       .replace(/^(........)(....).(...).(...)(............)$/, "$1-$2-4$3-8$4-$5"),
   );
   const adminToken = signAccessToken({
-    sub: ownerId,
+    sub: adminId,
     role: "admin",
     tokenType: "access",
     credentials_version: timestamp.getTime(),
+    authority_version: 1,
   });
   const ownerToken = signAccessToken({
     sub: ownerId,
     role: "user",
     tokenType: "access",
     credentials_version: timestamp.getTime(),
+    authority_version: 1,
   });
   const smallToken = signAccessToken({
     sub: smallOwnerId,
     role: "user",
     tokenType: "access",
     credentials_version: timestamp.getTime(),
+    authority_version: 1,
   });
   const clientToken = signAccessToken({
     sub: clientId,
@@ -178,6 +182,7 @@ export const runRestApiBench = async (): Promise<{
     role: "client",
     tokenType: "access",
     credentials_version: timestamp.getTime(),
+    authority_version: 1,
   });
   const remoteToken = signAccessToken({
     sub: remoteClientId,
@@ -185,6 +190,7 @@ export const runRestApiBench = async (): Promise<{
     role: "client",
     tokenType: "access",
     credentials_version: timestamp.getTime(),
+    authority_version: 1,
   });
   registerHttpRateLimits();
   const { createApp } = await import("../../src/app");
@@ -234,7 +240,8 @@ export const runRestApiBench = async (): Promise<{
       await versionClient.quit();
     }
     await prismaClient.user.createMany({
-      data: [ownerId, smallOwnerId].map((id, index) => ({
+      data: [ownerId, smallOwnerId, adminId].map((id, index) => ({
+        role: id === adminId ? ("admin" as const) : ("user" as const),
         id,
         email: `rest-bench-${index}-${id}@test.invalid`,
         passwordHash: "unused-benchmark-hash",
@@ -594,7 +601,7 @@ export const runRestApiBench = async (): Promise<{
     resetClientSocketEventPublishIdempotencyStore();
     await closeAgentHubPresenceRedis();
     await closeClientSocketEventPublishIdempotencyRedis();
-    await prismaClient.user.deleteMany({ where: { id: { in: [ownerId, smallOwnerId] } } });
+    await prismaClient.user.deleteMany({ where: { id: { in: [ownerId, smallOwnerId, adminId] } } });
     await prismaClient.agent.deleteMany({ where: { agentId: { in: agentIds } } });
     pg.Client.prototype.query = originalQuery;
     await prismaClient.$disconnect();

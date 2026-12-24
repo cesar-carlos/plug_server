@@ -419,7 +419,10 @@ userClientsRouter.post(
   ...requireAuthAndActiveAccount,
   requireRole("user", "admin"),
   meClientDecisionRateLimit,
-  validateRequest({ params: userClientAccessRequestIdParamSchema }),
+  validateRequest({
+    params: userClientAccessRequestIdParamSchema,
+    body: userRejectClientAccessRequestBodySchema,
+  }),
   asyncHandler(approveMyClientAccessRequest),
 );
 

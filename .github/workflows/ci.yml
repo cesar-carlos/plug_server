@@ -17,6 +17,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  switch-proxy:
+    name: Hub proxy handover
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify POST continuity, TLS routing and rollback
+        run: |
+          set -euo pipefail
+          tls=$(mktemp -d)
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tls/key.pem" -out "$tls/cert.pem" \
+            -days 1 -subj '/CN=hub.test' -addext 'subjectAltName=DNS:hub.test'
+          docker run --rm --network none -v "$PWD/deploy/nginx:/fixture:ro" -v "$tls:/tls:ro" \
+            --entrypoint sh nginx@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8 /fixture/test-switch.sh
+
   changes:
     name: Changes
     runs-on: ubuntu-latest
@@ -103,7 +118,7 @@ jobs:
       - name: Format, lint, types, image pins, and MCP contract
         run: |
           npm run changelog:check
-          node --test scripts/check-changelog.test.mjs
+          node --test scripts/check-changelog.test.mjs scripts/check-test-skips.test.mjs
           npm run format:check
           npm run lint
           npm run typecheck
@@ -152,6 +167,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up project
@@ -159,6 +175,19 @@ jobs:
 
       - name: Migrate test database
         run: npm run db:migrate:deploy
+
+      - name: Verify management expansion on a separate PostgreSQL database
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/gestao_stage_test
+          PGPASSWORD: ci
+        run: |
+          createdb -h 127.0.0.1 -U ci gestao_stage_test
+          npm run db:prepare:bridge
+          bridge="../plug_worktrees/plug_server/gestao-bridge-h02"
+          npm ci --prefix "$bridge" --include=dev
+          npm run db:generate --prefix "$bridge"
+          npm run build --prefix "$bridge"
+          npm run test:management-expand
 
       - name: Tests with critical coverage
         env:
@@ -186,6 +215,11 @@ jobs:
         run: |
           npx vitest run --maxWorkers=1 tests/integration/agent_installation.integration.test.ts tests/integration/agent_session_policy.integration.test.ts
           node scripts/check-test-skips.mjs tmp/test-results.json --require-all
+
+      - name: Q01 HTTP replicas on PostgreSQL
+        env:
+          CONTAINER_PERSISTENCE_MODE: prisma
+        run: npx vitest run --config vitest.gestao-q01.config.mjs -t "spawns two HTTP replicas"
 
       - name: PostgreSQL read projections (required infrastructure)
         env:

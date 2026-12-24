@@ -1,7 +1,12 @@
 import { resetBridgeCommandReplayGuard } from "../../../../../src/application/agent_commands/bridge_command_replay_guard";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SQL_OPERATION_TRANSPORT } from "../../../../../src/shared/constants/sql_operation_transport";
-import { bridgeSingleCommandSchema } from "../../../../../src/shared/validators/agent_command";
+import { extractSqlStatementTimeoutMs } from "../../../../../src/application/agent_commands/command_transformers";
+import { assertCommandTransport } from "../../../../../src/application/agent_commands/command_transport_guard";
+import {
+  bridgeCommandSchema,
+  bridgeSingleCommandSchema,
+} from "../../../../../src/shared/validators/agent_command";
 import { createDispatchRpcCommandToAgent } from "../../../../../src/presentation/socket/hub/relay/rpc_bridge_dispatch_command";
 import { createRpcBridgeRelayDispatch } from "../../../../../src/presentation/socket/hub/relay/rpc_bridge_dispatch_relay";
 import { cleanupPendingRequestsForAgentSocket } from "../../../../../src/presentation/socket/hub/relay/rpc_bridge_lifecycle";
@@ -259,6 +264,87 @@ describe("SQL operation bridge negotiation and transport", () => {
     },
   );
 
+  const verifiedRead = (id: string): ReturnType<typeof bridgeSingleCommandSchema.parse> =>
+    bridgeSingleCommandSchema.parse({
+      id,
+      method: "sql.execute",
+      params: {
+        database: "fixture",
+        client_token: "test-only",
+        sql: "SELECT id FROM fixture",
+        expectedSource: { version: 1, dialect: "postgres", identityHash: "a".repeat(64) },
+      },
+    });
+  it("rechecks batchSupport on the live session after asynchronous encoding", async () => {
+    register(undefined, "socket", { ...structural, batchSupport: true });
+    const emit = vi.fn();
+    const dispatch = createDispatchRpcCommandToAgent({
+      hasRegisteredAgentSocketBridge: () => true,
+      findAgentSocketById: () => ({ emit }),
+    });
+    const pending = dispatch({
+      agentId: "agent",
+      command: [verifiedRead("one"), verifiedRead("two")],
+    });
+    register(undefined, "socket", { ...structural, batchSupport: false });
+    await expect(pending).rejects.toMatchObject({
+      code: "CAPABILITY_UNAVAILABLE",
+      details: { capability: "batchSupport", retryable: false },
+    });
+    expect(emit).not.toHaveBeenCalled();
+  });
+  it.each([
+    { method: "verified SELECT", input: verifiedRead("one") },
+    { method: "verified SELECT batch", input: [verifiedRead("one"), verifiedRead("two")] },
+    {
+      method: "agent.action.run",
+      input: bridgeSingleCommandSchema.parse({
+        id: "one",
+        method: "agent.action.run",
+        params: { action_id: "fixture", idempotency_key: "once", client_token: "test-only" },
+      }),
+    },
+    {
+      method: "agent.action.cancel",
+      input: bridgeSingleCommandSchema.parse({
+        id: "one",
+        method: "agent.action.cancel",
+        params: { execution_id: "fixture", client_token: "test-only" },
+      }),
+    },
+    {
+      method: "sql.cancel",
+      input: bridgeSingleCommandSchema.parse({
+        id: "one",
+        method: "sql.cancel",
+        params: { request_id: "fixture", client_token: "test-only" },
+      }),
+    },
+  ])("does not re-emit $method after lost ACK", async ({ input }) => {
+    vi.useFakeTimers();
+    overrideEnv("socketAgentAckRetryEnabled", true);
+    overrideEnv("socketAgentAckTimeoutMs", 1);
+    overrideEnv("socketAgentAckMaxRetries", 3);
+    register(undefined, "socket", { ...structural, batchSupport: true });
+    const emit = vi.fn();
+    const dispatch = createDispatchRpcCommandToAgent({
+      hasRegisteredAgentSocketBridge: () => true,
+      findAgentSocketById: () => ({ emit }),
+    });
+    const pending = dispatch({ agentId: "agent", command: input, timeoutMs: 1000 });
+    await vi.advanceTimersByTimeAsync(20);
+    const response = {
+      jsonrpc: "2.0",
+      id: "one",
+      result: { ok: true },
+    };
+    getRestPendingRequestByCorrelationId("one")!.resolve(
+      Array.isArray(input) ? [response, { ...response, id: "two" }] : response,
+    );
+    await pending;
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(isAckRetryEligibleCommand(input)).toBe(false);
+  });
   it("rejects plans above negotiated limits instead of silently clamping", async () => {
     register({ ...SQL_OPERATION_TRANSPORT, timeoutMs: 500 });
     const emit = vi.fn();
@@ -299,35 +385,156 @@ describe("SQL operation bridge negotiation and transport", () => {
     expect(emit).toHaveBeenCalledTimes(1);
   });
 
-  it("relay preserves the plan and never resends an unacknowledged write on timeout", async () => {
-    vi.useFakeTimers();
-    overrideEnv("socketAgentAckRetryEnabled", true);
-    overrideEnv("socketAgentAckTimeoutMs", 1);
-    overrideEnv("socketAgentAckMaxRetries", 3);
-    register(SQL_OPERATION_TRANSPORT);
-    const r = relay();
-    const receipt = await r.dispatch({
-      conversationId: "conversation",
-      consumerSocketId: "consumer",
-      rawFramePayload: encodePayloadFrame(command()),
-      timeoutMs: 10,
-    });
-    const wire = decodePayloadFrame(r.emit.mock.calls[0]![1]);
-    expect(wire.ok).toBe(true);
-    if (wire.ok)
-      expect(wire.value.data).toMatchObject({ method: command().method, params: command().params });
-    expect(getRelayRequestRoute(receipt.requestId)).toBeDefined();
-    await vi.advanceTimersByTimeAsync(6000);
-    expect(r.emit).toHaveBeenCalledTimes(1);
-    await vi.waitFor(() => expect(r.consumer).toHaveBeenCalled());
-    const error = decodePayloadFrame(r.consumer.mock.calls[0]![2]);
-    expect(error.ok).toBe(true);
-    if (error.ok)
-      expect(error.value.data).toMatchObject({
-        id: "operation",
-        error: {
-          data: { code: "SQL_OPERATION_OUTCOME_UNKNOWN", retryable: false, outcome_unknown: true },
+  const protectedPlan = (
+    method: string,
+  ): {
+    method: string;
+    params: { protectedOperation: 1; steps: Array<Record<string, unknown>> };
+  } => ({
+    ...structuralCommand(),
+    method,
+    params: {
+      ...structuralCommand().params,
+      protectedOperation: 1,
+      steps: [
+        {
+          id: "insert",
+          sql: "  INSERT INTO fixture(id) VALUES (1)  ",
+          effect: "insert",
+          params: {},
+          outputs: {},
+          affectedRows: { min: 1, max: 1 },
         },
-      });
+      ],
+    },
   });
+  it.each(["sql.bulkInsert", "sql.executeBatch"])(
+    "strictly separates protected and legacy %s",
+    (method) => {
+      const plan = protectedPlan(method);
+      const item = bridgeSingleCommandSchema.parse(plan);
+      expect(item.params).toEqual(plan.params);
+      expect(isAckRetryEligibleCommand(item)).toBe(false);
+      expect(extractSqlStatementTimeoutMs(item)).toBe(1000);
+      for (const id of [undefined, null, " "])
+        expect(bridgeCommandSchema.safeParse({ ...plan, id }).success).toBe(false);
+      expect(bridgeCommandSchema.safeParse([plan]).success).toBe(false);
+      for (const patch of [
+        { expectedSource: undefined },
+        { protectedOperation: 2 },
+        { protectedOperation: undefined },
+        { commands: [{ sql: "SELECT 1" }] },
+        { rows: [[1]] },
+        { options: { transaction: false } },
+      ]) {
+        expect(
+          bridgeCommandSchema.safeParse({ ...plan, params: { ...plan.params, ...patch } }).success,
+        ).toBe(false);
+      }
+      expect(
+        bridgeSingleCommandSchema.safeParse({
+          ...plan,
+          params: {
+            ...plan.params,
+            steps: [{ ...plan.params.steps[0], effect: "update", sql: "UPDATE fixture SET id=1" }],
+          },
+        }).success,
+      ).toBe(method === "sql.executeBatch");
+      const check = (sqlOperations: unknown): void =>
+        assertCommandTransport(item, { extensions: { ...structural, sqlOperations } });
+      expect(() => check(SQL_OPERATION_TRANSPORT)).not.toThrow();
+      for (const patch of [
+        { protectedBatch: undefined },
+        { protectedBatch: true },
+        { structureGuard: undefined },
+        { durableJournal: false },
+        { singleSourceTransaction: false },
+        { automaticReplay: true },
+        { timeoutMs: 1 },
+      ]) {
+        expect(() => check({ ...SQL_OPERATION_TRANSPORT, ...patch })).toThrow();
+      }
+      expect(() =>
+        assertCommandTransport(item, {
+          extensions: {
+            ...structural,
+            sourceIdentity: undefined,
+            sqlOperations: SQL_OPERATION_TRANSPORT,
+          },
+        }),
+      ).toThrow();
+    },
+  );
+
+  it.each(["sql.bulkInsert", "sql.executeBatch"])(
+    "blocks %s after downgrade and reports uncertain REST delivery only after emission",
+    async (method) => {
+      register(SQL_OPERATION_TRANSPORT, "socket", structural);
+      const input = bridgeSingleCommandSchema.parse(protectedPlan(method));
+      const emit = vi.fn(() => cleanupPendingRequestsForAgentSocket("replacement"));
+      const dispatch = createDispatchRpcCommandToAgent({
+        hasRegisteredAgentSocketBridge: () => true,
+        findAgentSocketById: () => ({ emit }),
+      });
+      const pending = dispatch({ agentId: "agent", command: input });
+      register(
+        { ...SQL_OPERATION_TRANSPORT, protectedBatch: undefined },
+        "replacement",
+        structural,
+      );
+      await expect(pending).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+      await expect(dispatch({ agentId: "agent", command: input })).rejects.toMatchObject({
+        code: "CAPABILITY_UNAVAILABLE",
+      });
+      expect(emit).not.toHaveBeenCalled();
+      register(SQL_OPERATION_TRANSPORT, "replacement", structural);
+      await expect(dispatch({ agentId: "agent", command: input })).rejects.toMatchObject({
+        code: "SQL_OPERATION_OUTCOME_UNKNOWN",
+        details: { retryable: false, outcome_unknown: true },
+      });
+      expect(emit).toHaveBeenCalledTimes(1);
+    },
+  );
+  it.each(["sql.operation.execute", "sql.bulkInsert", "sql.executeBatch"])(
+    "relay preserves %s and never resends an unacknowledged write on timeout",
+    async (method) => {
+      const input =
+        method === "sql.operation.execute"
+          ? command()
+          : bridgeSingleCommandSchema.parse(protectedPlan(method));
+      vi.useFakeTimers();
+      overrideEnv("socketAgentAckRetryEnabled", true);
+      overrideEnv("socketAgentAckTimeoutMs", 1);
+      overrideEnv("socketAgentAckMaxRetries", 3);
+      register(SQL_OPERATION_TRANSPORT, "socket", structural);
+      const r = relay();
+      const receipt = await r.dispatch({
+        conversationId: "conversation",
+        consumerSocketId: "consumer",
+        rawFramePayload: encodePayloadFrame(input),
+        timeoutMs: 10,
+      });
+      const wire = decodePayloadFrame(r.emit.mock.calls[0]![1]);
+      expect(wire.ok).toBe(true);
+      if (wire.ok)
+        expect(wire.value.data).toMatchObject({ method: input.method, params: input.params });
+      expect(getRelayRequestRoute(receipt.requestId)).toBeDefined();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(r.emit).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(r.consumer).toHaveBeenCalled());
+      const error = decodePayloadFrame(r.consumer.mock.calls[0]![2]);
+      expect(error.ok).toBe(true);
+      if (error.ok)
+        expect(error.value.data).toMatchObject({
+          id: "operation",
+          error: {
+            data: {
+              code: "SQL_OPERATION_OUTCOME_UNKNOWN",
+              retryable: false,
+              outcome_unknown: true,
+            },
+          },
+        });
+    },
+  );
 });

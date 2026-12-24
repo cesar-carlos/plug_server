@@ -775,6 +775,7 @@ describe("Client agent access services", () => {
     await tokenRepository.save({
       id: "orphan-access-token",
       requestId: "00000000-0000-4000-8000-0000000000bb",
+      roundId: "00000000-0000-4000-8000-0000000000cc",
       expiresAt: new Date(Date.now() + 3600_000),
       createdAt: new Date(),
     });
@@ -952,6 +953,55 @@ describe("Client agent access services", () => {
     }
   });
 
+  it.each([
+    "stale",
+    "unavailable",
+    "blocked",
+    "inactive",
+    "missing-client",
+    "missing-agent",
+  ] as const)(
+    "owner approval during cutover refuses %s state without notification or grant",
+    async (state) => {
+      await requestService.requestAccess(clientId, [agentId]);
+      const stored = await requestRepository.findByClientAndAgent(clientId, agentId);
+      const grant = vi.spyOn(approvalTxn, "approvePendingAndGrantAccess");
+      if (state === "missing-client")
+        vi.spyOn(clientRepository, "findById").mockResolvedValueOnce(null);
+      if (state === "missing-agent")
+        vi.spyOn(agentRepository, "findById").mockResolvedValueOnce(null);
+      if (state === "stale") grant.mockResolvedValueOnce(false);
+      if (state === "unavailable")
+        grant.mockRejectedValueOnce(new Error("transaction unavailable"));
+      if (state === "blocked") {
+        await clientRepository.save(
+          Client.create({
+            id: clientId,
+            userId: ownerUserId,
+            email: "client@example.com",
+            passwordHash: "hash",
+            name: "Client",
+            lastName: "One",
+            status: "blocked",
+          }),
+        );
+      }
+      if (state === "inactive") {
+        await agentRepository.save(Agent.create({ agentId, name: "Agent", status: "inactive" }));
+      }
+      const result = await decisionService.approveByOwner(ownerUserId, stored!.id, {
+        expectedRevision: stored!.revision,
+      });
+      expect(result.ok).toBe(false);
+      if (state !== "stale" && state !== "unavailable") expect(grant).not.toHaveBeenCalled();
+      else expect(grant).toHaveBeenCalledTimes(1);
+      expect(emailSender.clientApproved).toHaveLength(0);
+      expect((await requestRepository.findByClientAndAgent(clientId, agentId))?.status).toBe(
+        "pending",
+      );
+    },
+  );
+
   it("returns conflict when owner approves the same request twice", async () => {
     await requestService.requestAccess(clientId, [agentId]);
     const stored = await requestRepository.findByClientAndAgent(clientId, agentId);
@@ -1063,6 +1113,7 @@ describe("Client agent access services", () => {
     await tokenRepository.save({
       id: "orphan-approve-token",
       requestId: "00000000-0000-4000-8000-00000000c0de",
+      roundId: "00000000-0000-4000-8000-00000000c0df",
       expiresAt: new Date(Date.now() + 3600_000),
       createdAt: new Date(),
     });
@@ -1100,6 +1151,7 @@ describe("Client agent access services", () => {
     await tokenRepository.save({
       id: "approve-missing-client-token",
       requestId: pending.id,
+      roundId: pending.roundId,
       expiresAt: new Date(Date.now() + 3600_000),
       createdAt: new Date(),
     });
@@ -1122,6 +1174,7 @@ describe("Client agent access services", () => {
     await tokenRepository.save({
       id: "orphan-reject-token",
       requestId: "00000000-0000-4000-8000-00000000dead",
+      roundId: "00000000-0000-4000-8000-00000000deae",
       expiresAt: new Date(Date.now() + 3600_000),
       createdAt: new Date(),
     });
@@ -1143,6 +1196,7 @@ describe("Client agent access services", () => {
     await tokenRepository.save({
       id: "reject-missing-client-token",
       requestId: pending.id,
+      roundId: pending.roundId,
       expiresAt: new Date(Date.now() + 3600_000),
       createdAt: new Date(),
     });

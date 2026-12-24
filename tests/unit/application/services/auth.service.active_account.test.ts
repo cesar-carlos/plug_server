@@ -35,6 +35,7 @@ const toSnapshot = (user: User): UserActiveSnapshot => ({
   status: user.status,
   credentialsUpdatedAt: user.credentialsUpdatedAt,
   role: user.role,
+  authorityVersion: user.authorityVersion,
 });
 
 const makeAccessPayload = (
@@ -184,22 +185,25 @@ describe("AuthService getActiveAccountUserSnapshot", () => {
       originalSnapshotTtl;
   });
 
-  it("uses a fresh REST snapshot even when the socket cache has an active result", async () => {
+  it("revalidates the snapshot on every call so a warm replica cache cannot keep a blocked account", async () => {
     const user = makeUser({ credentialsUpdatedAt: new Date(1000) });
     findActiveSnapshotById.mockResolvedValue(toSnapshot(user));
     const service = makeService({ findById, findActiveSnapshotById });
-    expect((await service.getActiveAccountUserSnapshot(user.id, 1000)).ok).toBe(true);
+    expect((await service.getActiveAccountUserSnapshot(user.id, 1000, 1)).ok).toBe(true);
     findActiveSnapshotById.mockResolvedValue(toSnapshot(makeUser({ status: "blocked" })));
-    expect(await service.getFreshActiveAccountUserSnapshot(user.id, 1000)).toMatchObject({
+    expect(await service.getFreshActiveAccountUserSnapshot(user.id, 1000, 1)).toMatchObject({
       ok: false,
       error: { code: "FORBIDDEN" },
     });
-    expect(await service.getActiveAccountUserSnapshot(user.id, 1000)).toMatchObject({ ok: true });
+    expect(await service.getActiveAccountUserSnapshot(user.id, 1000, 1)).toMatchObject({
+      ok: false,
+      error: { code: "FORBIDDEN" },
+    });
     expect(findById).not.toHaveBeenCalled();
-    expect(findActiveSnapshotById).toHaveBeenCalledTimes(2);
+    expect(findActiveSnapshotById).toHaveBeenCalledTimes(3);
   });
 
-  it("caches snapshots keyed by user id and credentials version", async () => {
+  it("does not reuse a positive snapshot across calls", async () => {
     const user = makeUser({ credentialsUpdatedAt: new Date(1_700_000_000_100) });
     findActiveSnapshotById.mockResolvedValue(toSnapshot(user));
     const service = makeService({ findById, findActiveSnapshotById });
@@ -207,15 +211,17 @@ describe("AuthService getActiveAccountUserSnapshot", () => {
     const first = await service.getActiveAccountUserSnapshot(
       user.id,
       user.credentialsUpdatedAt.getTime(),
+      1,
     );
     const second = await service.getActiveAccountUserSnapshot(
       user.id,
       user.credentialsUpdatedAt.getTime(),
+      1,
     );
 
     expect(first.ok).toBe(true);
     expect(second.ok).toBe(true);
-    expect(findActiveSnapshotById).toHaveBeenCalledOnce();
+    expect(findActiveSnapshotById).toHaveBeenCalledTimes(2);
   });
 
   it("skips the cache when snapshot ttl is disabled", async () => {
@@ -224,8 +230,8 @@ describe("AuthService getActiveAccountUserSnapshot", () => {
     findActiveSnapshotById.mockResolvedValue(toSnapshot(user));
     const service = makeService({ findById, findActiveSnapshotById });
 
-    await service.getActiveAccountUserSnapshot(user.id, user.credentialsUpdatedAt.getTime());
-    await service.getActiveAccountUserSnapshot(user.id, user.credentialsUpdatedAt.getTime());
+    await service.getActiveAccountUserSnapshot(user.id, user.credentialsUpdatedAt.getTime(), 1);
+    await service.getActiveAccountUserSnapshot(user.id, user.credentialsUpdatedAt.getTime(), 1);
 
     expect(findActiveSnapshotById).toHaveBeenCalledTimes(2);
   });
@@ -278,9 +284,9 @@ describe("AuthService getActiveAccountUserSnapshot", () => {
     findActiveSnapshotById.mockResolvedValue(toSnapshot(user));
     const service = makeService({ findById, findActiveSnapshotById });
 
-    await service.getActiveAccountUserSnapshot(user.id, user.credentialsUpdatedAt.getTime());
+    await service.getActiveAccountUserSnapshot(user.id, user.credentialsUpdatedAt.getTime(), 1);
     service.invalidateSnapshotCache(user.id);
-    await service.getActiveAccountUserSnapshot(user.id, user.credentialsUpdatedAt.getTime());
+    await service.getActiveAccountUserSnapshot(user.id, user.credentialsUpdatedAt.getTime(), 1);
 
     expect(findActiveSnapshotById).toHaveBeenCalledTimes(2);
   });
@@ -307,7 +313,7 @@ describe("AuthService getMeProfile", () => {
     }
   });
 
-  it("uses the jwt role and agent id when they are present", async () => {
+  it("reports agent for installation tokens and ignores a stale admin jwt role", async () => {
     const user = makeUser({ celular: "+5511987654321" });
     const service = makeService({ findById: vi.fn() });
     const result = await service.getMeProfile(

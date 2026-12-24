@@ -1,5 +1,11 @@
 import type { IManagedClientQueryPort } from "../../domain/ports/managed_client_query.port";
+import { AccountStatusRevision } from "../../domain/entities/account_status_revision.entity";
 import type { ClientStatus } from "../../domain/entities/client.entity";
+import {
+  blockClientAccount,
+  reactivateClientAccount,
+} from "../../domain/policies/account_authority.policy";
+import type { IAccountStatusRevisionRepository } from "../../domain/repositories/account_status_revision.repository.interface";
 import type { IClientRefreshTokenRepository } from "../../domain/repositories/client_refresh_token.repository.interface";
 import type { IClientRepository } from "../../domain/repositories/client.repository.interface";
 import type { IUserRepository } from "../../domain/repositories/user.repository.interface";
@@ -41,6 +47,7 @@ export class ClientManagementService {
     private readonly clientRefreshTokenRepository: IClientRefreshTokenRepository,
     private readonly clientQuery: IManagedClientQueryPort,
     private readonly authService: Pick<ClientAuthService, "invalidateSnapshotCache">,
+    private readonly revisionRepository: IAccountStatusRevisionRepository,
   ) {}
 
   async listManagedClientsPage(
@@ -122,8 +129,27 @@ export class ClientManagementService {
       return transition;
     }
 
-    const updated = client.withStatus(status, { updatedAt: new Date() });
+    const mutated =
+      status === "blocked" ? blockClientAccount(client) : reactivateClientAccount(client);
+    if (!mutated.ok) {
+      return mutated;
+    }
+    const updated = mutated.value;
     await this.clientRepository.save(updated);
+    await this.revisionRepository.append(
+      AccountStatusRevision.create({
+        principalType: "client",
+        clientId: updated.id,
+        fromStatus: client.status,
+        toStatus: updated.status,
+        authorityVersion: updated.authorityVersion,
+        reason: status === "blocked" ? "block" : "reactivate",
+        actorUserId: ownerUserId,
+        ...(updated.blockedFromStatus !== undefined || client.blockedFromStatus !== undefined
+          ? { blockedFromStatus: updated.blockedFromStatus ?? client.blockedFromStatus }
+          : {}),
+      }),
+    );
     if (status === "blocked") {
       this.authService.invalidateSnapshotCache(client.id);
       await this.clientRefreshTokenRepository.revokeAllForClient(client.id);

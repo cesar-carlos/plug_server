@@ -1,0 +1,246 @@
+diff --git a/src/application/services/client_agent_access_decision.service.ts b/src/application/services/client_agent_access_decision.service.ts
+index 3b9c712..a8c9061 100644
+--- a/src/application/services/client_agent_access_decision.service.ts
++++ b/src/application/services/client_agent_access_decision.service.ts
+@@ -153,4 +153,5 @@ export class ClientAgentAccessDecisionService {
+         await this.clientAgentAccessRequestRepository.setStatus(request.id, "expired", {
+           reason: clientAgentAccessExpiredDecisionReason,
++          expiredCode: tokenId,
+         });
+         await this.approvalTokenRepository.deleteById(tokenId);
+@@ -354,4 +355,5 @@ export class ClientAgentAccessDecisionService {
+         await this.clientAgentAccessRequestRepository.setStatus(request.id, "expired", {
+           reason: clientAgentAccessExpiredDecisionReason,
++          expiredCode: tokenId,
+         });
+         await this.approvalTokenRepository.deleteById(tokenId);
+@@ -476,4 +478,5 @@ export class ClientAgentAccessDecisionService {
+         await this.clientAgentAccessRequestRepository.setStatus(request.id, "expired", {
+           reason: clientAgentAccessExpiredDecisionReason,
++          expiredCode: tokenId,
+         });
+       }
+diff --git a/src/domain/repositories/client_agent_access_request.repository.interface.ts b/src/domain/repositories/client_agent_access_request.repository.interface.ts
+index 26edfaf..7d3e820 100644
+--- a/src/domain/repositories/client_agent_access_request.repository.interface.ts
++++ b/src/domain/repositories/client_agent_access_request.repository.interface.ts
+@@ -53,5 +53,5 @@ export interface IClientAgentAccessRequestRepository {
+     requestId: string,
+     status: Exclude<ClientAgentAccessRequestStatus, "pending">,
+-    options?: { decidedAt?: Date; reason?: string },
++    options?: { decidedAt?: Date; reason?: string; expiredCode?: string },
+   ): Promise<void>;
+ }
+diff --git a/src/infrastructure/persistence/prisma_client_agent_access_approval_txn.ts b/src/infrastructure/persistence/prisma_client_agent_access_approval_txn.ts
+index be2cf9b..2bfd78d 100644
+--- a/src/infrastructure/persistence/prisma_client_agent_access_approval_txn.ts
++++ b/src/infrastructure/persistence/prisma_client_agent_access_approval_txn.ts
+@@ -1,2 +1,3 @@
++import { currentCodeMatches } from "./h02_bridge";
+ import { enqueuePwaDeliveries } from "./enqueue_pwa_deliveries";
+ import type {
+@@ -13,4 +14,9 @@ export class PrismaClientAgentAccessApprovalTxn implements IClientAgentAccessApp
+     return runPrismaTransactionWithRetry("client_agent_access_approve", () =>
+       prismaClient.$transaction(async (tx) => {
++        if (
++          input.consumeTokenId !== undefined &&
++          !(await currentCodeMatches(tx, input.requestId, input.consumeTokenId))
++        )
++          return false;
+         const updated = await tx.clientAgentAccessRequest.updateMany({
+           where: { id: input.requestId, status: "pending" },
+@@ -47,7 +53,8 @@ export class PrismaClientAgentAccessApprovalTxn implements IClientAgentAccessApp
+           });
+         } else {
+-          await tx.clientAgentAccessApprovalToken.deleteMany({
+-            where: { requestId: input.requestId },
+-          });
++          await tx.$executeRaw`
++            DELETE FROM client_agent_access_approval_tokens AS t USING client_agent_access_requests AS r
++            WHERE r.id=${input.requestId} AND t.request_id=r.id AND t.round_id=r.round_id
++          `;
+         }
+
+@@ -87,4 +94,9 @@ export class PrismaClientAgentAccessApprovalTxn implements IClientAgentAccessApp
+     return runPrismaTransactionWithRetry("client_agent_access_reject", () =>
+       prismaClient.$transaction(async (tx) => {
++        if (
++          input.consumeTokenId !== undefined &&
++          !(await currentCodeMatches(tx, input.requestId, input.consumeTokenId))
++        )
++          return false;
+         const updated = await tx.clientAgentAccessRequest.updateMany({
+           where: { id: input.requestId, status: "pending" },
+@@ -104,7 +116,8 @@ export class PrismaClientAgentAccessApprovalTxn implements IClientAgentAccessApp
+           });
+         } else {
+-          await tx.clientAgentAccessApprovalToken.deleteMany({
+-            where: { requestId: input.requestId },
+-          });
++          await tx.$executeRaw`
++            DELETE FROM client_agent_access_approval_tokens AS t USING client_agent_access_requests AS r
++            WHERE r.id=${input.requestId} AND t.request_id=r.id AND t.round_id=r.round_id
++          `;
+         }
+
+diff --git a/src/infrastructure/persistence/prisma_pending_client_agent_access.writer.ts b/src/infrastructure/persistence/prisma_pending_client_agent_access.writer.ts
+index 18e13ad..01d1133 100644
+--- a/src/infrastructure/persistence/prisma_pending_client_agent_access.writer.ts
++++ b/src/infrastructure/persistence/prisma_pending_client_agent_access.writer.ts
+@@ -1,2 +1,3 @@
++import { saveCurrentCode } from "./h02_bridge";
+ import type { ClientAgentAccessRequestStatus as PrismaClientAgentAccessRequestStatus } from "@prisma/client";
+
+@@ -50,17 +51,5 @@ export class PrismaPendingClientAgentAccessWriter implements IPendingClientAgent
+           },
+         });
+-        await tx.clientAgentAccessApprovalToken.upsert({
+-          where: { requestId: upserted.id },
+-          create: {
+-            id: token.id,
+-            requestId: upserted.id,
+-            expiresAt: token.expiresAt,
+-            createdAt: token.createdAt,
+-          },
+-          update: {
+-            id: token.id,
+-            expiresAt: token.expiresAt,
+-          },
+-        });
++        await saveCurrentCode(tx, upserted.id, token, true);
+       }
+     });
+diff --git a/src/infrastructure/repositories/prisma_client_agent_access_approval_token.repository.ts b/src/infrastructure/repositories/prisma_client_agent_access_approval_token.repository.ts
+index 5869b14..8bfdc49 100644
+--- a/src/infrastructure/repositories/prisma_client_agent_access_approval_token.repository.ts
++++ b/src/infrastructure/repositories/prisma_client_agent_access_approval_token.repository.ts
+@@ -1,2 +1,3 @@
++import { currentCodeMatches, saveCurrentCode } from "../persistence/h02_bridge";
+ import type { ClientAgentAccessApprovalToken as PrismaToken } from "@prisma/client";
+
+@@ -11,17 +12,5 @@ import { prismaClient } from "../database/prisma/client";
+ export class PrismaClientAgentAccessApprovalTokenRepository implements IClientAgentAccessApprovalTokenRepository {
+   async save(token: ClientAgentAccessApprovalToken): Promise<void> {
+-    await prismaClient.clientAgentAccessApprovalToken.upsert({
+-      where: { requestId: token.requestId },
+-      create: {
+-        id: token.id,
+-        requestId: token.requestId,
+-        expiresAt: token.expiresAt,
+-        createdAt: token.createdAt,
+-      },
+-      update: {
+-        id: token.id,
+-        expiresAt: token.expiresAt,
+-      },
+-    });
++    await prismaClient.$transaction((tx) => saveCurrentCode(tx, token.requestId, token));
+   }
+
+@@ -30,5 +19,7 @@ export class PrismaClientAgentAccessApprovalTokenRepository implements IClientAg
+       where: { id },
+     });
+-    return row ? this.toDomain(row) : null;
++    return row && (await currentCodeMatches(prismaClient, row.requestId, id, true))
++      ? this.toDomain(row)
++      : null;
+   }
+
+@@ -39,4 +30,5 @@ export class PrismaClientAgentAccessApprovalTokenRepository implements IClientAg
+       where: { id },
+       select: {
++        requestId: true,
+         expiresAt: true,
+         request: {
+@@ -61,5 +53,5 @@ export class PrismaClientAgentAccessApprovalTokenRepository implements IClientAg
+     });
+
+-    if (!row) {
++    if (!row || !(await currentCodeMatches(prismaClient, row.requestId, id, true))) {
+       return null;
+     }
+diff --git a/src/infrastructure/repositories/prisma_client_agent_access_request.repository.ts b/src/infrastructure/repositories/prisma_client_agent_access_request.repository.ts
+index 3fedc1b..d77dbe5 100644
+--- a/src/infrastructure/repositories/prisma_client_agent_access_request.repository.ts
++++ b/src/infrastructure/repositories/prisma_client_agent_access_request.repository.ts
+@@ -218,6 +218,15 @@ export class PrismaClientAgentAccessRequestRepository implements IClientAgentAcc
+     requestId: string,
+     status: Exclude<ClientAgentAccessRequestStatus, "pending">,
+-    options?: { decidedAt?: Date; reason?: string },
++    options?: { decidedAt?: Date; reason?: string; expiredCode?: string },
+   ): Promise<void> {
++    if (status === "expired" && options?.expiredCode !== undefined) {
++      await prismaClient.$executeRaw`
++        UPDATE client_agent_access_requests AS r SET status='expired',updated_at=now(),decided_at=now(),decision_reason=${options.reason ?? null}
++         WHERE r.id=${requestId} AND r.status='pending'
++           AND EXISTS (SELECT 1 FROM client_agent_access_approval_tokens AS t
++              WHERE t.request_id=r.id AND t.round_id=r.round_id AND t.id=${options.expiredCode} AND t.expires_at<=clock_timestamp())
++      `;
++      return;
++    }
+     await prismaClient.clientAgentAccessRequest.update({
+       where: { id: requestId },
+diff --git a/tests/unit/infrastructure/persistence/pwa_access_transaction.test.ts b/tests/unit/infrastructure/persistence/pwa_access_transaction.test.ts
+index 92b84f8..077a26a 100644
+--- a/tests/unit/infrastructure/persistence/pwa_access_transaction.test.ts
++++ b/tests/unit/infrastructure/persistence/pwa_access_transaction.test.ts
+@@ -1,4 +1,5 @@
+ import { beforeEach, describe, expect, it, vi } from "vitest";
+ const tx = vi.hoisted(() => ({
++  $executeRaw: vi.fn(),
+   clientAgentAccessRequest: { updateMany: vi.fn() },
+   clientAgentAccess: { upsert: vi.fn(), deleteMany: vi.fn() },
+diff --git a/src/infrastructure/persistence/h02_bridge.ts b/src/infrastructure/persistence/h02_bridge.ts
+new file mode 100644
+index 0000000..b83d89a
+--- /dev/null
++++ b/src/infrastructure/persistence/h02_bridge.ts
+@@ -0,0 +1,48 @@
++import type { Prisma } from "@prisma/client";
++import type { ClientAgentAccessApprovalToken } from "../../domain/repositories/client_agent_access_approval_token.repository.interface";
++
++// Temporary H02 bridge. Keep the old API while migrating to round-scoped writes.
++export async function saveCurrentCode(
++  tx: Prisma.TransactionClient,
++  requestId: string,
++  token: ClientAgentAccessApprovalToken,
++  issue = false,
++): Promise<void> {
++  if (issue) {
++    // Only the legacy index requires replacing the previous code. Never
++    // delete codes for other rounds after the new server starts writing.
++    await tx.$executeRaw`
++      DELETE FROM client_agent_access_approval_tokens AS t
++      USING client_agent_access_requests AS r
++      WHERE r.id=${requestId} AND t.request_id=r.id AND t.round_id=r.round_id
++        AND to_regclass('public.client_agent_access_approval_tokens_request_id_key') IS NOT NULL
++    `;
++    await tx.$executeRaw`
++      UPDATE client_agent_access_requests SET revision=revision+1,round_id=gen_random_uuid(),
++        public_ref=gen_random_uuid() WHERE id=${requestId}
++    `;
++  }
++  const written = await tx.$executeRaw`
++    INSERT INTO client_agent_access_approval_tokens (id,request_id,round_id,expires_at,created_at)
++    SELECT ${token.id},id,round_id,${token.expiresAt},${token.createdAt}
++      FROM client_agent_access_requests WHERE id=${requestId} FOR UPDATE
++    ON CONFLICT (request_id,round_id)
++    DO UPDATE SET id=excluded.id,expires_at=excluded.expires_at
++  `;
++  if (written !== 1) throw Error("Approval request unavailable");
++}
++
++export async function currentCodeMatches(
++  tx: Prisma.TransactionClient,
++  requestId: string,
++  codeId: string,
++  allowExpired = false,
++): Promise<boolean> {
++  const rows = await tx.$queryRaw<{ ok: number }[]>`
++    SELECT 1 AS ok FROM client_agent_access_requests r
++    JOIN client_agent_access_approval_tokens t ON t.request_id=r.id AND t.round_id=r.round_id
++    WHERE r.id=${requestId} AND t.id=${codeId} AND (${allowExpired} OR t.expires_at>clock_timestamp())
++    FOR UPDATE OF r,t
++  `;
++  return rows.length === 1;
++}

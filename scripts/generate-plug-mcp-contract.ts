@@ -32,7 +32,7 @@ if (!Number.isInteger(CONTRACT_MAJOR) || CONTRACT_MAJOR < 1)
   throw new Error("--major must be a positive integer");
 const CONTRACT_VERSION =
   process.env.PLUG_MCP_CONTRACT_VERSION ??
-  `${CONTRACT_MAJOR}.${CONTRACT_MAJOR === 1 ? 15 : CONTRACT_MAJOR === 2 ? 2 : 0}.0`;
+  `${CONTRACT_MAJOR}.${CONTRACT_MAJOR === 1 ? 15 : CONTRACT_MAJOR === 2 ? 3 : 0}.0`;
 const target = resolve(process.cwd(), "contracts", `plug-mcp-rest-v${CONTRACT_MAJOR}.json`);
 const baselineTarget = resolve(
   process.cwd(),
@@ -258,6 +258,21 @@ const buildContract = (): Record<string, unknown> => {
       },
       sqlOperations: {
         contractVersion: 1,
+        ...(CONTRACT_MAJOR === 2
+          ? {
+              protectedBatch: {
+                version: 1,
+                capability: "sqlOperations.protectedBatch:1",
+                methods: ["sql.bulkInsert", "sql.executeBatch"],
+                discriminator: { protectedOperation: 1 },
+                expectedSourceRequired: true,
+                singleSourceTransaction: true,
+                durableJournal: true,
+                automaticRetry: false,
+                legacyFallback: false,
+              },
+            }
+          : {}),
         structureGuard: {
           version: 1,
           capability: "sqlOperations.structureGuard:1",

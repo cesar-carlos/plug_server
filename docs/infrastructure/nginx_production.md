@@ -113,3 +113,40 @@ curl -sI -H "Authorization: Bearer $TOKEN" \
 ```
 
 Com um único destino, o identificador deve permanecer estável entre as consultas.
+
+## Troca de versão sem parar o proxy
+
+O [comando de troca](../../deploy/nginx/switch-hub.sh) atende ao modelo dedicado
+`/etc/nginx/conf.d/02-plug-upstream.conf`, com um único servidor HTTP em loopback,
+keepalive 64 e TLS local na porta 443 com certificado válido. Requer `flock`,
+`curl` e permissão para editar esse arquivo e recarregar o Nginx. Não usar com
+balanceamento personalizado, arquivo montado individualmente ou proxy compartilhado.
+
+1. Siga as [fases do banco](../api/management_migrations.md). Em cada troca,
+   mantenha a instância atual e inicie outra em porta distinta com novo
+   `HUB_INSTANCE_ID`. Confira Redis de presença, armazenamento compartilhado,
+   compatibilidade de escritores, sessões e tarefas exclusivas antes de prosseguir.
+   Use transporte WebSocket. Se houver sessões Socket.IO em polling, garanta
+   afinidade durante toda a sessão antes de mudar o tráfego. O modelo de destino
+   único não preserva afinidade entre requisições HTTP distintas após uma troca.
+2. Execute, por exemplo, `sh deploy/nginx/switch-hub.sh api.exemplo.com 4000 azul 4001 verde`.
+   Os argumentos são o domínio, a porta e o ID atuais, seguidos da porta e do ID novos.
+   O comando confere a prontidão e a identidade, substitui o arquivo por renomeação
+   atômica, valida a configuração e recarrega o Nginx. Confere a nova instância
+   pelo TLS local e diretamente. Em falha tenta restaurar a configuração anterior.
+   Se o retorno não puder ser confirmado, conserve os dois processos e inspecione
+   `nginx -T`, o arquivo e as respostas locais antes de qualquer nova ação.
+3. Verifique a borda externa, erros e latências. Aguarde o término dos workers
+   antigos do Nginx, dos pedidos ativos, das conexões Socket.IO e das tarefas
+   antigas antes de desativar qualquer processo ou concluir uma contração.
+   WebSockets podem prolongar a drenagem. O comando não encerra conexões nem
+   repete requisições. Enquanto o esquema permitir, inverta os pares de porta
+   e ID para voltar à versão compatível.
+
+O [ensaio da CI](../../deploy/nginx/test-switch.sh) usa Nginx real com TLS e
+respostas simuladas de duas versões. Exercita POSTs durante a troca e o retorno,
+compara uma transferência em andamento byte a byte e verifica quadros WebSocket
+antes e depois do reload na mesma conexão. Também recusa identidade incorreta
+e força uma falha de prontidão pelo proxy. O retorno
+automático limita a exposição à falha, sem recuperar pedidos já recusados.
+O ensaio não comprova migração de sessões Socket.IO nem disponibilidade externa.

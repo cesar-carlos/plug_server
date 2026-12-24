@@ -8,8 +8,8 @@ const productionOk = {
   socketIoPerMessageDeflate: false,
   socketIoTransports: ["websocket"] as const,
   payloadFrameGzipLevel: 3 as number | undefined,
-  socketAuthAccountSnapshotTtlMs: 15_000,
-  socketConsumerAgentAccessSnapshotTtlMs: 15_000,
+  socketAuthAccountSnapshotTtlMs: 0,
+  socketConsumerAgentAccessSnapshotTtlMs: 0,
 };
 
 describe("logSocketPerfBootstrapHints", () => {
@@ -93,18 +93,21 @@ describe("logSocketPerfBootstrapHints", () => {
     );
   });
 
-  it("logs info when both snapshot TTLs are zero in production", () => {
-    const info = vi.spyOn(logger, "info").mockImplementation(() => {});
+  it("warns when authority-authorizing socket snapshot TTLs are above 0", () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
 
     logSocketPerfBootstrapHints({
       ...productionOk,
-      socketAuthAccountSnapshotTtlMs: 0,
-      socketConsumerAgentAccessSnapshotTtlMs: 0,
+      nodeEnv: "development",
+      socketAuthAccountSnapshotTtlMs: 15_000,
+      socketConsumerAgentAccessSnapshotTtlMs: 30_000,
     });
 
-    expect(info).toHaveBeenCalledWith(
-      "socket_auth_snapshot_ttls_disabled_in_production",
+    expect(warn).toHaveBeenCalledWith(
+      "socket_auth_snapshot_ttl_ignored_for_authority",
       expect.objectContaining({
+        socketAuthAccountSnapshotTtlMs: 15_000,
+        socketConsumerAgentAccessSnapshotTtlMs: 30_000,
         message: expect.stringContaining("SOCKET_AUTH_ACCOUNT_SNAPSHOT_TTL_MS"),
       }),
     );

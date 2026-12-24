@@ -14,6 +14,7 @@ import {
 } from "../helpers/approval_registration_i18n";
 import { renderApprovalReviewPage } from "../helpers/approval_pages";
 import { renderApprovalDecisionHtml } from "../helpers/approval_decision_html";
+import { wantsPublicJson } from "../helpers/public_json_format";
 import {
   clearRefreshCookie,
   getRefreshTokenFromRequest as getRefreshTokenFromRequestShared,
@@ -100,12 +101,28 @@ export const registrationReviewPage = async (
 ): Promise<void> => {
   const lang = negotiateApprovalHtmlLang(request);
   const copy = userRegistrationReviewCopy(lang);
-  const { token } = getValidated<RegistrationTokenQuery>(response, "query");
+  const { token, format } = getValidated<RegistrationTokenQuery>(response, "query");
   const base = env.appBaseUrl.replace(/\/+$/, "");
   const { homeUrl, homeLabel } = appHome(lang);
   const approveAction = `${base}/api/v1/auth/registration/approve`;
   const rejectAction = `${base}/api/v1/auth/registration/reject`;
   const summary = await container.userRegistrationService.getRegistrationReviewSummary(token);
+  if (wantsPublicJson(format)) {
+    const decisionEligible =
+      summary !== null && summary.tokenStatus === "pending" && summary.status === "pending";
+    response.status(200).json({
+      kind: "user_registration_review",
+      decisionEligible,
+      ...(summary === null
+        ? { tokenStatus: "unknown" as const }
+        : {
+            tokenStatus: summary.tokenStatus,
+            accountStatus: summary.status,
+            email: summary.email,
+          }),
+    });
+    return;
+  }
   const html = renderApprovalReviewPage({
     title: copy.title,
     eyebrow: copy.eyebrow,

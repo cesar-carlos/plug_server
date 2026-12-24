@@ -14,6 +14,7 @@ import {
   captureActionIoExpectation,
 } from "../../../../shared/validators/action_io_response_expectation";
 import { isActionMutationMethod } from "../../../../application/agent_commands/action_io_method_policy";
+import { isProtectedBatch } from "../../../../application/agent_commands/sql_operation_transport_guard";
 import {
   assertCommandTransport,
   requiresLiveCommandCapability,
@@ -680,7 +681,7 @@ export const createDispatchRpcCommandToAgent = (
           }
           assertActionIoDeadline(command, timeoutMs, dispatchWallStart);
           operationEmitted = (Array.isArray(command) ? command : [command]).some(
-            (c) => c.method === "sql.operation.execute",
+            (c) => c.method === "sql.operation.execute" || isProtectedBatch(c),
           );
           actionEmitted = (Array.isArray(command) ? command : [command]).some((c) =>
             isActionMutationMethod(c.method),

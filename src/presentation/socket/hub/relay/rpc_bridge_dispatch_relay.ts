@@ -11,6 +11,7 @@ import {
 } from "../../../../application/agent_commands/action_io_deadline";
 import { mayCacheActionResponse } from "../../../../application/agent_commands/action_io_method_policy";
 import { captureActionIoExpectation } from "../../../../shared/validators/action_io_response_expectation";
+import { isProtectedBatch } from "../../../../application/agent_commands/sql_operation_transport_guard";
 import {
   assertCommandTransport,
   requiresLiveCommandCapability,
@@ -312,7 +313,8 @@ export const createRpcBridgeRelayDispatch = (
 
         const cmdRecord = normalizedAndClamped as Record<string, unknown>;
         const clientRequestId = toRequestId(cmdRecord.id) ?? peekedClientRequestId;
-        const cacheResponse = mayCacheActionResponse(inferBridgeCommandMethod(command));
+        const cacheResponse =
+          !isProtectedBatch(command) && mayCacheActionResponse(inferBridgeCommandMethod(command));
         const idempotencyMap =
           clientRequestId && cacheResponse
             ? getOrCreateRelayIdempotencyMap(conversation.conversationId)
@@ -491,6 +493,7 @@ export const createRpcBridgeRelayDispatch = (
           agentSocketId: conversation.agentSocketId,
           agentId: conversation.agentId,
           jsonRpcMethod: inferBridgeCommandMethod(command),
+          protectedBatch: isProtectedBatch(command),
           actionIoExpectation: captureActionIoExpectation(command),
           timeoutHandle,
           createdAtMs: Date.now(),

@@ -34,16 +34,7 @@ export class ChangePasswordUseCase {
 
     const newPasswordHash = await this.passwordHasher.hash(input.newPassword);
 
-    const updatedUser = new User({
-      id: user.id,
-      email: user.email,
-      passwordHash: newPasswordHash,
-      credentialsUpdatedAt: user.credentialsUpdatedAt,
-      role: user.role,
-      status: user.status,
-      createdAt: user.createdAt,
-      ...(user.celular !== undefined ? { celular: user.celular } : {}),
-    });
+    const updatedUser = User.copy(user, { passwordHash: newPasswordHash });
 
     await this.userRepository.save(updatedUser);
     return ok(undefined);

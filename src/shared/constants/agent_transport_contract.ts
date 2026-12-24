@@ -45,6 +45,7 @@ export const HUB_TRANSPORT_EXTENSIONS = {
   sourceSchema: 1,
   sourceConstraints: 1,
   sqlOperations: SQL_OPERATION_TRANSPORT,
+  actionDefinitionGuard: 1,
   batchSupport: true,
   binaryPayload: true,
   compressionThreshold: HUB_PAYLOAD_FRAME_COMPRESSION_THRESHOLD_BYTES,

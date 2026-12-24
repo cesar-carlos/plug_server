@@ -316,6 +316,11 @@ export const approveClientAccess = async (
   const decision = clientAccessDecisionCopy(lang);
   const body = getValidated<ClientAccessApproveBody>(response, "body");
   const requestId = response.locals.requestId as string | undefined;
+  await container.clientAgentAccessCycleService.claimHttpDecision(
+    { token: body.token },
+    "approve",
+    body,
+  );
   const result = await container.clientAgentAccessDecisionService.approveByToken(body.token, {
     ...(requestId !== undefined ? { requestId } : {}),
   });
@@ -345,6 +350,11 @@ export const rejectClientAccess = async (
   const decision = clientAccessDecisionCopy(lang);
   const body = getValidated<ClientAccessRejectBody>(response, "body");
   const requestId = response.locals.requestId as string | undefined;
+  await container.clientAgentAccessCycleService.claimHttpDecision(
+    { token: body.token },
+    "reject",
+    body,
+  );
   const result = await container.clientAgentAccessDecisionService.rejectByToken(
     body.token,
     body.reason,
@@ -385,6 +395,9 @@ export const clientAccessStatus = async (
 
 const toClientAgentAccessRequestDto = (request: {
   id: string;
+  revision: number;
+  publicRef: string;
+  roundId: string;
   clientId: string;
   agentId: string;
   agentName?: string;
@@ -397,6 +410,9 @@ const toClientAgentAccessRequestDto = (request: {
   updatedAt: Date;
 }): {
   id: string;
+  revision: number;
+  publicRef: string;
+  roundId: string;
   clientId: string;
   agentId: string;
   agentName: string | null;
@@ -409,6 +425,9 @@ const toClientAgentAccessRequestDto = (request: {
   updatedAt: string;
 } => ({
   id: request.id,
+  revision: request.revision,
+  publicRef: request.publicRef,
+  roundId: request.roundId,
   clientId: request.clientId,
   agentId: request.agentId,
   agentName: request.agentName ?? null,

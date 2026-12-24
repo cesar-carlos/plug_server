@@ -52,13 +52,21 @@ export const clientAccessReviewTokenQuerySchema = z.object({
 
 export type ClientAccessReviewTokenQuery = z.infer<typeof clientAccessReviewTokenQuerySchema>;
 
+export const decisionProof = {
+  attemptId: z.string().uuid().optional(),
+  expectedRevision: z.number().int().positive().max(2147483647).optional(),
+  publicRef: z.string().uuid().optional(),
+};
+
 export const clientAccessApproveBodySchema = z.object({
+  ...decisionProof,
   token: registrationOpaqueTokenSchema,
 });
 
 export type ClientAccessApproveBody = z.infer<typeof clientAccessApproveBodySchema>;
 
 export const clientAccessRejectBodySchema = z.object({
+  ...decisionProof,
   token: registrationOpaqueTokenSchema,
   reason: z.preprocess(
     (value) => (value === "" ? undefined : value),

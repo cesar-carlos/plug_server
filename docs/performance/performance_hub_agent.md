@@ -105,7 +105,7 @@ Copia as linhas para o teu `.env` e ajusta por carga. Valores aqui **substituem*
 
 ### Baseline produção (sem copiar nada)
 
-Com `NODE_ENV=production` e variáveis **omitidas**, o hub já aplica: `SOCKET_IO_TRANSPORTS=websocket`, `SOCKET_IO_HTTP_COMPRESSION=false`, `PAYLOAD_FRAME_GZIP_LEVEL=3`, amostragem de auditoria em chunks relay a **25%**. Confirma `SOCKET_IO_PER_MESSAGE_DEFLATE=false` (defeito). No boot, `logSocketPerfBootstrapHints` emite `WARN` se overrides de produção forem piores (deflate on, polling, gzip level > 3) e `INFO` se ambos os TTLs de snapshot de auth/acesso estiverem em `0`. Com `SOCKET_IO_REDIS_ADAPTER_URL` definido, o boot também emite `INFO` `socket_relay_sticky_sessions_required`.
+Com `NODE_ENV=production` e variáveis **omitidas**, o hub já aplica: `SOCKET_IO_TRANSPORTS=websocket`, `SOCKET_IO_HTTP_COMPRESSION=false`, `PAYLOAD_FRAME_GZIP_LEVEL=3`, amostragem de auditoria em chunks relay a **25%**. Confirma `SOCKET_IO_PER_MESSAGE_DEFLATE=false` (defeito). No boot, `logSocketPerfBootstrapHints` emite `WARN` se overrides de produção forem piores (deflate on, polling, gzip level > 3). Se houver TTL positivo para autorização, o [diagnóstico de inicialização](../../src/shared/config/log_socket_perf_bootstrap_hints.ts) emite `socket_auth_snapshot_ttl_ignored_for_authority`. Com `SOCKET_IO_REDIS_ADAPTER_URL` definido, o boot também emite `INFO` `socket_relay_sticky_sessions_required`.
 
 ### SLOs do bench inbound (Fase 0)
 
@@ -164,13 +164,13 @@ verifica a inicialização e a reinicialização no Windows com o agente de
 `main`. Testes de esquema com as tags históricas não comprovam a execução
 dos binários instalados. Veja as [dispensas de validação manual](../decisions/2026-10-24-manual-release-validation-waiver.md).
 
-### Snapshots de auth / agent access (opt-in)
+### Snapshots de auth / agent access
 
 Defaults de segurança: `SOCKET_AUTH_ACCOUNT_SNAPSHOT_TTL_MS=0` e
 `SOCKET_CONSUMER_AGENT_ACCESS_SNAPSHOT_TTL_MS=0` (DB a cada evento sensível).
-Em hubs com muitos eventos consumer por segundo, TTLs curtos (ex. `15000`–`30000`
-para conta, `15000` para acesso a agente) cortam round-trips; block/revoke podem
-atrasar até ao TTL salvo invalidação explícita. Ver `.env.example`.
+Valores `> 0` são ignorados para autorização: bloqueio e perda de papel sobem
+`authority_version` sem rotacionar a senha, e a invalidação é só in-process.
+Não use 15–30s nesses caches para carga. Ver `.env.example`.
 
 ### Alto throughput (muito relay + streams, RAM suficiente)
 

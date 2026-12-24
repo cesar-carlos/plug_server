@@ -17,6 +17,9 @@ export interface ClientTokenAuditPayload {
 }
 
 export interface ClientAgentAccessRequestRecord {
+  readonly revision: number;
+  readonly publicRef: string;
+  readonly roundId: string;
   readonly id: string;
   readonly clientId: string;
   readonly agentId: string;

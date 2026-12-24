@@ -13,7 +13,10 @@ export const userAgentsRouter = Router();
  * /me/agents:
  *   get:
  *     summary: List agents managed by the current user
- *     description: Returns enriched PlugAgente rows for each agent owned through `AgentIdentity`.
+ *     description: >
+ *       Returns enriched PlugAgente rows for each agent owned through `AgentIdentity`.
+ *       Restricted to the authenticated user even when that user is Admin (H020).
+ *       Admin inspection of another user is `GET /users/{userId}/agents` (H025 / F09).
  *     tags: [User agents]
  *     security:
  *       - bearerAuth: []

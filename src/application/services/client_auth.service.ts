@@ -22,6 +22,7 @@ import {
 } from "../../shared/errors/http_errors";
 import { type Result, err, ok } from "../../shared/errors/result";
 import { verifyRefreshToken } from "../../shared/utils/jwt";
+import { assertAuthorityVersion } from "../../domain/policies/account_authority.policy";
 import { assertClientCanLogin } from "../../domain/policies/client_registration_status.policy";
 import {
   issueClientTokens,
@@ -42,9 +43,10 @@ export interface ChangeClientPasswordServiceInput {
 
 /**
  * Session-oriented client auth service. Owns login/refresh/logout, the
- * `getActiveClient(+Snapshot)` lookup (with TTL-cached snapshot) and the
- * `changePassword` flow. Registration, owner-side client management, profile
- * mutations and password recovery now live in their own focused services.
+ * `getActiveClient(+Snapshot)` lookup that always revalidates the
+ * authoritative snapshot, and the `changePassword` flow. Registration,
+ * owner-side client management, profile mutations and password recovery now
+ * live in their own focused services.
  */
 export class ClientAuthService {
   /**
@@ -132,6 +134,7 @@ export class ClientAuthService {
     clientId: string,
     preloaded?: Client,
     accessTokenCredentialsVersion?: number,
+    accessTokenAuthorityVersion?: number,
   ): Promise<Result<Client>> {
     const client =
       preloaded?.id === clientId ? preloaded : await this.clientRepository.findById(clientId);
@@ -148,6 +151,10 @@ export class ClientAuthService {
     ) {
       return err(invalidToken("Access token is no longer valid"));
     }
+    const fence = assertAuthorityVersion(client.authorityVersion, accessTokenAuthorityVersion);
+    if (!fence.ok) {
+      return fence;
+    }
     return ok(client);
   }
 
@@ -161,28 +168,20 @@ export class ClientAuthService {
   async getActiveClientSnapshot(
     clientId: string,
     accessTokenCredentialsVersion?: number,
+    accessTokenAuthorityVersion?: number,
   ): Promise<Result<ClientActiveSnapshot>> {
-    if (env.principalSnapshotCacheTtlMs > 0 && typeof accessTokenCredentialsVersion === "number") {
-      const key = `${clientId}:${accessTokenCredentialsVersion}`;
-      const cached = this.snapshotCache.get(key);
-      if (cached !== undefined) {
-        return ok(cached);
-      }
-    }
-
-    const result = await this.getFreshActiveClientSnapshot(clientId, accessTokenCredentialsVersion);
-    if (!result.ok) return result;
-    const snapshot = result.value;
-    if (env.principalSnapshotCacheTtlMs > 0 && typeof accessTokenCredentialsVersion === "number") {
-      this.snapshotCache.set(`${clientId}:${accessTokenCredentialsVersion}`, snapshot);
-    }
-    return ok(snapshot);
+    return this.getFreshActiveClientSnapshot(
+      clientId,
+      accessTokenCredentialsVersion,
+      accessTokenAuthorityVersion,
+    );
   }
 
-  /** Fresh REST guard: intentionally bypasses the socket snapshot TTL cache. */
+  /** Fresh REST guard: always reads the authoritative snapshot (no positive TTL cache). */
   async getFreshActiveClientSnapshot(
     clientId: string,
     accessTokenCredentialsVersion?: number,
+    accessTokenAuthorityVersion?: number,
   ): Promise<Result<ClientActiveSnapshot>> {
     const snapshot = await this.clientRepository.findActiveSnapshotById(clientId);
     if (!snapshot) {
@@ -197,6 +196,10 @@ export class ClientAuthService {
       snapshot.credentialsUpdatedAt.getTime() !== accessTokenCredentialsVersion
     ) {
       return err(invalidToken("Access token is no longer valid"));
+    }
+    const fence = assertAuthorityVersion(snapshot.authorityVersion, accessTokenAuthorityVersion);
+    if (!fence.ok) {
+      return fence;
     }
 
     return ok(snapshot);

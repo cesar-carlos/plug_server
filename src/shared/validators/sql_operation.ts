@@ -146,3 +146,29 @@ export const sqlOperationExecuteParamsSchema = sqlOperationReferenceParamsSchema
     if (Buffer.byteLength(JSON.stringify(command), "utf8") > 2097152)
       ctx.addIssue({ code: "custom", message: "Operation payload byte limit exceeded" });
   });
+
+/** The protected variants are transaction plans, never legacy row or SQL arrays. */
+export const protectedBatchParamsSchema = sqlOperationExecuteParamsSchema.safeExtend({
+  protectedOperation: z.literal(1),
+  database: z
+    .string()
+    .min(1)
+    .max(200)
+    .refine((value) => value.trim() === value),
+  steps: legacyArray(
+    step.extend({
+      sql: z
+        .string()
+        .min(1)
+        .max(1048576)
+        .refine((sql) => sql.trim().length > 0),
+    }),
+  )
+    .min(1)
+    .max(32),
+  expectedSource: expectedSourceSchema,
+});
+export const protectedInsertParamsSchema = protectedBatchParamsSchema.refine(
+  (params) => params.steps.every((item) => item.effect === "insert"),
+  { path: ["steps"], message: "Protected bulk insertion requires insert steps only" },
+);

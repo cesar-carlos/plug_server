@@ -5,11 +5,15 @@ import {
 import { negotiateSqlOperations } from "../../shared/constants/sql_operation_transport";
 import { AppError } from "../../shared/errors/app_error";
 import { isRecord } from "../../shared/utils/rpc_types";
-import type { BridgeCommand } from "../../shared/validators/agent_command";
+import type { BridgeCommand, BridgeSingleCommand } from "../../shared/validators/agent_command";
+
+export const isProtectedBatch = (item: BridgeSingleCommand): boolean =>
+  (item.method === "sql.bulkInsert" || item.method === "sql.executeBatch") &&
+  "protectedOperation" in item.params;
 
 export const hasSqlOperation = (command: BridgeCommand): boolean =>
-  (Array.isArray(command) ? command : [command]).some((item) =>
-    item.method.startsWith("sql.operation."),
+  (Array.isArray(command) ? command : [command]).some(
+    (item) => item.method.startsWith("sql.operation.") || isProtectedBatch(item),
   );
 
 export const requiresLiveSqlCapability = (command: BridgeCommand): boolean =>
@@ -87,6 +91,15 @@ export const assertSqlOperationTransport = (
   ) {
     throw capabilityUnavailable("sourceIdentity v1", capabilityReason(advertised.sourceIdentity));
   }
+  if (
+    Array.isArray(command) &&
+    items.some(
+      (item) => item.method === "sql.execute" && item.params.expectedSource !== undefined,
+    ) &&
+    advertised.batchSupport !== true
+  ) {
+    throw capabilityUnavailable("batchSupport", capabilityReason(advertised.batchSupport));
+  }
   if (!hasSqlOperation(command)) return;
   const extensions =
     capabilities && isRecord(capabilities.extensions) ? capabilities.extensions : null;
@@ -94,7 +107,18 @@ export const assertSqlOperationTransport = (
   if (!negotiated)
     throw capabilityUnavailable("sqlOperations v1", capabilityReason(advertised.sqlOperations));
   for (const item of Array.isArray(command) ? command : [command]) {
-    if (item.method !== "sql.operation.execute") continue;
+    if (
+      item.method !== "sql.operation.execute" &&
+      item.method !== "sql.executeBatch" &&
+      item.method !== "sql.bulkInsert"
+    )
+      continue;
+    if (!("steps" in item.params)) continue;
+    if (item.method !== "sql.operation.execute" && negotiated.protectedBatch !== 1)
+      throw capabilityUnavailable(
+        "sqlOperations.protectedBatch v1",
+        capabilityReason(negotiated.protectedBatch),
+      );
     if (item.params.expectedStructure && negotiated.structureGuard !== 1)
       throw capabilityUnavailable(
         "sqlOperations.structureGuard v1",

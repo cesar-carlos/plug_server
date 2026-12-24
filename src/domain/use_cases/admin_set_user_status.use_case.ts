@@ -1,68 +1,126 @@
-import { User } from "../entities/user.entity";
+import { AccountStatusRevision } from "../entities/account_status_revision.entity";
+import type { User, UserRole } from "../entities/user.entity";
+import {
+  blockUserAccount,
+  changeUserRole,
+  reactivateUserAccount,
+} from "../policies/account_authority.policy";
+import type { IAccountStatusRevisionRepository } from "../repositories/account_status_revision.repository.interface";
 import type { IRefreshTokenRepository } from "../repositories/refresh_token.repository.interface";
 import type { IUserRepository } from "../repositories/user.repository.interface";
-import { badRequest, notFound } from "../../shared/errors/http_errors";
+import { conflict, forbidden, notFound } from "../../shared/errors/http_errors";
 import { incrementAdminUserStatusSet } from "../../shared/metrics/auth_account.metrics";
 import { type Result, ok, err } from "../../shared/errors/result";
 
 export interface AdminSetUserStatusInput {
   readonly targetUserId: string;
+  readonly expectedAuthorityVersion?: string;
   /** Block any account, or unblock only from `blocked` (reactivate). */
   readonly status: "active" | "blocked";
+  readonly actorUserId?: string;
+}
+
+export interface AdminSetUserRoleInput {
+  readonly targetUserId: string;
+  readonly role: UserRole;
+  readonly actorUserId?: string;
 }
 
 export class AdminSetUserStatusUseCase {
   constructor(
     private readonly userRepository: IUserRepository,
     private readonly refreshTokenRepository: IRefreshTokenRepository,
+    private readonly revisionRepository: IAccountStatusRevisionRepository,
   ) {}
 
   async execute(input: AdminSetUserStatusInput): Promise<Result<User>> {
+    if (input.actorUserId !== undefined) {
+      const actor = await this.userRepository.findById(input.actorUserId);
+      if (actor?.role !== "admin" || actor.status !== "active") {
+        return err(forbidden("Current administrator required"));
+      }
+    }
     const user = await this.userRepository.findById(input.targetUserId);
     if (!user) {
       return err(notFound("User"));
     }
 
+    if (
+      input.expectedAuthorityVersion !== undefined &&
+      input.expectedAuthorityVersion !== String(user.authorityVersion)
+    )
+      return err(conflict("User version changed"));
     if (input.status === "blocked") {
-      if (user.status === "blocked") {
+      const blocked = blockUserAccount(user);
+      if (!blocked.ok) {
+        return blocked;
+      }
+      if (blocked.value === user && user.status === "blocked") {
         return ok(user);
       }
-      const blocked = new User({
-        id: user.id,
-        email: user.email,
-        passwordHash: user.passwordHash,
-        credentialsUpdatedAt: user.credentialsUpdatedAt,
-        role: user.role,
-        status: "blocked",
-        createdAt: user.createdAt,
-        ...(user.celular !== undefined ? { celular: user.celular } : {}),
-      });
-      await this.refreshTokenRepository.revokeAllForUser(user.id);
-      await this.userRepository.save(blocked);
+      await this.persistAuthorityChange(user, blocked.value, "block", input.actorUserId, true);
       incrementAdminUserStatusSet();
-      return ok(blocked);
+      return ok(blocked.value);
     }
 
-    if (user.status !== "blocked") {
-      return err(
-        badRequest(
-          "Only blocked accounts can be reactivated via this endpoint; use registration approval for pending users",
-        ),
-      );
+    const active = reactivateUserAccount(user);
+    if (!active.ok) {
+      return active;
     }
-
-    const active = new User({
-      id: user.id,
-      email: user.email,
-      passwordHash: user.passwordHash,
-      credentialsUpdatedAt: user.credentialsUpdatedAt,
-      role: user.role,
-      status: "active",
-      createdAt: user.createdAt,
-      ...(user.celular !== undefined ? { celular: user.celular } : {}),
-    });
-    await this.userRepository.save(active);
+    await this.persistAuthorityChange(user, active.value, "reactivate", input.actorUserId, false);
     incrementAdminUserStatusSet();
-    return ok(active);
+    return ok(active.value);
+  }
+
+  async setRole(input: AdminSetUserRoleInput): Promise<Result<User>> {
+    if (input.actorUserId !== undefined) {
+      const actor = await this.userRepository.findById(input.actorUserId);
+      if (actor?.role !== "admin" || actor.status !== "active") {
+        return err(forbidden("Current administrator required"));
+      }
+    }
+    const user = await this.userRepository.findById(input.targetUserId);
+    if (!user) {
+      return err(notFound("User"));
+    }
+    const next = changeUserRole(user, input.role);
+    if (!next.ok) {
+      return next;
+    }
+    if (next.value.role === user.role && next.value.authorityVersion === user.authorityVersion) {
+      return ok(user);
+    }
+    await this.persistAuthorityChange(user, next.value, "role_change", input.actorUserId, true);
+    return ok(next.value);
+  }
+
+  private async persistAuthorityChange(
+    previous: User,
+    next: User,
+    reason: "block" | "reactivate" | "role_change",
+    actorUserId: string | undefined,
+    revokeRefresh: boolean,
+  ): Promise<void> {
+    if (revokeRefresh) {
+      await this.refreshTokenRepository.revokeAllForUser(previous.id);
+    }
+    if (this.userRepository.saveAuthorityChange) {
+      if (!(await this.userRepository.saveAuthorityChange(previous, next)))
+        throw conflict("User version changed");
+    } else await this.userRepository.save(next);
+    await this.revisionRepository.append(
+      AccountStatusRevision.create({
+        principalType: "user",
+        userId: next.id,
+        fromStatus: previous.status,
+        toStatus: next.status,
+        authorityVersion: next.authorityVersion,
+        reason,
+        ...(previous.blockedFromStatus !== undefined || next.blockedFromStatus !== undefined
+          ? { blockedFromStatus: next.blockedFromStatus ?? previous.blockedFromStatus }
+          : {}),
+        ...(actorUserId !== undefined ? { actorUserId } : {}),
+      }),
+    );
   }
 }

@@ -1,8 +1,12 @@
 ﻿# Socket Relay Protocol (N:1)
 
-Data: 2026-05-11
+[Eventos](#eventos-relay-no-consumers) · [Correlação](#correlacao-de-ids-no-relay) · [Réplicas](#modelo-multi-replica-p1) · [Implementação e testes](../implementacoes.md#rest-e-socketio)
 
 ## Objetivo
+
+O relay permite conversas simultâneas com o mesmo agente em `/consumers`.
+Consulte o [guia do cliente](socket_client_sdk.md) para a integração e as
+[regras de acesso](../api/client_agent_business_rules.md#52-socket) para a autorização.
 
 ### Normalização colunar e ordem de stream
 
@@ -20,16 +24,7 @@ mesmo com gunzip fora de ordem. A normalização não concede créditos nem muda
 correlações, ACKs ou códigos de erro. Os controles do agente têm sequências
 independentes por sessão para pull e heartbeat ACK, sem bloquear RPCs.
 
-Canal Socket em modo relay/chat-like para permitir varias conversas simultaneas
-entre consumers e o mesmo agente, sem alterar o canal REST.
-
-Este documento cobre o contrato relay `relay:*` no namespace `/consumers`.
-Regras de negocio de ownership, aprovacao de `Client`, revogacao, conta ativa
-e autorizacao por principal vivem em `docs/api/client_agent_business_rules.md`.
-Para o mapa geral da documentacao, ver `docs/README.md`.
-Para um guia de implementacao lado cliente, ver `docs/socket/socket_client_sdk.md`.
-
-Fluxo:
+### Fluxo do relay
 
 `consumer -> plug_server -> agente`
 
@@ -43,10 +38,8 @@ Autorizacao resumida do relay:
 - o handshake autentica o principal no namespace `/consumers`
 - o namespace `/consumers` e **fail-closed**: conexoes sem JWT valido sao rejeitadas mesmo que outros namespaces usem fallback mais permissivo em ambiente de teste
 - nas operacoes sensiveis, o servidor revalida conta ativa e acesso ao agente por evento
-  (com defaults estritos: `SOCKET_AUTH_ACCOUNT_SNAPSHOT_TTL_MS` e
-  `SOCKET_CONSUMER_AGENT_ACCESS_SNAPSHOT_TTL_MS` em `0` = DB a cada evento; TTLs > 0
-  podem atrasar a observacao de block/revoke ate ao fim da janela — ver
-  `docs/configuration.md`)
+  (`SOCKET_AUTH_ACCOUNT_SNAPSHOT_TTL_MS` e `SOCKET_CONSUMER_AGENT_ACCESS_SNAPSHOT_TTL_MS`
+  em `0`; valores `> 0` sao ignorados para autoridade — ver `docs/configuration.md`)
 - `user` autoriza por `AgentIdentity`
 - `client` autoriza por `ClientAgentAccess`
 - `admin` pode operar qualquer agente ativo
@@ -773,12 +766,9 @@ Dashboard Grafana: [docs/grafana/relay_batch_dashboard.json](../grafana/relay_ba
 - O servidor valida ownership (`conversationId` pertence ao `consumerSocketId`).
 - O mesmo agente pode atender varias conversas simultaneas de consumidores diferentes.
 - `stream.pull` so atua em stream da propria conversa.
-- O hub pode abrir a conversa antes, mas so faz **dispatch RPC** para agentes que
-  ja passaram pela curta janela de estabilizacao apos `agent:register`
-  (`SOCKET_AGENT_PROTOCOL_READY_GRACE_MS`) ou que ja emitiram `agent:heartbeat`;
-  agentes mais novos podem anunciar `extensions.protocolReadyAck` e liberar o
-  dispatch explicitamente com `agent:ready`, reduzindo corrida com
-  `protocol_not_ready`.
+- O hub pode abrir a conversa antes de liberar o envio de RPC. Confira a
+  [prontidão da sessão](../configuration.md#registro-e-prontidão-do-agente).
+  Com `protocolReadyAck`, o heartbeat não substitui `agent:ready`.
 
 ## Confiabilidade e desempenho aplicados
 
@@ -1020,46 +1010,21 @@ Metrica de rejeicoes por shedding:
 
 ## Auditoria Socket e retencao
 
-Foi adicionada auditoria de eventos Socket em `audit_events` com limpeza
-automatica de registros antigos.
-
-Politica default:
-
-- retencao: 90 dias
-- frequencia de limpeza: a cada 24h
-
-Variaveis de ambiente:
-
-- `SOCKET_AUDIT_RETENTION_DAYS` (default `90`)
-- `SOCKET_AUDIT_RETENTION_INTERVAL_MINUTES` (default `1440`)
-- `SOCKET_AUDIT_PRUNE_BATCH_SIZE` (default `5000`)
+O hub grava eventos em `audit_events`. Consulte [os padrões de retenção](../../src/shared/config/env.ts)
+em `SOCKET_AUDIT_RETENTION_DAYS`, `SOCKET_AUDIT_RETENTION_INTERVAL_MINUTES`
+e `SOCKET_AUDIT_PRUNE_BATCH_SIZE`. Para indisponibilidade do PostgreSQL ou da
+fila em disco, siga o [guia de recuperação](../observability/observability.md#recuperação-da-auditoria-socket).
 
 ## Observabilidade
 
-Endpoint de metricas:
-
-- `GET /metrics` (Prometheus text)
-- `GET /api/v1/metrics` (mesmo payload, sob prefixo da API)
-
-Inclui:
-
-- throughput relay, dedupe, timeout, drop de chunk
-- gauges de pending requests, streams e circuit breaker
-- latencia por agente (count/avg/max)
-- rate-limit allow/reject no relay
-- escrita e limpeza da auditoria
+Os [endpoints de métricas](../observability/observability.md#endpoints)
+exigem JWT de administrador. Consulte os [sinais do relay](../observability/observability.md#sinais-uteis-do-relay)
+para investigar filas, vazão, prazos e descartes de chunks.
 
 ## Migracao de banco
 
-Aplicar migration para criar `audit_events`:
-
-```bash
-npm run db:migrate:deploy
-```
-
-Arquivo da migration:
-
-- `prisma/migrations/20260317184000_add_audit_events/migration.sql`
+A [migração original](../../prisma/migrations/20260317184000_add_audit_events/migration.sql)
+criou `audit_events`. Antes de aplicar migrações, [identifique a etapa da instalação](../api/management_migrations.md#escolher-o-caminho).
 
 ## Compatibilidade
 

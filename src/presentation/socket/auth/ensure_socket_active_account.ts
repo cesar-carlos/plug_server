@@ -9,6 +9,11 @@ import {
   observeSocketAuthAccountDbValidation,
 } from "../../../shared/metrics/socket_consumer.metrics";
 import type { JwtAccessPayload } from "../../../shared/utils/jwt";
+import {
+  effectiveSocketAuthoritySnapshotTtlMs,
+  resolveSocketPrincipalType,
+  socketAuthoritySnapshotMatchesJwt,
+} from "./socket_authority_snapshot";
 
 /**
  * Per-socket metadata from the last successful `assertJwtUserAccountActive` run.
@@ -22,6 +27,11 @@ export interface SocketAccountSnapshot {
    * If the JWT changes (re-auth), the snapshot is considered stale.
    */
   readonly credentialsVersion: number | undefined;
+  /**
+   * `authority_version` claim from the JWT used to populate the snapshot.
+   * Block and role-loss bump this fence without rotating credentials.
+   */
+  readonly authorityVersion: number | undefined;
   /** ms timestamp of the last DB-confirmed validation. */
   validatedAtMs: number;
 }
@@ -52,8 +62,9 @@ export type AssertJwtUserAccountActiveOptions = {
 
 const buildSnapshot = (user: JwtAccessPayload): SocketAccountSnapshot => ({
   subjectId: user.sub,
-  principalType: user.principal_type === "client" ? "client" : "user",
+  principalType: resolveSocketPrincipalType(user),
   credentialsVersion: user.credentials_version,
+  authorityVersion: user.authority_version,
   validatedAtMs: Date.now(),
 });
 
@@ -71,10 +82,12 @@ const validateActiveAccountAgainstDb = async (
       ? await container.clientAuthService.getActiveClientSnapshot(
           user.sub,
           user.credentials_version,
+          user.authority_version,
         )
       : await container.authService.getActiveAccountUserSnapshot(
           user.sub,
           user.credentials_version,
+          user.authority_version,
         );
   observeSocketAuthAccountDbValidation(performance.now() - startedAt);
   if (!result.ok) {
@@ -92,9 +105,9 @@ const validateActiveAccountAgainstDb = async (
 /**
  * After JWT verification: rejects when the user is missing or `blocked` (same rules as HTTP).
  *
- * When `SOCKET_AUTH_ACCOUNT_SNAPSHOT_TTL_MS` > 0 and `socket` carries a recent matching
- * `authSnapshot`, skips the DB round-trip until the TTL expires (trade-off: block/unblock can
- * be observed later by up to that many ms).
+ * Configured `SOCKET_AUTH_ACCOUNT_SNAPSHOT_TTL_MS` > 0 is ignored: the snapshot key
+ * includes `authority_version`, and this path always revalidates against the database
+ * so a warm replica cannot keep a blocked or demoted account until the window elapses.
  *
  * After each successful DB validation, refreshes `socket.data.authSnapshot` when `socket` is provided.
  *
@@ -109,16 +122,10 @@ export const assertJwtUserAccountActive = async (
     throw unauthorized("Authentication required");
   }
 
-  const ttlMs = env.socketAuthAccountSnapshotTtlMs;
+  const ttlMs = effectiveSocketAuthoritySnapshotTtlMs(env.socketAuthAccountSnapshotTtlMs);
   if (ttlMs > 0 && socket?.data.authSnapshot) {
     const snap = socket.data.authSnapshot;
-    const expectedPrincipal: SocketAccountSnapshot["principalType"] =
-      user.principal_type === "client" ? "client" : "user";
-    const principalOk =
-      snap.subjectId === user.sub &&
-      snap.credentialsVersion === user.credentials_version &&
-      snap.principalType === expectedPrincipal;
-    if (principalOk && Date.now() - snap.validatedAtMs < ttlMs) {
+    if (socketAuthoritySnapshotMatchesJwt(snap, user) && Date.now() - snap.validatedAtMs < ttlMs) {
       return user;
     }
   }

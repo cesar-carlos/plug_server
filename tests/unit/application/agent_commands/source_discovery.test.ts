@@ -117,3 +117,41 @@ it("verified SELECT preserves expected native identity and requires live capabil
     }).success,
   ).toBe(false);
 });
+
+it("refuses a verified sql.execute envelope when the live agent did not negotiate batchSupport", () => {
+  const command = bridgeSingleCommandSchema.parse({
+    id: "identity",
+    method: "sql.execute",
+    params: {
+      database: "fixture",
+      sql: "SELECT id FROM fixture",
+      client_token: "fixture-only",
+      expectedSource: { version: 1, dialect: "postgres", identityHash: "a".repeat(64) },
+    },
+  });
+  const legacy = bridgeSingleCommandSchema.parse({
+    id: "legacy",
+    method: "sql.execute",
+    params: { sql: "SELECT 1" },
+  });
+  for (const batchSupport of [undefined, false, 1, "true", null]) {
+    const capabilities = { extensions: { sourceIdentity: 1, batchSupport } };
+    expect(() => assertSqlOperationTransport([legacy, command], capabilities)).toThrow(
+      expect.objectContaining({
+        code: "CAPABILITY_UNAVAILABLE",
+        details: expect.objectContaining({
+          capability: "batchSupport",
+          effects_possible: false,
+          retryable: false,
+        }),
+      }),
+    );
+    expect(() => assertSqlOperationTransport(command, capabilities)).not.toThrow();
+    expect(() => assertSqlOperationTransport([legacy], capabilities)).not.toThrow();
+  }
+  expect(() =>
+    assertSqlOperationTransport([command], {
+      extensions: { sourceIdentity: 1, batchSupport: true },
+    }),
+  ).not.toThrow();
+});

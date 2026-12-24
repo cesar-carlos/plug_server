@@ -1,3 +1,4 @@
+import type { IUserRepository } from "../../domain/repositories/user.repository.interface";
 import { Agent } from "../../domain/entities/agent.entity";
 import type {
   AgentAccessSnapshot,
@@ -38,11 +39,9 @@ const toPrincipalAccessQuery = (principal: AgentAccessPrincipal): PrincipalAcces
 
 export class AgentAccessService {
   /**
-   * Short-lived positive-result cache for `assertPrincipalAccess`.
-   * Eliminates repeated DB queries on bridge commands within the TTL window.
-   * Only caches successful (access granted) results — denied/not-found results
-   * are never cached so re-grants take effect immediately.
-   * Set `AGENT_ACCESS_CACHE_TTL_MS=0` to disable.
+   * Eviction hooks for callers that still invalidate after revoke/block.
+   * Positive grants are not reused: every `assertPrincipalAccess` revalidates
+   * the authoritative row so a warm replica cannot keep revoked access.
    */
   private readonly accessCache = new TtlCache<string, AgentAccessSnapshot>(
     env.agentAccessCacheTtlMs,
@@ -66,6 +65,7 @@ export class AgentAccessService {
     private readonly agentRepository: IAgentRepository,
     private readonly agentIdentityRepository: IAgentIdentityRepository,
     private readonly clientAgentAccessRepository: IClientAgentAccessRepository,
+    private readonly accounts?: Pick<IUserRepository, "findActiveSnapshotById">,
   ) {}
 
   /**
@@ -95,28 +95,16 @@ export class AgentAccessService {
     principal: AgentAccessPrincipal,
     agentId: string,
   ): Promise<Result<AgentAccessSnapshot>> {
-    if (env.agentAccessCacheTtlMs > 0) {
-      const key = accessCacheKey(principal.type, principal.id, agentId);
-      const cached = this.accessCache.get(key);
-      if (cached !== undefined) {
-        return ok(cached);
-      }
+    // Only an authenticated User session may exercise the hub's existing Admin rights.
+    // A role claim alone or a management proof never substitutes a fresh account read.
+    if (principal.type === "user" && principal.role === "admin" && this.accounts) {
+      const current = await this.accounts.findActiveSnapshotById(principal.id);
+      if (current?.status !== "active" || current.role !== "admin")
+        return err(agentAccessDenied(agentId));
+      const agent = await this.agentRepository.findAccessSnapshotById(agentId);
+      if (!agent) return err(agentNotFound(agentId));
+      return agent.status === "active" ? ok(agent) : err(agentInactive(agentId));
     }
-
-    if (principal.type === "user" && principal.role === "admin") {
-      const snapshot = await this.agentRepository.findAccessSnapshotById(agentId);
-      if (!snapshot) {
-        return err(agentNotFound(agentId));
-      }
-      if (snapshot.status !== "active") {
-        return err(agentInactive(agentId));
-      }
-      if (env.agentAccessCacheTtlMs > 0) {
-        this.accessCache.set(accessCacheKey(principal.type, principal.id, agentId), snapshot);
-      }
-      return ok(snapshot);
-    }
-
     const combinedCheck = this.agentRepository.findPrincipalAccessCheck?.bind(this.agentRepository);
     if (combinedCheck) {
       const check = await combinedCheck(agentId, toPrincipalAccessQuery(principal));
@@ -128,9 +116,6 @@ export class AgentAccessService {
       }
       if (check.outcome === "denied") {
         return err(agentAccessDenied(agentId));
-      }
-      if (env.agentAccessCacheTtlMs > 0) {
-        this.accessCache.set(accessCacheKey(principal.type, principal.id, agentId), check.snapshot);
       }
       return ok(check.snapshot);
     }
@@ -146,18 +131,22 @@ export class AgentAccessService {
 
     const hasAccess =
       principal.type === "user"
-        ? principal.role === "admin"
-          ? true
-          : await this.agentIdentityRepository.hasAccess(principal.id, agentId)
+        ? await this.agentIdentityRepository.hasAccess(principal.id, agentId)
         : await this.clientAgentAccessRepository.hasAccess(principal.id, agentId);
     if (!hasAccess) {
       return err(agentAccessDenied(agentId));
     }
 
-    if (env.agentAccessCacheTtlMs > 0) {
-      this.accessCache.set(accessCacheKey(principal.type, principal.id, agentId), snapshot);
-    }
     return ok(snapshot);
+  }
+
+  /** Owner of AgentIdentity, never inferred from Admin JWT or Client.userId. */
+  async assertCurrentAgentOwner(userId: string, agentId: string): Promise<Result<void>> {
+    const ownerUserId = await this.agentIdentityRepository.findOwnerUserId(agentId);
+    if (ownerUserId === null || ownerUserId !== userId) {
+      return err(agentAccessDenied(agentId));
+    }
+    return ok(undefined);
   }
 
   /**

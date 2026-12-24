@@ -297,6 +297,12 @@ export const bridgeSchemas = {
         properties: {
           action_id: { type: "string", minLength: 1 },
           idempotency_key: { type: "string", minLength: 1 },
+          expected_definition_hash: {
+            type: "string",
+            pattern: "^[a-f0-9]{64}$",
+            description:
+              "Requires live actionDefinitionGuard v1, an explicit id and a single request.",
+          },
           trigger_id: { type: "string", minLength: 1 },
           io: { $ref: "#/components/schemas/ActionIoConfiguration" },
         },
@@ -313,6 +319,12 @@ export const bridgeSchemas = {
         properties: {
           action_id: { type: "string", minLength: 1 },
           idempotency_key: { type: "string", minLength: 1 },
+          expected_definition_hash: {
+            type: "string",
+            pattern: "^[a-f0-9]{64}$",
+            description:
+              "Requires live actionDefinitionGuard v1, an explicit id and a single request.",
+          },
           trigger_id: { type: "string", minLength: 1 },
           io: { $ref: "#/components/schemas/ActionIoConfiguration" },
         },
@@ -377,7 +389,12 @@ export const bridgeSchemas = {
       jsonrpc: { type: "string", enum: ["2.0"], default: "2.0" },
       method: { type: "string", enum: ["sql.executeBatch"] },
       id: { $ref: "#/components/schemas/JsonRpcId" },
-      params: { $ref: "#/components/schemas/SqlExecuteBatchParams" },
+      params: {
+        oneOf: [
+          { $ref: "#/components/schemas/SqlExecuteBatchParams" },
+          { $ref: "#/components/schemas/ProtectedBatchParams" },
+        ],
+      },
       api_version: { type: "string", minLength: 1 },
       meta: { $ref: "#/components/schemas/RpcMeta" },
     },
@@ -390,7 +407,12 @@ export const bridgeSchemas = {
       jsonrpc: { type: "string", enum: ["2.0"], default: "2.0" },
       method: { type: "string", enum: ["sql.bulkInsert"] },
       id: { $ref: "#/components/schemas/JsonRpcId" },
-      params: { $ref: "#/components/schemas/SqlBulkInsertParams" },
+      params: {
+        oneOf: [
+          { $ref: "#/components/schemas/SqlBulkInsertParams" },
+          { $ref: "#/components/schemas/ProtectedInsertParams" },
+        ],
+      },
       api_version: { type: "string", minLength: 1 },
       meta: { $ref: "#/components/schemas/RpcMeta" },
     },

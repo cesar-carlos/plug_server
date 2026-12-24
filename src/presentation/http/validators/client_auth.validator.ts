@@ -39,6 +39,7 @@ export type ClientLogoutBody = z.infer<typeof clientLogoutBodySchema>;
 
 export const clientRegistrationTokenQuerySchema = z.object({
   token: registrationOpaqueTokenSchema,
+  format: z.enum(["json"]).optional(),
 });
 
 export type ClientRegistrationTokenQuery = z.infer<typeof clientRegistrationTokenQuerySchema>;
@@ -103,6 +104,7 @@ export type ClientPasswordRecoveryRequestBody = z.infer<
 
 export const clientPasswordRecoveryTokenQuerySchema = z.object({
   token: registrationOpaqueTokenSchema,
+  format: z.enum(["json"]).optional(),
 });
 
 export type ClientPasswordRecoveryTokenQuery = z.infer<

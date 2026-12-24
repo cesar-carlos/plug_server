@@ -1,13 +1,12 @@
 import type { IAgentCatalogQueryPort } from "../../domain/ports/agent_catalog_query.port";
-import type { JwtAccessPayload } from "../../shared/utils/jwt";
-import { isJwtAdmin } from "../policies/agent_visibility.policy";
+import { isCurrentAdminRole } from "../../domain/policies/account_authority.policy";
 import type { Agent } from "../../domain/entities/agent.entity";
 import type {
   AgentListFilter,
   IAgentRepository,
   PaginatedAgentList,
 } from "../../domain/repositories/agent.repository.interface";
-import { notFound } from "../../shared/errors/http_errors";
+import { conflict, notFound } from "../../shared/errors/http_errors";
 import { type Result, ok, err } from "../../shared/errors/result";
 import { type AgentCatalogPageCache, agentCatalogPageKey } from "./agent_catalog_page_cache";
 
@@ -25,14 +24,20 @@ export class AgentCatalogService {
     private readonly deps?: AgentCatalogDeps,
   ) {}
 
-  async deactivate(agentId: string): Promise<Result<Agent>> {
+  async deactivate(agentId: string, expected?: string): Promise<Result<Agent>> {
     const agent = await this.agentRepository.findById(agentId);
     if (!agent) {
       return err(notFound(`Agent ${agentId}`));
     }
 
     const deactivated = agent.deactivate();
-    await this.agentRepository.update(deactivated);
+    if (expected !== undefined) {
+      if (
+        expected !== agent.updatedAt.toISOString() ||
+        !(await this.agentRepository.deactivateCurrent?.(deactivated, agent.updatedAt))
+      )
+        return err(conflict("Agent version changed"));
+    } else await this.agentRepository.update(deactivated);
     this.deps?.onAgentDeactivated?.(agentId);
     return ok(deactivated);
   }
@@ -46,12 +51,14 @@ export class AgentCatalogService {
   }
 
   async listVisiblePage(
-    principal: JwtAccessPayload,
+    principal: { readonly sub: string; readonly currentRole: string },
     filter?: AgentListFilter,
+    authorization?: "personal" | "global",
   ): Promise<PaginatedAgentList> {
-    const scope = isJwtAdmin(principal)
-      ? { kind: "all" as const }
-      : { kind: "user" as const, userId: principal.sub };
+    const scope =
+      authorization !== "personal" && isCurrentAdminRole(principal.currentRole)
+        ? { kind: "all" as const }
+        : { kind: "user" as const, userId: principal.sub };
     const load = (): Promise<PaginatedAgentList> =>
       this.catalogQuery.findCatalogPage(scope, filter);
     const pages = this.deps?.pages;

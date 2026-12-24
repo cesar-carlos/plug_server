@@ -173,11 +173,22 @@ export const isValidActionIoResponse = (
   const result = isRecord(response.result) ? response.result : undefined;
   const execution =
     method === "agent.action.cancel" && isRecord(result?.execution) ? result.execution : result;
-  if (executionMethod && !expected?.faithfulIo && (!execution || !Object.hasOwn(execution, "io")))
+  if (expected?.definitionHash && !Object.hasOwn(response, "error")) {
+    if (!matchesActionIoExpectation(result, expected)) return false;
+    if (method === "agent.action.validateRun" && result?.definition_guard_version !== 1)
+      return false;
+  }
+  if (
+    executionMethod &&
+    !expected?.definitionHash &&
+    !expected?.faithfulIo &&
+    (!execution || !Object.hasOwn(execution, "io"))
+  )
     return true;
   if (
     !Object.hasOwn(response, "error") &&
     method !== "agent.action.validateRun" &&
+    (!expected?.definitionHash || expected.faithfulIo) &&
     executionMethod &&
     (!execution || !isRecord(execution.io))
   )

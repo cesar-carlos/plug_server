@@ -12,6 +12,7 @@ import {
 } from "../helpers/approval_registration_i18n";
 import { renderPasswordResetFormPage } from "../helpers/approval_pages";
 import { clearRefreshCookie } from "../helpers/refresh_cookie";
+import { wantsPublicJson } from "../helpers/public_json_format";
 import { getValidated } from "../middlewares/validate.middleware";
 import type {
   ClientPasswordRecoveryRequestBody,
@@ -57,7 +58,7 @@ export const clientPasswordRecoveryReviewPage = async (
 ): Promise<void> => {
   const lang = negotiateApprovalHtmlLang(request);
   const copy = clientPasswordResetReviewCopy(lang);
-  const { token } = getValidated<ClientPasswordRecoveryTokenQuery>(response, "query");
+  const { token, format } = getValidated<ClientPasswordRecoveryTokenQuery>(response, "query");
   const base = env.appBaseUrl.replace(/\/+$/, "");
   const resetAction = `${base}/api/v1/client-auth/password-recovery/reset`;
   const { homeUrl, homeLabel } = appHome(lang);
@@ -73,6 +74,16 @@ export const clientPasswordRecoveryReviewPage = async (
   } else if (statusResult.ok && statusResult.value.status === "expired") {
     showActionForms = false;
     readOnlyMessage = copy.readOnlyExpired;
+  }
+
+  if (wantsPublicJson(format)) {
+    response.status(200).json({
+      kind: "client_password_recovery_review",
+      decisionEligible: showActionForms,
+      status: statusResult.ok ? statusResult.value.status : "unknown",
+      ...(readOnlyMessage !== undefined ? { readOnlyMessage } : {}),
+    });
+    return;
   }
 
   const html = renderPasswordResetFormPage({

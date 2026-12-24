@@ -10,6 +10,7 @@ import {
 } from "../helpers/approval_registration_i18n";
 import { renderApprovalReviewPage } from "../helpers/approval_pages";
 import { renderApprovalDecisionHtml } from "../helpers/approval_decision_html";
+import { wantsPublicJson } from "../helpers/public_json_format";
 import { getValidated } from "../middlewares/validate.middleware";
 import type {
   ClientRegistrationApproveBody,
@@ -58,7 +59,7 @@ export const clientRegistrationReviewPage = async (
 ): Promise<void> => {
   const lang = negotiateApprovalHtmlLang(request);
   const copy = clientRegistrationReviewCopy(lang);
-  const { token } = getValidated<ClientRegistrationTokenQuery>(response, "query");
+  const { token, format } = getValidated<ClientRegistrationTokenQuery>(response, "query");
   const base = env.appBaseUrl.replace(/\/+$/, "");
   const { homeUrl, homeLabel } = appHome(lang);
   const approveAction = `${base}/api/v1/client-auth/registration/approve`;
@@ -76,6 +77,24 @@ export const clientRegistrationReviewPage = async (
   } else if (summary.clientStatus !== "pending") {
     showActionForms = false;
     readOnlyMessage = copy.readOnlyResolved(summary.clientStatus);
+  }
+
+  if (wantsPublicJson(format)) {
+    response.status(200).json({
+      kind: "client_registration_review",
+      decisionEligible: showActionForms,
+      ...(readOnlyMessage !== undefined ? { readOnlyMessage } : {}),
+      ...(summary === null
+        ? { tokenStatus: "unknown" as const }
+        : {
+            tokenStatus: summary.tokenStatus,
+            clientStatus: summary.clientStatus,
+            ownerEmail: summary.ownerEmail,
+            clientEmail: summary.clientEmail,
+            clientName: summary.clientName,
+          }),
+    });
+    return;
   }
 
   const html = renderApprovalReviewPage({

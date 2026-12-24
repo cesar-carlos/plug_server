@@ -53,6 +53,7 @@ export interface IAgentRepository {
     principal: PrincipalAccessQuery,
   ): Promise<PrincipalAccessCheckResult>;
   save(agent: Agent): Promise<void>;
+  deactivateCurrent?(agent: Agent, updatedAt: Date): Promise<boolean>;
   update(agent: Agent): Promise<void>;
   commitAgentProfileChange(input: AgentProfileCommitInput): Promise<AgentProfileCommitResult>;
 }

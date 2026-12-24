@@ -118,11 +118,10 @@ describe("consumer_socket_guard", () => {
     ).resolves.toEqual({
       type: "user",
       id: "user-1",
-      role: "user",
     });
 
     expect(mockedAssertPrincipalAccess).toHaveBeenCalledWith(
-      { type: "user", id: "user-1", role: "user" },
+      { type: "user", id: "user-1" },
       "agent-1",
     );
   });
@@ -159,12 +158,13 @@ describe("consumer_socket_guard", () => {
     ).rejects.toBe(denial);
   });
 
-  it("reuses per-socket agent access snapshot within TTL without hitting assertPrincipalAccess", async () => {
+  it("V22: ignores TTL > 0 and revalidates agent access on every event", async () => {
     overrideEnv("socketConsumerAgentAccessSnapshotTtlMs", 60_000);
     const user = {
       sub: "client-1",
       principal_type: "client",
       credentials_version: 2,
+      authority_version: 1,
     } as never;
 
     mockedAssertJwtUserAccountActive.mockResolvedValue(user);
@@ -185,36 +185,40 @@ describe("consumer_socket_guard", () => {
       id: "client-1",
     });
 
-    expect(mockedAssertPrincipalAccess).toHaveBeenCalledTimes(1);
-    expect(mockedJoinConsumerClientAgentRoom).toHaveBeenCalledTimes(1);
+    expect(mockedAssertPrincipalAccess).toHaveBeenCalledTimes(2);
+    expect(mockedJoinConsumerClientAgentRoom).toHaveBeenCalledTimes(2);
   });
 
-  it("revalidates agent access after per-socket snapshot TTL expires", async () => {
-    overrideEnv("socketConsumerAgentAccessSnapshotTtlMs", 1_000);
-    vi.useFakeTimers();
+  it("V22: replica B with a warm access snapshot still rechecks after replica A revoke", async () => {
+    overrideEnv("socketConsumerAgentAccessSnapshotTtlMs", 30_000);
     const user = {
-      sub: "user-1",
-      principal_type: "user",
-      role: "user",
+      sub: "client-1",
+      principal_type: "client",
       credentials_version: 1,
+      authority_version: 1,
     } as never;
+    const denial = new AppError("Agent denied", {
+      statusCode: 403,
+      code: "AGENT_ACCESS_DENIED",
+    });
 
     mockedAssertJwtUserAccountActive.mockResolvedValue(user);
-    mockedAssertPrincipalAccess.mockResolvedValue(ok(grantedAccessSnapshot));
+    mockedAssertPrincipalAccess
+      .mockResolvedValueOnce(ok(grantedAccessSnapshot))
+      .mockResolvedValueOnce(err(denial));
+    mockedJoinConsumerClientAgentRoom.mockResolvedValue(undefined);
 
-    const socket = {
-      id: "socket-2",
+    const replicaB = {
+      id: "socket-replica-b",
       data: {},
     } as never;
 
-    try {
-      await assertConsumerSocketAgentAccess(user, "agent-9", socket);
-      vi.advanceTimersByTime(1_001);
-      await assertConsumerSocketAgentAccess(user, "agent-9", socket);
-      expect(mockedAssertPrincipalAccess).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
+    await expect(assertConsumerSocketAgentAccess(user, "agent-1", replicaB)).resolves.toEqual({
+      type: "client",
+      id: "client-1",
+    });
+    await expect(assertConsumerSocketAgentAccess(user, "agent-1", replicaB)).rejects.toBe(denial);
+    expect(mockedAssertPrincipalAccess).toHaveBeenCalledTimes(2);
   });
 
   it("clearConsumerSocketAgentAccessSnapshot removes cached entry so guard revalidates", async () => {

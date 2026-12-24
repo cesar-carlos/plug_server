@@ -11,10 +11,8 @@ import type { IAgentCatalogQueryPort } from "../../../../src/domain/ports/agent_
 import type { PaginatedAgentList } from "../../../../src/domain/repositories/agent.repository.interface";
 import { InMemoryAgentIdentityRepository } from "../../../../src/infrastructure/repositories/in_memory_agent_identity.repository";
 import { InMemoryAgentRepository } from "../../../../src/infrastructure/repositories/in_memory_agent.repository";
-import type { JwtAccessPayload } from "../../../../src/shared/utils/jwt";
-
-const admin: JwtAccessPayload = { sub: "admin", role: "admin", tokenType: "access" };
-const user: JwtAccessPayload = { sub: "user-1", role: "user", tokenType: "access" };
+const admin = { sub: "admin", currentRole: "admin" };
+const user = { sub: "user-1", currentRole: "user" };
 const emptyPage = (page = 1): PaginatedAgentList => ({
   items: [],
   total: 0,

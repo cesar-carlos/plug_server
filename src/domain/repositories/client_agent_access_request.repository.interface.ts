@@ -5,6 +5,7 @@ import type {
 
 export interface IClientAgentAccessRequestRepository {
   findById(id: string): Promise<ClientAgentAccessRequest | null>;
+  findByPublicRef(publicRef: string): Promise<ClientAgentAccessRequest | null>;
   findByClientAndAgent(clientId: string, agentId: string): Promise<ClientAgentAccessRequest | null>;
   findByClientAndAgents(
     clientId: string,

@@ -1,6 +1,7 @@
-import type {
-  BridgeBatchCommand,
-  BridgeCommand,
+import {
+  requiresSingleResponse,
+  type BridgeBatchCommand,
+  type BridgeCommand,
 } from "../../../../shared/validators/agent_command";
 import { HUB_DEFAULT_API_VERSION } from "../../../../shared/constants/agent_transport_contract";
 import {
@@ -8,6 +9,7 @@ import {
   toCorrelationIds,
 } from "../../../../shared/utils/bridge_command_correlation";
 import { isRecord, toRequestId } from "../../../../shared/utils/rpc_types";
+import { requiresLiveSqlCapability } from "../../../../application/agent_commands/sql_operation_transport_guard";
 
 export { isBatchCommand, toCorrelationIds };
 
@@ -218,7 +220,7 @@ const clampSingleCommandMaxRows = (
         }
         return item;
       }
-      if (item.method === "sql.executeBatch") {
+      if (item.method === "sql.executeBatch" && !("protectedOperation" in item.params)) {
         const current = item.params.options?.max_rows;
         if (typeof current === "number" && Number.isFinite(current) && current > maxRows) {
           adjusted = true;
@@ -260,7 +262,7 @@ const clampSingleCommandMaxRows = (
     };
   }
 
-  if (command.method === "sql.executeBatch") {
+  if (command.method === "sql.executeBatch" && !("protectedOperation" in command.params)) {
     const current = command.params.options?.max_rows;
     if (typeof current !== "number" || !Number.isFinite(current) || current <= maxRows) {
       return { command, adjusted: false };
@@ -396,6 +398,12 @@ const isReadSafeRpcCommand = (command: Record<string, unknown>): boolean => {
 };
 
 export const isAckRetryEligibleCommand = (command: BridgeCommand): boolean => {
+  // A verified read must never replay on a timer outside its live transport checks.
+  if (
+    requiresLiveSqlCapability(command) ||
+    (Array.isArray(command) ? command : [command]).some(requiresSingleResponse)
+  )
+    return false;
   // Action delivery may have external effects. An idempotency key does not
   // prove that repeating a request is safe after its acknowledgement is lost.
   const itemsForRetry = isBatchCommand(command) ? command : [command];

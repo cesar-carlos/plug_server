@@ -23,6 +23,9 @@ export const toRequestRecord = (
   },
 ): ClientAgentAccessRequestRecord => ({
   id: request.id,
+  revision: request.revision,
+  publicRef: request.publicRef,
+  roundId: request.roundId,
   clientId: request.clientId,
   agentId: request.agentId,
   ...(request.agentName !== undefined ? { agentName: request.agentName } : {}),

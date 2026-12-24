@@ -143,6 +143,12 @@ export const agentCatalogSchemas = {
         required: ["version", "maxSteps", "maxAffectedRows", "timeoutMs"],
         properties: {
           version: { type: "integer", enum: [1] },
+          protectedBatch: {
+            type: "integer",
+            enum: [1],
+            description:
+              "Protected sql.bulkInsert and sql.executeBatch plans with operation journal v1.",
+          },
           structureGuard: {
             type: "integer",
             enum: [1],

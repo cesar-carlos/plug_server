@@ -296,10 +296,13 @@ export const sweepExpiredClientAgentAccessData = async (options?: {
               Array<{ expired: number | bigint; deleted: number | bigint }>
             >`
               WITH candidate AS (
-                SELECT request.id AS request_id, token.id AS token_id
+                SELECT request.id AS request_id,
+                       request.round_id AS round_id,
+                       token.id AS token_id
                 FROM client_agent_access_requests request
                 INNER JOIN client_agent_access_approval_tokens token
                   ON token.request_id = request.id
+                 AND token.round_id = request.round_id
                 WHERE request.status = 'pending'
                   AND token.expires_at < ${sweepCutoff}
                 ORDER BY token.expires_at ASC
@@ -316,12 +319,18 @@ export const sweepExpiredClientAgentAccessData = async (options?: {
                     updated_at = ${sweepCutoff}
                 FROM candidate
                 WHERE target.id = candidate.request_id
-                RETURNING target.id
+                  AND target.status = 'pending'
+                  AND target.round_id = candidate.round_id
+                RETURNING target.id, target.round_id
               ),
               deleted AS (
                 DELETE FROM client_agent_access_approval_tokens target
                 USING candidate
+                INNER JOIN updated
+                  ON updated.id = candidate.request_id
+                 AND updated.round_id = candidate.round_id
                 WHERE target.id = candidate.token_id
+                  AND target.round_id = candidate.round_id
                 RETURNING target.id
               )
               SELECT

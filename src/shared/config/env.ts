@@ -1,3 +1,4 @@
+import { managementOrigins } from "./management_origins";
 import { isAbsolute } from "node:path";
 import dotenv from "dotenv";
 import { z } from "zod";
@@ -6,6 +7,7 @@ import {
   defaultRestSocketEventHttpJsonBodyLimit,
   socketEventPublishRawJsonUpperBound,
 } from "./client_socket_event_publish_limits";
+import { parseMcpEmailReturnOrigin } from "./mcp_email_return_origin";
 
 dotenv.config();
 
@@ -482,6 +484,14 @@ const envSchema = z.object({
     .transform((v) => v === "true"),
   /** Public HTTP base URL for registration approval links (no trailing slash). */
   APP_BASE_URL: z.string().url().default("http://localhost:3000"),
+  MCP_MANAGEMENT_ENABLED: z.enum(["true", "false"]).default("false"),
+  MCP_MANAGEMENT_ORIGINS: z.string().default(""),
+  /**
+   * F01: optional MCP origin for registration/recovery e-mail links.
+   * Empty keeps hub HTML pages. Must be an http(s) origin without path.
+   * Never set this to a production MCP from a disposable database.
+   */
+  MCP_EMAIL_RETURN_ORIGIN: z.string().default(""),
   /** Receives registration approval / rejection emails. */
   ADMIN_EMAIL: z.string().email().default("cesar_carlos@msn.com"),
   SMTP_HOST: z.string().min(1).default("smtp-mail.outlook.com"),
@@ -992,15 +1002,16 @@ const envSchema = z.object({
    */
   SOCKET_CONSUMER_IDLE_TOUCH_DEBOUNCE_MS: z.coerce.number().int().min(0).max(300_000).default(0),
   /**
-   * When > 0, successful `/agents` and `/consumers` handshake DB checks may be skipped for the same
-   * JWT `sub` + `credentials_version` + principal type until the TTL expires (reduces DB load on reconnect storms).
-   * Block/unblock can be delayed by up to this window; use `0` (default) to always hit the DB.
+   * Accepted for compatibility; authority-authorizing socket snapshots ignore values > 0.
+   * Block and role-loss bump `authority_version` without rotating `credentials_version`,
+   * and invalidation is in-process, so a positive TTL would let another replica keep a
+   * revoked account. Default `0` always hits the DB. Do not set 15–30s for load.
    */
   SOCKET_AUTH_ACCOUNT_SNAPSHOT_TTL_MS: z.coerce.number().int().min(0).max(600_000).default(0),
   /**
-   * When > 0, successful consumer agent-access guards may skip `assertPrincipalAccess` (and
-   * redundant client-agent room joins) on the same socket+agent until the TTL expires.
-   * Revokes/grants can be delayed by up to this window; use `0` (default) to always re-check.
+   * Accepted for compatibility; agent-access socket grants ignore values > 0 for the
+   * same replica-fence reason as {@link SOCKET_AUTH_ACCOUNT_SNAPSHOT_TTL_MS}. Default
+   * `0` always re-checks `assertPrincipalAccess`. Do not set 15–30s for load.
    */
   SOCKET_CONSUMER_AGENT_ACCESS_SNAPSHOT_TTL_MS: z.coerce
     .number()
@@ -2265,6 +2276,11 @@ export const env = {
     parsedEnv.CLIENT_AGENT_ACCESS_EXPIRY_SWEEP_INTERVAL_MINUTES,
   clientAgentAccessExpirySweepBatchSize: parsedEnv.CLIENT_AGENT_ACCESS_EXPIRY_SWEEP_BATCH_SIZE,
   appBaseUrl: parsedEnv.APP_BASE_URL.replace(/\/+$/, ""),
+  managementOrigins: managementOrigins(
+    parsedEnv.MCP_MANAGEMENT_ENABLED === "true",
+    parsedEnv.MCP_MANAGEMENT_ORIGINS,
+  ),
+  mcpEmailReturnOrigin: parseMcpEmailReturnOrigin(parsedEnv.MCP_EMAIL_RETURN_ORIGIN),
   adminEmail: parsedEnv.ADMIN_EMAIL,
   smtpHost: parsedEnv.SMTP_HOST,
   smtpPort: parsedEnv.SMTP_PORT,

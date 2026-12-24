@@ -3,6 +3,7 @@ import type { ClientAgentAccessRequestStatus } from "../entities/client_agent_ac
 export interface ClientAgentAccessApprovalToken {
   readonly id: string;
   readonly requestId: string;
+  readonly roundId: string;
   readonly expiresAt: Date;
   readonly createdAt: Date;
 }
@@ -14,6 +15,10 @@ export interface ClientAgentAccessApprovalReviewSummaryRecord {
   readonly agentName?: string;
   readonly requestStatus: ClientAgentAccessRequestStatus;
   readonly expiresAt: Date;
+  readonly requestId: string;
+  readonly roundId: string;
+  readonly tokenRoundId: string;
+  readonly revision: number;
 }
 
 export interface IClientAgentAccessApprovalTokenRepository {
@@ -22,4 +27,5 @@ export interface IClientAgentAccessApprovalTokenRepository {
   findReviewSummaryById(id: string): Promise<ClientAgentAccessApprovalReviewSummaryRecord | null>;
   deleteById(id: string): Promise<void>;
   deleteByRequestId(requestId: string): Promise<void>;
+  deleteByRequestRound(requestId: string, roundId: string): Promise<void>;
 }

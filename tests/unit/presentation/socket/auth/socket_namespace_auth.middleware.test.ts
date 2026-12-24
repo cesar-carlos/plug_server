@@ -52,6 +52,7 @@ const activeUserSnapshot = (id: string, role: "user" | "agent" = "user") =>
     status: "active" as const,
     credentialsUpdatedAt: new Date(0),
     role,
+    authorityVersion: 1,
   }) as const;
 
 describe("authenticateAgentSocket", () => {
@@ -158,7 +159,11 @@ describe("authenticateAgentSocket", () => {
     await authenticateAgentSocket(socket as never, next);
 
     expect(next).toHaveBeenCalledWith();
-    expect(mockedGetActiveAccountUserSnapshot).toHaveBeenCalledWith("agent-1", undefined);
+    expect(mockedGetActiveAccountUserSnapshot).toHaveBeenCalledWith(
+      "agent-1",
+      undefined,
+      undefined,
+    );
     expect(socket.data.user).toMatchObject({ sub: "agent-1", role: "agent" });
   });
 
@@ -315,7 +320,7 @@ describe("authenticateConsumerSocket", () => {
     await authenticateConsumerSocket(socket as never, next);
 
     expect(next).toHaveBeenCalledWith();
-    expect(mockedGetActiveAccountUserSnapshot).toHaveBeenCalledWith("user-1", undefined);
+    expect(mockedGetActiveAccountUserSnapshot).toHaveBeenCalledWith("user-1", undefined, undefined);
     expect(socket.data.user).toMatchObject({ sub: "user-1", role: "user" });
   });
 

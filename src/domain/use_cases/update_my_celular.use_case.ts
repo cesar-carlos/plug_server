@@ -35,14 +35,10 @@ export class UpdateMyCelularUseCase {
       }
     }
 
+    const base = user.toProps();
+    const { celular: _ignored, ...rest } = base;
     const updated = new User({
-      id: user.id,
-      email: user.email,
-      passwordHash: user.passwordHash,
-      credentialsUpdatedAt: user.credentialsUpdatedAt,
-      role: user.role,
-      status: user.status,
-      createdAt: user.createdAt,
+      ...rest,
       ...(nextCelular !== undefined ? { celular: nextCelular } : {}),
     });
 

@@ -62,6 +62,14 @@ export const createApp = (): Express => {
   /** Single reverse proxy hop (e.g. nginx) — required for correct `req.ip` and express-rate-limit when `X-Forwarded-For` is set. */
   app.set("trust proxy", env.httpTrustProxy ? 1 : false);
 
+  morgan.token(
+    "request-path",
+    (request) =>
+      ("originalUrl" in request && typeof request.originalUrl === "string"
+        ? request.originalUrl
+        : request.url
+      )?.split("?", 1)[0] ?? "-",
+  );
   morgan.token("request-id", (_request, response) => {
     const requestId = response.getHeader("x-request-id");
     return typeof requestId === "string" ? requestId : "unknown";
@@ -115,7 +123,7 @@ export const createApp = (): Express => {
    * the request correlation id for upstream/downstream tracing.
    */
   if (env.nodeEnv !== "production") {
-    app.use(morgan(":method :url :status :response-time ms req_id=:request-id"));
+    app.use(morgan(":method :request-path :status :response-time ms req_id=:request-id"));
   }
   /** Fail-fast: throttle /api/v1 before JSON body parsing (reduces CPU on abusive traffic). */
   app.use("/api/v1", globalRateLimit);

@@ -17,6 +17,8 @@ import { z } from "zod";
 import { sourceSchemaParamsSchema, expectedStructureSchema } from "./source_schema";
 import { sourceDiscoveryParamsSchema, expectedSourceSchema } from "./source_discovery";
 import {
+  protectedInsertParamsSchema,
+  protectedBatchParamsSchema,
   sqlOperationExecuteParamsSchema,
   sqlOperationReferenceParamsSchema,
 } from "./sql_operation";
@@ -344,7 +346,7 @@ const sqlExecuteBatchCommandSchema = z
     jsonrpc: z.literal("2.0").default("2.0"),
     method: z.literal("sql.executeBatch"),
     id: jsonRpcIdSchema.optional(),
-    params: sqlExecuteBatchParamsSchema,
+    params: z.union([sqlExecuteBatchParamsSchema, protectedBatchParamsSchema]),
   })
   .merge(rpcEnvelopeExtensionsSchema)
   .passthrough();
@@ -354,7 +356,7 @@ const sqlBulkInsertCommandSchema = z
     jsonrpc: z.literal("2.0").default("2.0"),
     method: z.literal("sql.bulkInsert"),
     id: jsonRpcIdSchema.optional(),
-    params: sqlBulkInsertParamsSchema,
+    params: z.union([sqlBulkInsertParamsSchema, protectedInsertParamsSchema]),
   })
   .merge(rpcEnvelopeExtensionsSchema)
   .passthrough();
@@ -418,6 +420,10 @@ const agentActionRunParamsSchema = agentActionTokenCarrierSchema
     action_id: nonEmptyStringSchema,
     idempotency_key: nonEmptyStringSchema,
     trigger_id: nonEmptyStringSchema.optional(),
+    expected_definition_hash: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
     io: actionIoConfigurationSchema.optional(),
   })
   .strict();
@@ -426,6 +432,10 @@ const agentActionValidateRunParamsSchema = agentActionTokenCarrierSchema
     action_id: nonEmptyStringSchema,
     idempotency_key: nonEmptyStringSchema,
     trigger_id: nonEmptyStringSchema.optional(),
+    expected_definition_hash: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
     io: actionIoConfigurationSchema.optional(),
   })
   .strict();
@@ -642,7 +652,7 @@ export const supportedAgentRpcMethods = [
   "sql.operation.cancel",
 ] as const;
 
-export const bridgeSingleCommandSchema = z.discriminatedUnion("method", [
+const rpcCommand = z.discriminatedUnion("method", [
   agentGetHealthCommandSchema,
   agentGetProfileCommandSchema,
   agentActionRunCommandSchema,
@@ -668,6 +678,36 @@ export const bridgeSingleCommandSchema = z.discriminatedUnion("method", [
   rpcDiscoverCommandSchema,
 ]);
 
+export const requiresSingleResponse = (item: z.infer<typeof rpcCommand>): boolean =>
+  ((item.method === "sql.bulkInsert" || item.method === "sql.executeBatch") &&
+    "protectedOperation" in item.params) ||
+  ((item.method === "agent.action.run" || item.method === "agent.action.validateRun") &&
+    item.params.expected_definition_hash !== undefined);
+
+export const bridgeSingleCommandSchema = rpcCommand.superRefine((item, ctx) => {
+  if (
+    (item.method === "agent.action.run" || item.method === "agent.action.validateRun") &&
+    item.params.expected_definition_hash !== undefined &&
+    item.params.io !== undefined
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["params", "io"],
+      message: "Definition guard v1 does not authorize interactive I/O",
+    });
+  }
+  if (
+    requiresSingleResponse(item) &&
+    (item.id == null || (typeof item.id === "string" && !item.id.trim()))
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["id"],
+      message: "Protected requests require an explicit identifier",
+    });
+  }
+});
+
 const bridgeBatchCommandSchema = legacyArray(bridgeSingleCommandSchema)
   .min(1, { message: "Batch must include at least one command" })
   .max(AGENT_MAX_BATCH_SIZE_LIMIT, {
@@ -676,6 +716,12 @@ const bridgeBatchCommandSchema = legacyArray(bridgeSingleCommandSchema)
   .superRefine((items, ctx) => {
     const seenIds = new Set<string>();
     items.forEach((item, index) => {
+      if (requiresSingleResponse(item))
+        ctx.addIssue({
+          code: "custom",
+          path: [index],
+          message: "Protected requests must be sent individually",
+        });
       const id = item.id;
       if (id === undefined || id === null) {
         return;

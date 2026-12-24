@@ -4,6 +4,7 @@ export const SQL_OPERATION_TRANSPORT = {
   enabled: true,
   version: 1,
   structureGuard: 1,
+  protectedBatch: 1,
   durableJournal: true,
   singleSourceTransaction: true,
   automaticReplay: false,
@@ -16,6 +17,7 @@ export const negotiateSqlOperations = (
   raw: unknown,
 ): {
   readonly structureGuard?: 1;
+  readonly protectedBatch?: 1;
   readonly maxSteps: number;
   readonly maxAffectedRows: number;
   readonly timeoutMs: number;
@@ -44,6 +46,7 @@ export const negotiateSqlOperations = (
         maxSteps,
         maxAffectedRows,
         timeoutMs,
+        ...(raw.protectedBatch === 1 ? { protectedBatch: 1 as const } : {}),
         ...(raw.structureGuard === 1 ? { structureGuard: 1 as const } : {}),
       }
     : null;

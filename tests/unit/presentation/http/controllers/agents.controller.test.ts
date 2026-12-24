@@ -80,7 +80,7 @@ describe("agents.controller", () => {
         json: vi.fn(),
       } as unknown as Response;
 
-      await listConnectedAgents(request, response);
+      await listConnectedAgents(request, response, vi.fn());
 
       expect(mockListConnectedAgents).toHaveBeenCalledOnce();
       expect(mockListConnectedAgents).toHaveBeenCalledWith(new Set(["agent-a"]));
@@ -111,6 +111,7 @@ describe("agents.controller", () => {
       const response = {
         locals: {
           authUser: { sub: "admin-1", role: "admin" },
+          activeAccountUserSnapshot: { role: "admin" },
           validated: { query: {} },
         },
         app: { get: vi.fn() },
@@ -122,7 +123,7 @@ describe("agents.controller", () => {
         json: vi.fn(),
       } as unknown as Response;
 
-      await listConnectedAgents(request, response);
+      await listConnectedAgents(request, response, vi.fn());
 
       expect(mockGetAgentsNamespaceConnectionCount).toHaveBeenCalledOnce();
       expect(JSON.parse(vi.mocked(response.send).mock.calls[0]![0] as string)).toEqual({
@@ -132,6 +133,47 @@ describe("agents.controller", () => {
       });
 
       Object.defineProperty(env, "nodeEnv", { value: previousNodeEnv, configurable: true });
+    });
+
+    it("does not treat a stale admin JWT as global catalog visibility", async () => {
+      mockListConnectedAgents.mockReturnValue([
+        {
+          agentId: "agent-a",
+          userId: "admin-1",
+          capabilities: {},
+          connectedAt: "2026-01-01T00:00:00.000Z",
+          lastSeenAt: "2026-01-01T00:00:01.000Z",
+        },
+        {
+          agentId: "agent-other",
+          userId: "other",
+          capabilities: {},
+          connectedAt: "2026-01-01T00:00:00.000Z",
+          lastSeenAt: "2026-01-01T00:00:01.000Z",
+        },
+      ]);
+      mockListAgentIdsByUserId.mockResolvedValue(["agent-a"]);
+
+      const request = { headers: {} } as unknown as Parameters<typeof listConnectedAgents>[0];
+      const response = {
+        locals: {
+          authUser: { sub: "admin-1", role: "admin" },
+          activeAccountUserSnapshot: { role: "user" },
+          validated: { query: {} },
+        },
+        app: { get: vi.fn() },
+        getHeader: vi.fn(),
+        type: vi.fn().mockReturnThis(),
+        send: vi.fn(),
+        setHeader: vi.fn(),
+        status: vi.fn().mockReturnThis(),
+        json: vi.fn(),
+      } as unknown as Response;
+
+      await listConnectedAgents(request, response, vi.fn());
+
+      expect(mockListConnectedAgents).toHaveBeenCalledWith(new Set(["agent-a"]));
+      expect(mockGetAgentsNamespaceConnectionCount).not.toHaveBeenCalled();
     });
   });
 

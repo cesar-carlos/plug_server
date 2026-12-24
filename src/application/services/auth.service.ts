@@ -1,4 +1,5 @@
 import { User } from "../../domain/entities/user.entity";
+import { assertAuthorityVersion } from "../../domain/policies/account_authority.policy";
 import { TtlCache } from "../../shared/utils/ttl_cache";
 import type { IRefreshTokenRepository } from "../../domain/repositories/refresh_token.repository.interface";
 import type {
@@ -44,9 +45,10 @@ export interface AgentLoginServiceInput extends InstallationProof {
 
 /**
  * Session-oriented auth service for users: login, agent-login, refresh,
- * logout, active-account lookups with TTL-cached snapshot, `changePassword`
- * and `getMeProfile`. Registration and admin/account-mutation flows now
- * live in `UserRegistrationService` and `UserAccountService`.
+ * logout, active-account lookups that always revalidate the authoritative
+ * snapshot, `changePassword` and `getMeProfile`. Registration and
+ * admin/account-mutation flows now live in `UserRegistrationService` and
+ * `UserAccountService`.
  */
 export class AuthService {
   /**
@@ -84,24 +86,32 @@ export class AuthService {
     userId: string,
     preloaded?: User,
     accessTokenCredentialsVersion?: number,
+    accessTokenAuthorityVersion?: number,
   ): Promise<Result<User>> {
     if (preloaded !== undefined && preloaded.id === userId) {
-      if (preloaded.status === "blocked") {
-        return err(forbidden("Account is blocked"));
-      }
-      if (
-        typeof accessTokenCredentialsVersion === "number" &&
-        preloaded.credentialsUpdatedAt.getTime() > accessTokenCredentialsVersion
-      ) {
-        return err(invalidToken("Invalid or expired access token"));
-      }
-      return ok(preloaded);
+      return this.evaluateActiveUser(
+        preloaded,
+        accessTokenCredentialsVersion,
+        accessTokenAuthorityVersion,
+      );
     }
 
     const user = await this.userRepository.findById(userId);
     if (!user) {
       return err(notFound("User"));
     }
+    return this.evaluateActiveUser(
+      user,
+      accessTokenCredentialsVersion,
+      accessTokenAuthorityVersion,
+    );
+  }
+
+  private evaluateActiveUser(
+    user: User,
+    accessTokenCredentialsVersion?: number,
+    accessTokenAuthorityVersion?: number,
+  ): Result<User> {
     if (user.status === "blocked") {
       return err(forbidden("Account is blocked"));
     }
@@ -110,6 +120,10 @@ export class AuthService {
       user.credentialsUpdatedAt.getTime() > accessTokenCredentialsVersion
     ) {
       return err(invalidToken("Invalid or expired access token"));
+    }
+    const fence = assertAuthorityVersion(user.authorityVersion, accessTokenAuthorityVersion);
+    if (!fence.ok) {
+      return fence;
     }
     return ok(user);
   }
@@ -131,31 +145,20 @@ export class AuthService {
   async getActiveAccountUserSnapshot(
     userId: string,
     accessTokenCredentialsVersion?: number,
+    accessTokenAuthorityVersion?: number,
   ): Promise<Result<UserActiveSnapshot>> {
-    if (env.principalSnapshotCacheTtlMs > 0 && typeof accessTokenCredentialsVersion === "number") {
-      const key = `${userId}:${accessTokenCredentialsVersion}`;
-      const cached = this.snapshotCache.get(key);
-      if (cached !== undefined) {
-        return ok(cached);
-      }
-    }
-
-    const result = await this.getFreshActiveAccountUserSnapshot(
+    return this.getFreshActiveAccountUserSnapshot(
       userId,
       accessTokenCredentialsVersion,
+      accessTokenAuthorityVersion,
     );
-    if (!result.ok) return result;
-    const snapshot = result.value;
-    if (env.principalSnapshotCacheTtlMs > 0 && typeof accessTokenCredentialsVersion === "number") {
-      this.snapshotCache.set(`${userId}:${accessTokenCredentialsVersion}`, snapshot);
-    }
-    return ok(snapshot);
   }
 
-  /** Fresh REST guard: intentionally bypasses the socket snapshot TTL cache. */
+  /** Fresh REST guard: always reads the authoritative snapshot (no positive TTL cache). */
   async getFreshActiveAccountUserSnapshot(
     userId: string,
     accessTokenCredentialsVersion?: number,
+    accessTokenAuthorityVersion?: number,
   ): Promise<Result<UserActiveSnapshot>> {
     const snapshot = await this.userRepository.findActiveSnapshotById(userId);
     if (!snapshot) {
@@ -169,6 +172,10 @@ export class AuthService {
       snapshot.credentialsUpdatedAt.getTime() > accessTokenCredentialsVersion
     ) {
       return err(invalidToken("Invalid or expired access token"));
+    }
+    const fence = assertAuthorityVersion(snapshot.authorityVersion, accessTokenAuthorityVersion);
+    if (!fence.ok) {
+      return fence;
     }
 
     return ok(snapshot);
@@ -187,6 +194,7 @@ export class AuthService {
       jwtUser.sub,
       preloadedUser,
       jwtUser.credentials_version,
+      jwtUser.authority_version,
     );
     if (!userResult.ok) {
       if (userResult.error.code === "NOT_FOUND") {
@@ -196,7 +204,7 @@ export class AuthService {
     }
     const user = userResult.value;
     const role =
-      typeof jwtUser.role === "string" && jwtUser.role.trim() !== "" ? jwtUser.role : user.role;
+      typeof jwtUser.agent_id === "string" && jwtUser.agent_id.trim() !== "" ? "agent" : user.role;
     return ok({
       id: user.id,
       sub: user.id,
@@ -266,16 +274,7 @@ export class AuthService {
     }
 
     const now = new Date();
-    const updatedUser = new User({
-      id: user.id,
-      email: user.email,
-      passwordHash: user.passwordHash,
-      credentialsUpdatedAt: now,
-      role: user.role,
-      status: user.status,
-      createdAt: user.createdAt,
-      ...(user.celular !== undefined ? { celular: user.celular } : {}),
-    });
+    const updatedUser = User.copy(user, { credentialsUpdatedAt: now });
 
     await this.userRepository.save(updatedUser);
     await this.refreshTokenRepository.revokeAllForUser(user.id);

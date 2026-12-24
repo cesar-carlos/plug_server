@@ -43,6 +43,23 @@ enum ClientAgentAccessRequestStatus {
   revoked
 }
 
+enum ManagementPrincipalType {
+  user
+  client
+}
+
+enum ManagementGrantProfile {
+  client
+  owner
+  admin
+}
+
+enum AccountStatusRevisionReason {
+  block
+  reactivate
+  role_change
+}
+
 model User {
   id              String          @id @default(uuid())
   email           String          @unique @db.Citext
@@ -52,12 +69,19 @@ model User {
   credentialsUpdatedAt DateTime   @default(now()) @map("credentials_updated_at")
   role            UserRole        @default(user)
   status          UserStatus      @default(pending) @map("status")
+  /// Monotonic fence: bumped on block, reactivation and role change. JWT `authority_version` must match.
+  authorityVersion Int            @default(1) @map("authority_version")
+  /// Lifecycle status recorded at block time. Null when not blocked or when history is missing.
+  blockedFromStatus UserStatus?   @map("blocked_from_status")
   createdAt       DateTime        @default(now()) @map("created_at")
   refreshTokens   RefreshToken[]
   agentIdentities AgentIdentity[]
   lastLoginAgents Agent[]         @relation("AgentLastLoginUser")
   registrationApprovalToken RegistrationApprovalToken?
   clients         Client[]
+  accountStatusRevisions AccountStatusRevision[] @relation("UserAccountStatusRevisions")
+  managementAttempts ManagementAttempt[] @relation("UserManagementAttempts")
+  managementGrants ManagementGrant[] @relation("UserManagementGrants")
 
   @@map("users")
 }
@@ -74,6 +98,8 @@ model Client {
   thumbnailUrl String?                 @map("thumbnail_url") @db.VarChar(2048)
   credentialsUpdatedAt DateTime        @default(now()) @map("credentials_updated_at")
   status      ClientStatus             @default(pending)
+  authorityVersion Int                 @default(1) @map("authority_version")
+  blockedFromStatus ClientStatus?      @map("blocked_from_status")
   createdAt   DateTime                 @default(now()) @map("created_at")
   updatedAt   DateTime                 @updatedAt @map("updated_at")
   personaDelegations ClientPersonaDelegation[]
@@ -83,6 +109,9 @@ model Client {
   registrationApprovalToken ClientRegistrationApprovalToken?
   registrationPollToken ClientRegistrationPollToken?
   passwordRecoveryToken ClientPasswordRecoveryToken?
+  accountStatusRevisions AccountStatusRevision[] @relation("ClientAccountStatusRevisions")
+  managementAttempts ManagementAttempt[] @relation("ClientManagementAttempts")
+  managementGrants ManagementGrant[] @relation("ClientManagementGrants")
 
   @@index([userId])
   @@index([status])
@@ -302,6 +331,11 @@ model ClientAgentAccessRequest {
   clientId   String                           @map("client_id")
   agentId    String                           @map("agent_id")
   status     ClientAgentAccessRequestStatus   @default(pending)
+  /// Round identity. A new round keeps the request row id and advances revision.
+  revision   Int                              @default(1)
+  roundId    String                           @default(uuid()) @map("round_id") @db.Uuid
+  /// Immutable public reference for the current round. H02 maps legacy requestId-only routes to this.
+  publicRef  String                           @unique @default(uuid()) @map("public_ref") @db.Uuid
   requestedAt DateTime                        @default(now()) @map("requested_at")
   decidedAt  DateTime?                        @map("decided_at")
   decisionReason String?                      @map("decision_reason") @db.VarChar(500)
@@ -310,9 +344,11 @@ model ClientAgentAccessRequest {
   updatedAt  DateTime                         @updatedAt @map("updated_at")
   client     Client                           @relation(fields: [clientId], references: [id], onDelete: Cascade)
   agent      Agent                            @relation(fields: [agentId], references: [agentId], onDelete: Restrict, onUpdate: Cascade)
-  approvalToken ClientAgentAccessApprovalToken?
+  approvalTokens ClientAgentAccessApprovalToken[]
+  notificationIntents ManagementNotificationIntent[]
 
   @@unique([clientId, agentId], map: "client_agent_access_requests_client_id_agent_id_key")
+  @@unique([roundId])
   @@index([agentId])
   @@index([status])
   @@index([clientId, requestedAt])
@@ -325,13 +361,17 @@ model ClientAgentAccessRequest {
 }
 
 model ClientAgentAccessApprovalToken {
-  id         String                  @id @db.VarChar(128)
-  requestId  String                  @unique @map("request_id")
+  id         String                   @id @db.VarChar(128)
+  requestId  String                   @map("request_id")
+  /// Round that issued this code. Old links stay readable; they never expire a newer round.
+  roundId    String                   @map("round_id") @db.Uuid
   request    ClientAgentAccessRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  expiresAt  DateTime                @map("expires_at")
-  createdAt  DateTime                @default(now()) @map("created_at")
+  expiresAt  DateTime                 @map("expires_at")
+  createdAt  DateTime                 @default(now()) @map("created_at")
 
+  @@unique([requestId, roundId])
   @@index([expiresAt])
+  @@index([requestId])
   @@map("client_agent_access_approval_tokens")
 }
 
@@ -448,4 +488,114 @@ model PwaDelivery {
   done Boolean @default(false)
   @@unique([installationId, eventId])
   @@index([done, availableAt])
+}
+
+/// Minimum history for block/reactivate/role change. F01 and F09 consume this.
+model AccountStatusRevision {
+  id                 String                       @id @default(uuid())
+  principalType      ManagementPrincipalType      @map("principal_type")
+  userId             String?                      @map("user_id")
+  user               User?                        @relation("UserAccountStatusRevisions", fields: [userId], references: [id], onDelete: Restrict)
+  clientId           String?                      @map("client_id")
+  client             Client?                      @relation("ClientAccountStatusRevisions", fields: [clientId], references: [id], onDelete: Restrict)
+  fromStatus         String                       @map("from_status") @db.VarChar(16)
+  toStatus           String                       @map("to_status") @db.VarChar(16)
+  blockedFromStatus  String?                      @map("blocked_from_status") @db.VarChar(16)
+  authorityVersion   Int                          @map("authority_version")
+  actorUserId        String?                      @map("actor_user_id")
+  reason             AccountStatusRevisionReason
+  createdAt          DateTime                     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([principalType, userId, createdAt])
+  @@index([principalType, clientId, createdAt])
+  @@index([createdAt])
+  @@map("account_status_revisions")
+}
+
+/// Durable intention before an effect. H02 writers consume uniqueness and expiry.
+model ManagementAttempt {
+  id                String                  @id @db.Uuid
+  principalType     ManagementPrincipalType @map("principal_type")
+  userId            String?                 @map("user_id")
+  user              User?                   @relation("UserManagementAttempts", fields: [userId], references: [id], onDelete: Restrict)
+  clientId          String?                 @map("client_id")
+  client            Client?                 @relation("ClientManagementAttempts", fields: [clientId], references: [id], onDelete: Restrict)
+  action            String                  @db.VarChar(64)
+  targetType        String                  @map("target_type") @db.VarChar(32)
+  targetId          String?                 @map("target_id") @db.VarChar(64)
+  requestId         String?                 @map("request_id")
+  expectedRevision  Int?                    @map("expected_revision")
+  contentHash       String                  @map("content_hash") @db.VarChar(64)
+  status            String                  @db.VarChar(32)
+  createdAt         DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt         DateTime?               @map("expires_at") @db.Timestamptz(3)
+
+  @@index([principalType, userId, action, createdAt])
+  @@index([principalType, clientId, action, createdAt])
+  @@index([expiresAt])
+  // NOTE: unique pending (actor, action, target, content) via raw SQL
+  // `management_attempts_pending_actor_action_target_content_key`.
+  @@map("management_attempts")
+}
+
+/// One notification intent per request-round transition. H02 sends outside locks.
+model ManagementNotificationIntent {
+  id              String                    @id @default(uuid())
+  transitionKey   String                    @unique @map("transition_key") @db.VarChar(256)
+  requestId       String?                   @map("request_id")
+  request         ClientAgentAccessRequest? @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  roundId         String?                   @map("round_id") @db.Uuid
+  fromStatus      String?                   @map("from_status") @db.VarChar(16)
+  toStatus        String                    @map("to_status") @db.VarChar(16)
+  createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt       DateTime?                 @map("expires_at") @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@index([requestId])
+  @@map("management_notification_intents")
+}
+
+/// Skeleton for H03 delegated grants. H01 persists uniqueness, expiry, revocation and authority fence.
+model ManagementGrant {
+  id                        String                   @id @default(uuid())
+  principalType             ManagementPrincipalType  @map("principal_type")
+  userId                    String?                  @map("user_id")
+  user                      User?                    @relation("UserManagementGrants", fields: [userId], references: [id], onDelete: Restrict)
+  clientId                  String?                  @map("client_id")
+  client                    Client?                  @relation("ClientManagementGrants", fields: [clientId], references: [id], onDelete: Restrict)
+  profile                   ManagementGrantProfile
+  origin                    String                   @db.VarChar(256)
+  issueAttemptId            String?                  @unique @map("issue_attempt_id") @db.Uuid
+  issueContentHash          String?                  @map("issue_content_hash") @db.VarChar(64)
+  credentialsAtIssue        DateTime?                @map("credentials_at_issue") @db.Timestamptz(3)
+  bindingRevision           Int?                     @map("binding_revision")
+  proofHash                 String                   @map("proof_hash") @db.VarChar(64)
+  actions                   Json
+  agentIds                  Json?                    @map("agent_ids")
+  personaId                 String?                  @map("persona_id") @db.VarChar(64)
+  authorityVersionAtIssue   Int                      @map("authority_version_at_issue")
+  expiresAt                 DateTime                 @map("expires_at") @db.Timestamptz(3)
+  revokedAt                 DateTime?                @map("revoked_at") @db.Timestamptz(3)
+  createdAt                 DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  revocation                ManagementGrantRevocation?
+
+  @@index([principalType, userId])
+  @@index([principalType, clientId])
+  @@index([expiresAt])
+  @@index([revokedAt])
+  @@index([proofHash])
+  // Global active proof uniqueness: management_grants_active_proof_key (partial index).
+  // NOTE: unique active proof per principal via raw SQL
+  // `management_grants_active_principal_proof_key`.
+  @@map("management_grants")
+}
+
+model ManagementGrantRevocation {
+  id          String           @id @default(uuid())
+  grantId     String           @unique @map("grant_id")
+  grant       ManagementGrant  @relation(fields: [grantId], references: [id], onDelete: Restrict)
+  actorUserId String?          @map("actor_user_id")
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("management_grant_revocations")
 }

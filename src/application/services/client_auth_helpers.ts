@@ -109,6 +109,7 @@ export const issueClientTokens = async (
     role: "client",
     principal_type: "client",
     credentials_version: client.credentialsUpdatedAt.getTime(),
+    authority_version: client.authorityVersion,
     tokenType: "access",
   });
   const refreshToken = signRefreshToken({

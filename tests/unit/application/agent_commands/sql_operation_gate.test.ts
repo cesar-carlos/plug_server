@@ -124,5 +124,11 @@ it("requires the exact structural-operation capability on every batch item", () 
 it("reduces negotiated ceilings and refuses exceeding plans without rewriting them", () => {
   expect(
     negotiateSqlOperations({ ...SQL_OPERATION_TRANSPORT, maxSteps: 100, timeoutMs: 500 }),
-  ).toEqual({ maxSteps: 32, maxAffectedRows: 100000, timeoutMs: 500, structureGuard: 1 });
+  ).toEqual({
+    maxSteps: 32,
+    maxAffectedRows: 100000,
+    timeoutMs: 500,
+    structureGuard: 1,
+    protectedBatch: 1,
+  });
 });

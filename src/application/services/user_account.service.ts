@@ -1,5 +1,6 @@
 import type { User } from "../../domain/entities/user.entity";
 import type {
+  AdminSetUserRoleInput,
   AdminSetUserStatusInput,
   AdminSetUserStatusUseCase,
 } from "../../domain/use_cases/admin_set_user_status.use_case";
@@ -32,24 +33,38 @@ export class UserAccountService {
 
   async adminSetUserStatus(input: AdminSetUserStatusInput): Promise<Result<User>> {
     const result = await this.adminSetUserStatusUseCase.execute(input);
-    if (result.ok && input.status === "blocked") {
-      const userId = result.value.id;
-      this.authService.invalidateSnapshotCache(userId);
-      this.agentAccessService.invalidateAccessCacheForUser(userId);
-      await Promise.all([
-        disconnectConsumerPrincipalSockets({
-          principalType: "user",
-          principalId: userId,
-          reason: "account_blocked",
-        }),
-        disconnectAgentPrincipalSockets({
-          userId,
-          reason: "account_blocked",
-        }),
-        invalidateConsumerUserAccessSnapshots({ userId }),
-      ]);
+    if (result.ok) {
+      await this.evictAuthority(result.value.id, input.status === "blocked");
     }
     return result;
+  }
+
+  async adminSetUserRole(input: AdminSetUserRoleInput): Promise<Result<User>> {
+    const result = await this.adminSetUserStatusUseCase.setRole(input);
+    if (result.ok) {
+      await this.evictAuthority(result.value.id, true);
+    }
+    return result;
+  }
+
+  private async evictAuthority(userId: string, disconnect: boolean): Promise<void> {
+    this.authService.invalidateSnapshotCache(userId);
+    this.agentAccessService.invalidateAccessCacheForUser(userId);
+    if (!disconnect) {
+      return;
+    }
+    await Promise.all([
+      disconnectConsumerPrincipalSockets({
+        principalType: "user",
+        principalId: userId,
+        reason: "account_blocked",
+      }),
+      disconnectAgentPrincipalSockets({
+        userId,
+        reason: "account_blocked",
+      }),
+      invalidateConsumerUserAccessSnapshots({ userId }),
+    ]);
   }
 
   async updateMyCelular(

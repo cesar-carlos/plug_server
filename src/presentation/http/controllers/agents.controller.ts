@@ -22,7 +22,7 @@ import {
 } from "../serializers/agent_registry.serializer";
 import { sendJsonWithWeakETag } from "../helpers/weak_etag";
 import { getValidated } from "../middlewares/validate.middleware";
-import { getAuthUser } from "../middlewares/auth.middleware";
+import { getAuthUser, getCurrentManagementRole } from "../middlewares/auth.middleware";
 import { toCorrelationIds } from "../../../shared/utils/bridge_command_correlation";
 import type { AgentCommandBody, ListConnectedAgentsQuery } from "../validators/agents.validator";
 import type {
@@ -32,7 +32,8 @@ import type {
 import { env } from "../../../shared/config/env";
 import { container } from "../../../shared/di/container";
 import {
-  isJwtAdmin,
+  isCurrentAdmin,
+  resolveAgentListAuthorization,
   resolveVisibleAgentIds,
 } from "../../../application/policies/agent_visibility.policy";
 import type { AgentAccessPrincipal } from "../../../application/services/agent_access.service";
@@ -51,12 +52,26 @@ const resolveAgentAccessPrincipal = (
 const hasConnectedAgentsPagination = (query: ListConnectedAgentsQuery): boolean =>
   query.page !== undefined || query.pageSize !== undefined;
 
-export const listConnectedAgents = async (request: Request, response: Response): Promise<void> => {
-  const authUser = getAuthUser(response);
+export const listConnectedAgents = async (
+  request: Request,
+  response: Response,
+  next: NextFunction,
+): Promise<void> => {
+  const authUser = {
+    ...getAuthUser(response),
+    currentRole: getCurrentManagementRole(response) ?? "user",
+  };
   const query = getValidated<ListConnectedAgentsQuery>(response, "query");
+  const authorization = resolveAgentListAuthorization(authUser, query.scope);
+  if (authorization === null) {
+    next(forbidden("Insufficient permissions"));
+    return;
+  }
 
-  const visibleAgentIds = await resolveVisibleAgentIds(authUser, (userId) =>
-    container.userAgentService.listAgentIdsByUserId(userId),
+  const visibleAgentIds = await resolveVisibleAgentIds(
+    authUser,
+    (userId) => container.userAgentService.listAgentIdsByUserId(userId),
+    authorization,
   );
 
   const page = Math.max(1, query.page ?? 1);
@@ -93,7 +108,7 @@ export const listConnectedAgents = async (request: Request, response: Response):
     ...(hasConnectedAgentsPagination(query) ? { total, page, pageSize } : {}),
   };
 
-  if (isJwtAdmin(authUser) && env.nodeEnv !== "production") {
+  if (authorization === "global" && isCurrentAdmin(authUser) && env.nodeEnv !== "production") {
     const socketConnectionsInAgentsNamespace =
       container.restAgentBridgeService.getAgentsNamespaceConnectionCount();
     if (socketConnectionsInAgentsNamespace !== undefined) {
@@ -116,7 +131,10 @@ export const patchMyAgentProfile = async (
   response: Response,
   next: NextFunction,
 ): Promise<void> => {
-  const authUser = getAuthUser(response);
+  const authUser = {
+    ...getAuthUser(response),
+    currentRole: getCurrentManagementRole(response) ?? "user",
+  };
   const { agentId } = getValidated<AgentSelfProfileParams>(response, "params");
   const body = getValidated<AgentSelfProfileHttpBody>(response, "body");
   const tokenAgentId = authUser.agent_id;
@@ -193,7 +211,10 @@ export const proxyCommandToAgent = async (
   next: NextFunction,
 ): Promise<void> => {
   const body = getValidated<AgentCommandBody>(response, "body");
-  const authUser = getAuthUser(response);
+  const authUser = {
+    ...getAuthUser(response),
+    currentRole: getCurrentManagementRole(response) ?? "user",
+  };
   const abortController = new AbortController();
   /**
    * `response.once("close", ...)` self-removes after firing, dropping the

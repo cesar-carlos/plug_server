@@ -38,6 +38,7 @@ export class PrismaUserRepository implements IUserRepository {
         status: true,
         credentialsUpdatedAt: true,
         role: true,
+        authorityVersion: true,
       },
     });
 
@@ -50,6 +51,7 @@ export class PrismaUserRepository implements IUserRepository {
       status: row.status as UserStatus,
       credentialsUpdatedAt: row.credentialsUpdatedAt,
       role: row.role,
+      authorityVersion: row.authorityVersion,
     };
   }
 
@@ -93,6 +95,23 @@ export class PrismaUserRepository implements IUserRepository {
     return this.toDomain(user);
   }
 
+  async saveAuthorityChange(previous: User, next: User): Promise<boolean> {
+    const result = await prismaClient.user.updateMany({
+      where: {
+        id: previous.id,
+        status: previous.status,
+        role: previous.role,
+        authorityVersion: previous.authorityVersion,
+      },
+      data: {
+        role: next.role,
+        status: next.status,
+        authorityVersion: next.authorityVersion,
+        blockedFromStatus: next.blockedFromStatus ?? null,
+      },
+    });
+    return result.count === 1;
+  }
   async save(user: User): Promise<void> {
     try {
       await prismaClient.user.upsert({
@@ -105,6 +124,8 @@ export class PrismaUserRepository implements IUserRepository {
           credentialsUpdatedAt: user.credentialsUpdatedAt,
           role: user.role,
           status: user.status as PrismaUserStatus,
+          authorityVersion: user.authorityVersion,
+          blockedFromStatus: user.blockedFromStatus ?? null,
           createdAt: user.createdAt,
         },
         update: {
@@ -114,6 +135,8 @@ export class PrismaUserRepository implements IUserRepository {
           credentialsUpdatedAt: user.credentialsUpdatedAt,
           role: user.role,
           status: user.status as PrismaUserStatus,
+          authorityVersion: user.authorityVersion,
+          blockedFromStatus: user.blockedFromStatus ?? null,
         },
       });
     } catch (error) {
@@ -138,8 +161,12 @@ export class PrismaUserRepository implements IUserRepository {
       credentialsUpdatedAt: user.credentialsUpdatedAt,
       role: user.role,
       status: user.status as UserStatus,
+      authorityVersion: user.authorityVersion,
       createdAt: user.createdAt,
       ...(user.celular != null && user.celular !== "" ? { celular: user.celular } : {}),
+      ...(user.blockedFromStatus != null
+        ? { blockedFromStatus: user.blockedFromStatus as UserStatus }
+        : {}),
     });
   }
 }

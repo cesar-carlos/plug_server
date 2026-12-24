@@ -66,7 +66,11 @@ export const persistRelayIdempotentResponseFrame = (
   route: RelayRequestRoute,
   responseFrame: unknown,
 ): ReadonlySet<string> | undefined => {
-  if (!route.clientRequestId || !mayCacheActionResponse(route.jsonRpcMethod)) {
+  if (
+    route.protectedBatch ||
+    !route.clientRequestId ||
+    !mayCacheActionResponse(route.jsonRpcMethod)
+  ) {
     return undefined;
   }
 

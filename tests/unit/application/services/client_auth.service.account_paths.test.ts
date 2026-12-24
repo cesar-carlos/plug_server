@@ -264,6 +264,7 @@ describe("ClientAuthService account and approval paths", () => {
       refreshTokenRepository,
       clientRepository,
       authService,
+      { append: vi.fn(), listByPrincipal: vi.fn() },
     );
     passwordRecoveryService = new ClientPasswordRecoveryService(
       clientRepository,
@@ -727,8 +728,11 @@ describe("ClientAuthService account and approval paths", () => {
       ok: false,
       error: { code: "FORBIDDEN" },
     });
-    expect(await authService.getActiveClientSnapshot(client.id, 1000)).toMatchObject({ ok: true });
-    expect(clientRepository.snapshotLookups).toBe(2);
+    expect(await authService.getActiveClientSnapshot(client.id, 1000)).toMatchObject({
+      ok: false,
+      error: { code: "FORBIDDEN" },
+    });
+    expect(clientRepository.snapshotLookups).toBe(3);
   });
 
   it("uses cached active client snapshots and rejects stale snapshot credentials", async () => {
@@ -762,7 +766,7 @@ describe("ClientAuthService account and approval paths", () => {
 
     expect(first).toMatchObject({ ok: true });
     expect(second).toMatchObject({ ok: true });
-    expect(clientRepository.snapshotLookups).toBe(4);
+    expect(clientRepository.snapshotLookups).toBe(5);
     expect(missing.ok).toBe(false);
     expect(blocked.ok).toBe(false);
     expect(stale.ok).toBe(false);
@@ -772,7 +776,7 @@ describe("ClientAuthService account and approval paths", () => {
       activeClient.id,
       activeClient.credentialsUpdatedAt.getTime(),
     );
-    expect(clientRepository.snapshotLookups).toBe(5);
+    expect(clientRepository.snapshotLookups).toBe(6);
   });
 
   it("updates client profile branches including no-op and thumbnail removal", async () => {

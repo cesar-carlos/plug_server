@@ -1,5 +1,9 @@
 # Observabilidade
 
+- **Serviço** — [health e métricas](#endpoints), [limites e quotas](../limits/limites_acesso_e_quotas.md) e [alertas de taxa](alerts/rate_limits.yml).
+- **Auditoria** — [falha do banco](#recuperação-da-auditoria-socket), [fila em disco](#fila-persistente-opcional), [capacidade](#capacidade-por-réplica) e [resposta a alertas](#monitoramento-e-resposta).
+- **Latência** — [traces da ponte](#tabela-postgresql-bridge_latency_traces-latencia-por-fase), [sinais do relay](#sinais-uteis-do-relay) e [medições](../performance/load_testing.md#evidência-de-uma-melhoria).
+
 ## Normalização e lifecycle da comunicação
 
 `plug_sql_chunk_normalization_{frames,received_bytes,normalized_bytes,failures}_total`
@@ -15,16 +19,6 @@ expirações/timers, pico da fila e preparação de heartbeat. Não são campos
 novos em eventos ou snapshots públicos. Após shutdown/disconnect/TTL, exija
 cardinalidade zero dos recursos encerrados; respostas antigas não restauram
 crédito, presença ou liveness de outra sessão.
-
-Este documento concentra metricas, traces, alertas e sinais operacionais do
-hub. Para **limites de acesso, quotas e respostas 429/503**, ver
-[`docs/limits/limites_acesso_e_quotas.md`](../limits/limites_acesso_e_quotas.md).
-Regras Prometheus prontas para rate limits:
-[`docs/observability/alerts/rate_limits.yml`](alerts/rate_limits.yml).
-Regras de negocio e semantica de autorizacao ficam em
-`docs/api/client_agent_business_rules.md`. Defaults e variaveis ficam em
-`docs/configuration.md`. Tuning operacional fica em
-`docs/performance/performance_hub_agent.md`. Mapa geral: `docs/README.md`.
 
 ## Endpoints
 

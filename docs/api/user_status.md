@@ -11,17 +11,23 @@ Values: `pending`, `active`, `rejected`, `blocked`.
 | `pending` | `rejected`| Registration rejection flow. |
 | `rejected`| `pending` | Registration retry flow (`POST /api/v1/auth/registration/retry`) when email/password match. |
 | `pending` | `blocked` | Admin `PATCH /api/v1/admin/users/:id/status` with `{ "status": "blocked" }` (optional; blocks before approval). |
-| `active`  | `blocked` | Admin same endpoint; **all refresh tokens for that user are revoked**. |
-| `blocked` | `active`  | Admin same endpoint with `{ "status": "active" }` (unblock only; does not replace registration approval for `pending`). |
-| `rejected`| `blocked` | Admin may block; account remains unusable for login until unblocked or re-registered. |
+| `active`  | `blocked` | Admin blocks an approved account and revokes its refresh tokens. |
+| `blocked` | `active` | Admin reactivates only an account blocked from `active`. |
+| `rejected` | `blocked` | Blocking preserves the rejection as the previous state. |
+
+The [authority policy](../../src/domain/policies/account_authority.policy.ts)
+records the previous status in `blockedFromStatus`. A reactivation request
+returns 409 for pending, rejected or unknown origins. The optional
+`X-MCP-Expected-Version` on the admin status PATCH must match the current
+`authorityVersion` or the request returns 409. See the
+[admin tests](../../tests/integration/gestao_f09_admin.integration.test.ts).
 
 Admin actions on `PATCH /api/v1/admin/users/:id/status` are **rate-limited per admin** (JWT `sub`); see `REST_ADMIN_USER_STATUS_RATE_LIMIT_*` in `.env.example`. Successful changes emit structured log `admin_user_status_set` with `actorUserId`, `targetUserId`, `status`, `requestId` (no email/PII).
 
 ## API behaviour
 
-- **Login / refresh:** `blocked` accounts receive **403** with message `Account is blocked`.
-- **Bearer routes:** After JWT validation, the server loads the user and denies access if status is `blocked` (**403**), so a still-valid access token cannot be used until unblocked. The loaded row is kept on `response.locals.activeAccountUser` for the request; handlers can call `resolveActiveAccountUser` (or pass the entity into services) to avoid a second `SELECT` for the same user.
-- **Socket.IO (`/agents`, `/consumers`):** After JWT validation (and namespace role rules), the server loads the user and rejects the handshake if status is `blocked` (**403**), aligned with HTTP. On `/consumers`, sensitive operations also revalidate active account status per event, so blocking the account after connection immediately stops new authorized operations. The socket may remain connected until disconnect/expiry, but operational permission no longer remains active.
+- **Access tokens.** A blocked account cannot log in or perform authenticated operations. Blocking and reactivation advance `authorityVersion`. A JWT from before the block stays invalid after reactivation. A missing `authority_version` claim matches only version 1. See [authority checks](../../tests/unit/application/services/h01_authority_boundary.test.ts).
+- **Socket.IO.** Both namespaces require an active account at handshake. Sensitive consumer events recheck authority even if a socket remains connected. [Positive snapshot TTLs](../configuration.md#guards-e-limites-do-consumer-socket) cannot extend permissions.
 - **Profile (`PATCH /api/v1/auth/me` or alias `/auth/me`):** Authenticated users may set or clear `celular` (same validation as registration; `null` removes). **403** while `blocked`.
 - **Change password:** **403** while `blocked`.
 
@@ -45,11 +51,9 @@ Values: `pending`, `active`, `rejected`, `blocked`.
 - **Poll (`GET /api/v1/client-auth/registration/status`)**: returns **200** with `status`. While the client is still `pending`, returns `pending` or `expired` (when the owner approval link expired). If the client row is already `active`, `rejected`, or `blocked`, returns `approved`, `rejected`, or `blocked` respectively even after the approval token is consumed. Unknown or invalid poll tokens return **200** with `status: unknown` (anti-enumeration). **Frontends** should treat all of these `status` values explicitly (not only `pending` | `expired`).
 - **Storage (`users.email`, `clients.email`)**: PostgreSQL `citext` enforces **case-insensitive uniqueness** at the database level (migration `20260512190000_citext_user_client_email`). A follow-up migration adds `CHECK (char_length(email::text) <= 255)` on both tables. The API still normalizes addresses to lowercase on input.
 - **Passwords outside the HTTP API**: rows created or updated directly in SQL / scripts **bypass** `passwordSchema` from the REST validators. If operators insert `password_hash` manually, use the same bcrypt policy as registration or login may fail while the row exists.
-- **Owner governance (`PATCH /api/v1/me/clients/:id/status`)**: only reviewed clients may change between `active` and `blocked`; `pending` must stay on the registration approval flow.
+- **Owner governance.** `PATCH /api/v1/me/clients/:id/status` switches between `active` and `blocked`. Pending and rejected registrations require the [registration flow](../../src/domain/policies/client_registration_status.policy.ts). Reactivation requires a recorded `active` origin. A legacy block with unknown origin cannot be lifted through this endpoint.
 - **Login / refresh / protected routes / socket ops**: only `active` clients can operate.
-- **Historical compatibility**: legacy rows already stored as `blocked` are not backfilled automatically; older rejected registrations may still appear as `blocked` until they re-enter the registration flow.
-- **Operational support note**: when investigating older accounts created before the `rejected` rollout, interpret `blocked` with timeline context. A legacy `blocked` row may represent either a governance block or a historical registration rejection.
-- **Recommended triage**: use the account creation date, approval/retry history, and current owner actions before treating a legacy `blocked` client as a fresh governance event.
+- **Historical compatibility.** Check the registration history and account revisions before interpreting a legacy `blocked` row. Older rejections may share that status.
 
 ## Public approval links and CORS
 

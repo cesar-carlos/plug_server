@@ -4,7 +4,7 @@ O `plug_server` conecta aplicações ao `plug_agente` sem expor o agente
 diretamente à internet. O hub autentica as partes, verifica permissões e
 correlaciona cada pedido com a resposta. O agente executa a operação localmente.
 
-[Índice](README.md) · [Configuração](configuration.md) · [Regras de acesso](api/client_agent_business_rules.md)
+[Implementações](implementacoes.md) · [Índice](README.md) · [Configuração](configuration.md) · [Regras de acesso](api/client_agent_business_rules.md)
 
 ## Papéis e acesso
 
@@ -16,10 +16,12 @@ correlaciona cada pedido com a resposta. O agente executa a operação localment
 | `plug_server` | Mantém o registro de conexões, negocia capacidades e aplica limites, prazos e auditoria. |
 | `plug_agente` | Conecta-se ao hub, anuncia os recursos disponíveis e devolve resultados ou erros. |
 
-O proprietário consulta clientes em `/api/v1/me/clients`, altera o estado em
-`/api/v1/me/clients/{clientId}/status`, decide pedidos em
-`/api/v1/me/client-access-requests` e gerencia os acessos concedidos em
-`/api/v1/me/agents/{agentId}/clients`.
+O gestor do cadastro de um Client pode ser diferente do proprietário do
+agente. O primeiro administra a conta em `/api/v1/me/clients`. O segundo
+decide [pedidos de acesso](api/client_agent_business_rules.md#32-aprovarrejeitar)
+em `/api/v1/me/client-access-requests` e gerencia os vínculos em
+`/api/v1/me/agents/{agentId}/clients`. As [concessões de gestão](api/management_grants.md)
+são opcionais e não autorizam a execução de SQL.
 
 ## Canais de comunicação
 
@@ -62,8 +64,8 @@ Ela fica fora de `rpc.discover` e da ponte do consumidor.
 ## Fluxo resumido
 
 1. O agente usa `POST /api/v1/auth/agent-login`, conecta-se a `/agents` e envia `agent:register`.
-2. O registro estabelece o vínculo em `AgentIdentity`. O hub rejeita conflitos de proprietário e sincroniza o perfil recebido ou consulta `agent.getProfile`.
-3. O hub negocia capacidades e aguarda a prontidão. A negociação indica suporte técnico. A autorização do consumidor é verificada separadamente.
+2. O registro estabelece o vínculo em `AgentIdentity`. O hub rejeita conflito de proprietário ou de sessão. Em [reinstalações](runbooks/agent_installation_recovery.md), a credencial recuperada preserva o ID e os vínculos.
+3. O hub negocia capacidades e aguarda a prontidão para sincronizar o perfil recebido ou consultar `agent.getProfile`. A negociação indica suporte técnico. A autorização do consumidor é verificada separadamente.
 4. O consumidor autenticado envia o pedido. O hub valida o conteúdo, o acesso e os requisitos do agente antes de encaminhar o comando.
 5. O agente devolve o resultado. O hub correlaciona a resposta e a entrega pelo canal de origem.
 
@@ -73,7 +75,7 @@ Os papéis aceitos em cada namespace vêm de `SOCKET_AGENT_ROLES` e
 `SOCKET_CONSUMER_ROLES`. O namespace padrão `/` rejeita conexões com
 `NAMESPACE_DEPRECATED`. Se o token contém `agent_id`, o registro precisa
 usar o mesmo identificador. Veja a [migração de namespaces](plug_agente/migracao_plug_agente_namespaces.md)
-e a [configuração de assinatura de PayloadFrame](configuration.md).
+e a [configuração de assinatura de PayloadFrame](configuration.md#assinatura-do-payloadframe).
 
 ## Desconexão e reconciliação
 
@@ -96,6 +98,10 @@ na memória de cada processo. Quando configurado, o Redis permite
 [presença e encaminhamento entre réplicas](adrs/0010-agent-hub-presence-redis.md),
 limites compartilhados, integração com o adaptador Socket.IO e
 [fila de eventos](infrastructure/redis_streams_agent_backlog.md).
+
+A [fila local de auditoria](observability/observability.md#fila-persistente-opcional)
+é opcional. Recupera eventos persistidos pela réplica, sem restaurar sessões
+ou reenviar comandos.
 
 Veja as [implicações para múltiplas instâncias](studies/scaling_and_roadmap.md)
 e o [guia de observabilidade](observability/observability.md).

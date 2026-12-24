@@ -19,9 +19,14 @@ homologação atual nem autorizam publicação.
 | Ownership, aprovação e revogação de Client | [Regras de acesso](../api/client_agent_business_rules.md) |
 | Namespaces, registro e migração | [Migração de namespaces](migracao_plug_agente_namespaces.md) |
 
-As extensões SQL de inspeção, expectedStructure e operações duráveis são descritas
-no guia REST e acompanhadas pela matriz de sincronização. Este índice não mantém
-uma segunda versão desses contratos ou das pendências de publicação.
+## Inspeção estrutural persona-v2
+
+Para `sql.describeSchema`, confira a [negociação de capacidades](../api/api_rest_bridge.md#structural-capability-discovery).
+Para `expectedStructure`, confira o [transporte da operação](../api/api_rest_bridge.md#structural-sql-operation-transport--contract-1140)
+e a [identidade da fonte](../api/api_rest_bridge.md#identidade-na-conexão-executora--contrato-150).
+O [índice SQL](../implementacoes.md#sql-e-persona-v2) aponta para os validadores e testes.
+
+## Referências do agente
 
 No checkout irmão, OpenRPC e schemas em
 [docs/communication](../../../plug_agente/docs/communication/) definem os métodos

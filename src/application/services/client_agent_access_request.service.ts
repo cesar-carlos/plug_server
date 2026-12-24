@@ -1,3 +1,4 @@
+import type { ManagementRequestCommand } from "../management/h03_contract.v1";
 import {
   ClientAgentAccessRequest,
   type ClientAgentAccessRequestStatus,
@@ -5,6 +6,8 @@ import {
 import type { User } from "../../domain/entities/user.entity";
 import type { IEmailSender } from "../../domain/ports/email_sender.port";
 import type { IPendingClientAgentAccessWriter } from "../../domain/ports/pending_client_agent_access_writer.port";
+import type { IClientAgentAccessApprovalTxn } from "../../domain/ports/client_agent_access_approval_txn.port";
+import { managementTransitionKey } from "../../domain/entities/management_grant.entity";
 import type { IAgentIdentityRepository } from "../../domain/repositories/agent_identity.repository.interface";
 import type { IAgentRepository } from "../../domain/repositories/agent.repository.interface";
 import type { IClientAgentAccessRepository } from "../../domain/repositories/client_agent_access.repository.interface";
@@ -26,8 +29,10 @@ import { enqueueClientAccessApprovalEmails } from "./registration_email_outbox.s
 import { recordClientAgentAccessRequestPost } from "../../shared/metrics/client_agent_access_request.metrics";
 import { revokeConsumerClientAccessSockets } from "./consumer_socket_control_sink";
 import { isClientAccessRequestRetryEligible } from "../../domain/policies/client_agent_access_request.policy";
+import { openNewAccessRound } from "../../domain/management/access_cycle";
 import type { ClientAgentLiveProfileDeps } from "./agent_snapshot_refresher";
 import { sendClientAccessRequestEmails } from "./client_agent_access_notifications";
+import { newAccessAttempt, newAccessNotificationIntent } from "./client_agent_access_cycle_records";
 import {
   filterRequestRecords,
   paginateRequestRecords,
@@ -59,6 +64,7 @@ export class ClientAgentAccessRequestService {
     private readonly emailSender: IEmailSender,
     private readonly pendingAccessWriter: IPendingClientAgentAccessWriter,
     private readonly liveProfileDeps?: ClientAgentLiveProfileDeps,
+    private readonly approvalTxn?: IClientAgentAccessApprovalTxn,
   ) {}
 
   async listRequestsPage(
@@ -90,7 +96,15 @@ export class ClientAgentAccessRequestService {
   async requestAccess(
     clientId: string,
     agentIds: string[],
+    delegated?: {
+      command: ManagementRequestCommand;
+      firstRequestId?: string;
+      grantId: string;
+      revalidate: () => Promise<void>;
+    },
   ): Promise<Result<ClientAgentAccessRequestResult>> {
+    if (delegated && (agentIds.length !== 1 || agentIds[0] !== delegated.command.agentId))
+      throw forbidden();
     const client = await this.clientRepository.findById(clientId);
     if (!client) {
       return err(notFound("Client"));
@@ -165,6 +179,8 @@ export class ClientAgentAccessRequestService {
       readonly token: ClientAgentAccessApprovalToken;
       readonly owner: User;
       readonly agentId: string;
+      readonly intent: ReturnType<typeof newAccessNotificationIntent>;
+      readonly attempt: ReturnType<typeof newAccessAttempt>;
     };
     const pendingRows: PendingRow[] = [];
 
@@ -176,6 +192,18 @@ export class ClientAgentAccessRequestService {
       }
 
       const existing = requestsByAgent.get(agentId);
+      if (delegated) {
+        const c = delegated.command;
+        const valid =
+          "requestId" in c
+            ? existing?.id === c.requestId &&
+              existing.revision === c.expectedRevision &&
+              (c.action === "reenviar"
+                ? existing.status === "pending"
+                : isClientAccessRequestRetryEligible(existing.status))
+            : !existing;
+        if (!valid) return err(conflict("Access request unavailable"));
+      }
       if (existing?.status === "pending" && debounceMs > 0) {
         const elapsed = Date.now() - existing.requestedAt.getTime();
         if (elapsed >= 0 && elapsed < debounceMs) {
@@ -201,27 +229,43 @@ export class ClientAgentAccessRequestService {
       }
 
       let request: ClientAgentAccessRequest;
+      const fromStatus = existing?.status ?? "absent";
       if (existing) {
         reopenedIds.push(agentId);
-        const { decidedAt: _decidedAt, decisionReason: _decisionReason, ...baseRequest } = existing;
-        request = new ClientAgentAccessRequest({
-          ...baseRequest,
-          status: "pending",
-          retryCount: shouldIncrementRetry ? existing.retryCount + 1 : existing.retryCount,
-          requestedAt: new Date(),
-          updatedAt: new Date(),
-        });
+        if (existing.status === "pending") {
+          request = new ClientAgentAccessRequest({
+            ...existing,
+            ...(delegated ? { revision: existing.revision + 1 } : {}),
+            status: "pending",
+            requestedAt: new Date(),
+            updatedAt: new Date(),
+          });
+        } else {
+          request = openNewAccessRound(existing, {
+            retryCount: shouldIncrementRetry ? existing.retryCount + 1 : existing.retryCount,
+          });
+        }
       } else {
         newRequestIds.push(agentId);
         request = ClientAgentAccessRequest.create({
+          ...(delegated?.firstRequestId ? { id: delegated.firstRequestId } : {}),
           clientId,
           agentId,
           retryCount: 0,
         });
       }
 
-      const token = this.newApprovalToken(request.id);
-      pendingRows.push({ request, token, owner, agentId });
+      const token = this.newApprovalToken(request.id, request.roundId);
+      const intent = newAccessNotificationIntent(request, fromStatus, "pending");
+      const attempt = newAccessAttempt({
+        principalType: "client",
+        clientId,
+        action: existing ? (existing.status === "pending" ? "reenviar" : "reabrir") : "solicitar",
+        agentId,
+        requestId: request.id,
+        expectedRevision: request.revision,
+      });
+      pendingRows.push({ request, token, owner, agentId, intent, attempt });
     }
 
     if (pendingRows.length === 0) {
@@ -247,21 +291,58 @@ export class ClientAgentAccessRequestService {
       });
     }
 
+    await delegated?.revalidate();
     await this.pendingAccessWriter.writePendingRequests(
-      pendingRows.map((row) => ({ request: row.request, token: row.token })),
+      pendingRows.map((row) => ({
+        request: row.request,
+        token: row.token,
+        attempt: row.attempt,
+        notificationIntent: row.intent,
+        ...(delegated
+          ? {
+              delegated: {
+                prior: requestsByAgent.get(row.agentId) ?? null,
+                ownerId: row.owner.id,
+                grantId: delegated.grantId,
+              },
+            }
+          : {}),
+      })),
     );
 
-    const emailInputs = pendingRows.map((row) => ({
-      ownerEmail: row.owner.email,
-      clientEmail: client.email,
-      clientName: client.name,
-      clientLastName: client.lastName,
-      agentId: row.agentId,
-      approvalToken: row.token.id,
-    }));
-    const queued = await enqueueClientAccessApprovalEmails(emailInputs);
-    if (!queued) {
-      await sendClientAccessRequestEmails(this.emailSender, emailInputs);
+    const emailInputs: Array<{
+      readonly ownerEmail: string;
+      readonly clientEmail: string;
+      readonly clientName: string;
+      readonly clientLastName: string;
+      readonly agentId: string;
+      readonly approvalToken: string;
+    }> = [];
+    for (const row of pendingRows) {
+      const current = await this.clientAgentAccessRequestRepository.findById(row.request.id);
+      if (
+        current === null ||
+        current.roundId !== row.request.roundId ||
+        (delegated && current.revision !== row.request.revision) ||
+        current.status !== "pending"
+      ) {
+        continue;
+      }
+      emailInputs.push({
+        ownerEmail: row.owner.email,
+        clientEmail: client.email,
+        clientName: client.name,
+        clientLastName: client.lastName,
+        agentId: row.agentId,
+        approvalToken: row.token.id,
+      });
+    }
+    if (emailInputs.length > 0) {
+      await delegated?.revalidate();
+      const queued = await enqueueClientAccessApprovalEmails(emailInputs);
+      if (!queued) {
+        await sendClientAccessRequestEmails(this.emailSender, emailInputs);
+      }
     }
 
     const requested = pendingRows.map((row) => row.agentId);
@@ -336,15 +417,36 @@ export class ClientAgentAccessRequestService {
       this.clientAgentAccessRepository.listAccessAgentIdsForClientIn(clientId, uniqueAgentIds),
       this.clientAgentAccessRequestRepository.findByClientAndAgents(clientId, uniqueAgentIds),
     ]);
-    await this.clientAgentAccessRepository.removeAgentIds(clientId, uniqueAgentIds);
     for (const agentId of uniqueAgentIds) {
-      this.liveProfileDeps?.onAccessRevoked?.(clientId, agentId);
       const request = requestsByAgent.get(agentId);
-      if (request?.status === "approved") {
-        await this.clientAgentAccessRequestRepository.setStatus(request.id, "revoked", {
+      if (this.approvalTxn !== undefined) {
+        await this.approvalTxn.revokeAccess({
+          clientId,
+          agentId,
           reason: clientAgentAccessRevokedByClientDecisionReason,
+          ...(request !== undefined
+            ? {
+                requestId: request.id,
+                roundId: request.roundId,
+                expectedRevision: request.revision,
+                notificationTransitionKey: managementTransitionKey(
+                  request.id,
+                  request.roundId,
+                  request.status,
+                  "revoked",
+                ),
+              }
+            : {}),
         });
+      } else {
+        await this.clientAgentAccessRepository.removeAgentIds(clientId, [agentId]);
+        if (request?.status === "approved") {
+          await this.clientAgentAccessRequestRepository.setStatus(request.id, "revoked", {
+            reason: clientAgentAccessRevokedByClientDecisionReason,
+          });
+        }
       }
+      this.liveProfileDeps?.onAccessRevoked?.(clientId, agentId);
       if (!approvedAgentIds.includes(agentId)) {
         continue;
       }
@@ -378,10 +480,11 @@ export class ClientAgentAccessRequestService {
     );
   }
 
-  private newApprovalToken(requestId: string): ClientAgentAccessApprovalToken {
+  private newApprovalToken(requestId: string, roundId: string): ClientAgentAccessApprovalToken {
     return {
       id: generateOpaqueClientAccessToken(),
       requestId,
+      roundId,
       expiresAt: parseExpiryToDate(env.approvalTokenExpiresIn),
       createdAt: new Date(),
     };

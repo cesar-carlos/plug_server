@@ -89,7 +89,7 @@ export const emitRelayAgentDisconnectedUnary = (
       message: "Agent disconnected while waiting for response",
       data: {
         code:
-          route.jsonRpcMethod === "sql.operation.execute"
+          route.protectedBatch || route.jsonRpcMethod === "sql.operation.execute"
             ? "SQL_OPERATION_OUTCOME_UNKNOWN"
             : actionOutcomeUnknown
               ? "ACTION_OUTCOME_UNKNOWN"
@@ -104,8 +104,10 @@ export const emitRelayAgentDisconnectedUnary = (
               hint: "Reconcile input using agent.action.getInputStatus; reconcile execution using agent.action.getExecution or agent.action.findExecution. Do not resend automatically.",
             }
           : {}),
-        ...(route.jsonRpcMethod?.startsWith("sql.operation.") ? { retryable: false } : {}),
-        ...(route.jsonRpcMethod === "sql.operation.execute"
+        ...(route.protectedBatch || route.jsonRpcMethod?.startsWith("sql.operation.")
+          ? { retryable: false }
+          : {}),
+        ...(route.protectedBatch || route.jsonRpcMethod === "sql.operation.execute"
           ? { outcome_unknown: true, hint: "Query sql.operation.get; never resend automatically." }
           : {}),
         conversation_id: route.conversationId,

@@ -98,7 +98,7 @@ describe("PrismaClientAgentAccessApprovalTxn", () => {
     const requestId = randomUUID();
     const tokenId = generateOpaqueClientAccessToken();
 
-    await prismaClient.clientAgentAccessRequest.create({
+    const createdRequest = await prismaClient.clientAgentAccessRequest.create({
       data: {
         id: requestId,
         clientId: client.id,
@@ -113,6 +113,7 @@ describe("PrismaClientAgentAccessApprovalTxn", () => {
       data: {
         id: tokenId,
         requestId,
+        roundId: createdRequest.roundId,
         expiresAt: new Date(Date.now() + 3600_000),
       },
     });
@@ -192,7 +193,7 @@ describe("PrismaClientAgentAccessApprovalTxn", () => {
     const requestId = randomUUID();
     const tokenId = generateOpaqueClientAccessToken();
 
-    await prismaClient.clientAgentAccessRequest.create({
+    const createdRequest = await prismaClient.clientAgentAccessRequest.create({
       data: {
         id: requestId,
         clientId: client.id,
@@ -207,6 +208,7 @@ describe("PrismaClientAgentAccessApprovalTxn", () => {
       data: {
         id: tokenId,
         requestId,
+        roundId: createdRequest.roundId,
         expiresAt: new Date(Date.now() + 3600_000),
       },
     });

@@ -156,9 +156,16 @@ export const approveMyClientAccessRequest = async (
 ): Promise<void> => {
   const authUser = getAuthUser(response);
   const { requestId } = getValidated<UserClientAccessRequestIdParam>(response, "params");
+  const body = getValidated<UserRejectClientAccessRequestBody>(response, "body");
+  const version = await container.clientAgentAccessCycleService.claimHttpDecision(
+    { userId: authUser.sub, requestId },
+    "approve",
+    body,
+  );
   const result = await container.clientAgentAccessDecisionService.approveByOwner(
     authUser.sub,
     requestId,
+    version,
   );
   if (!result.ok) {
     next(result.error);
@@ -179,10 +186,16 @@ export const rejectMyClientAccessRequest = async (
   const authUser = getAuthUser(response);
   const { requestId } = getValidated<UserClientAccessRequestIdParam>(response, "params");
   const body = getValidated<UserRejectClientAccessRequestBody>(response, "body");
+  const version = await container.clientAgentAccessCycleService.claimHttpDecision(
+    { userId: authUser.sub, requestId },
+    "reject",
+    body,
+  );
   const result = await container.clientAgentAccessDecisionService.rejectByOwner(
     authUser.sub,
     requestId,
     body.reason,
+    version,
   );
   if (!result.ok) {
     next(result.error);
@@ -254,6 +267,9 @@ export const revokeMyAgentClientAccess = async (
 
 const toOwnerClientAgentAccessRequestDto = (request: {
   id: string;
+  revision: number;
+  publicRef: string;
+  roundId: string;
   clientId: string;
   agentId: string;
   agentName?: string;
@@ -268,6 +284,9 @@ const toOwnerClientAgentAccessRequestDto = (request: {
   updatedAt: Date;
 }): {
   id: string;
+  revision: number;
+  publicRef: string;
+  roundId: string;
   clientId: string;
   agentId: string;
   agentName: string | null;
@@ -282,6 +301,9 @@ const toOwnerClientAgentAccessRequestDto = (request: {
   updatedAt: string;
 } => ({
   id: request.id,
+  revision: request.revision,
+  publicRef: request.publicRef,
+  roundId: request.roundId,
   clientId: request.clientId,
   agentId: request.agentId,
   agentName: request.agentName ?? null,

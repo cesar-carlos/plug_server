@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 
@@ -386,10 +387,31 @@ describe("User client governance API", () => {
     const requestId = ownerRequests.body.requests[0]?.id as string;
     expect(typeof requestId).toBe("string");
 
+    // A stale revision must never approve the current round or invalidate its public link.
+    const attemptId = randomUUID();
+    const stale = await request(app)
+      .post(`/api/v1/me/client-access-requests/${requestId}/approve`)
+      .set("Authorization", `Bearer ${owner.accessToken}`)
+      .send({ attemptId, expectedRevision: 999 });
+    expect(stale.status).toBe(409);
+    const stalePublic = await request(app)
+      .post("/api/v1/client-access/reject")
+      .send({ token: publicToken, attemptId: randomUUID(), expectedRevision: 999 });
+    expect(stalePublic.status).toBe(409);
+    const mismatched = await request(app)
+      .post(`/api/v1/me/client-access-requests/${requestId}/reject`)
+      .set("Authorization", `Bearer ${owner.accessToken}`)
+      .send({ attemptId: randomUUID(), expectedRevision: 1, publicRef: randomUUID() });
+    expect(mismatched.status).toBe(409);
+
     const approve = await request(app)
       .post(`/api/v1/me/client-access-requests/${requestId}/approve`)
       .set("Authorization", `Bearer ${owner.accessToken}`)
-      .send({});
+      .send({
+        attemptId,
+        expectedRevision: 1,
+        publicRef: ownerRequests.body.requests[0].publicRef,
+      });
     expect(approve.status).toBe(200);
     expect(approve.body.approved).toBe(true);
 

@@ -52,6 +52,7 @@ export const issueUserTokens = async (
     role: agentId !== undefined ? "agent" : user.role,
     principal_type: "user",
     credentials_version: credentialsVersion,
+    authority_version: user.authorityVersion,
     tokenType: "access",
     ...provisional,
     ...(agentId !== undefined ? { agent_id: agentId } : {}),

@@ -8,6 +8,7 @@ import { seedAdminUser } from "./helpers/seed_agent";
 const app = createApp();
 
 describe("Admin user status API", () => {
+  const email = `blocked-user-${Date.now()}@test.com`;
   let adminToken = "";
   let userId = "";
   let userToken = "";
@@ -19,7 +20,6 @@ describe("Admin user status API", () => {
     });
     adminToken = admin.accessToken;
 
-    const email = `blocked-user-${Date.now()}@test.com`;
     const reg = await request(app)
       .post("/api/v1/auth/register")
       .send({ email, password: "User1234" });
@@ -47,7 +47,7 @@ describe("Admin user status API", () => {
     expect(me.status).toBe(403);
   });
 
-  it("unblocks user and /me works again", async () => {
+  it("unblocks user without reviving the previous access token", async () => {
     const patch = await request(app)
       .patch(`/api/v1/admin/users/${userId}/status`)
       .set("Authorization", `Bearer ${adminToken}`)
@@ -60,8 +60,17 @@ describe("Admin user status API", () => {
       .get("/api/v1/auth/me")
       .set("Authorization", `Bearer ${userToken}`);
 
-    expect(me.status).toBe(200);
-    expect(me.body.user.status).toBe("active");
+    expect(me.status).toBe(401);
+    const login = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email, password: "User1234" });
+    expect(login.status).toBe(200);
+    userToken = login.body.accessToken as string;
+    const fresh = await request(app)
+      .get("/api/v1/auth/me")
+      .set("Authorization", `Bearer ${userToken}`);
+    expect(fresh.status).toBe(200);
+    expect(fresh.body.user.status).toBe("active");
   });
 
   it("returns 403 for non-admin", async () => {

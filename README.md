@@ -4,7 +4,7 @@ O hub conecta aplicações ao `plug_agente` por REST e Socket.IO. O agente abre 
 conexão em `/agents` e executa os comandos localmente. O servidor autentica as
 partes, verifica o acesso e encaminha as mensagens JSON-RPC.
 
-[Índice da documentação](docs/README.md) · [Arquitetura e canais](docs/PROJECT_OVERVIEW.md) · [Histórico](CHANGELOG.md) · [Regras do projeto](AGENTS.md)
+[Documentação](docs/README.md) · [Implementações por tarefa](docs/implementacoes.md) · [Arquitetura e canais](docs/PROJECT_OVERVIEW.md) · [Regras do projeto](AGENTS.md)
 
 ## Executar localmente
 
@@ -18,8 +18,9 @@ já usava outra versão, siga o [guia de atualização do Node](docs/configurati
    exclusivo do projeto. Defina segredos distintos para `JWT_ACCESS_SECRET` e
    `JWT_REFRESH_SECRET`. Para desenvolver sem enviar e-mails, configure
    `CONTAINER_EMAIL_SENDER_MODE=noop`. Veja o [guia de configuração](docs/configuration.md).
-3. Com o PostgreSQL disponível, instale as dependências, gere o cliente Prisma,
-   aplique as migrações existentes e inicie o servidor.
+3. Para uma **base local vazia**, execute os comandos abaixo. Se já houver dados,
+   confira o histórico e siga a [escolha do caminho de migração](docs/api/management_migrations.md#escolher-o-caminho)
+   antes de atualizar o banco ou iniciar a nova versão.
 
 ```sh
 npm ci
@@ -56,6 +57,7 @@ ou importe [openapi.json](http://localhost:3000/openapi.json). A rota
 | `npm test` | Suíte padrão do Vitest, sem E2E |
 | `npm run test:access-flow` | Solicitação, aprovação e consulta de acesso |
 | `npm run contract:check` e `npm run test:contract` | [Contrato REST do MCP](docs/api/api_rest_bridge.md#contrato-versionado-do-plug_mcp) e testes de contrato |
+| `npm run contract:management:check` | [Projeção de gestão do MCP](docs/api/management_mcp.md), separada do contrato de execução |
 | `npm run build` | Compilação local para `dist/` |
 
 Para executar `npm run test:e2e`, use um banco isolado em `DATABASE_URL` e
@@ -85,10 +87,12 @@ contratos, testes e build. **O build Docker de produção e a publicação
 persona-v2 continuam bloqueados** pelo [manifesto](contracts/persona-v2-release.json)
 com `ready: false`.
 
-A [governança da publicação](.cursor/rules/governance.mdc) ainda exige Node 24.
-A [autorização de 24/10/2026](docs/decisions/2026-10-24-server-only-dependency-release.md)
-vale apenas para a candidata registrada naquela decisão. Publicar com Node 26
-exige nova validação e autorização.
+A versão local e da CI é a de [`.nvmrc`](.nvmrc). O aceite coordenado de
+persona-v2 ainda exige Node 24 na [governança](.cursor/rules/governance.mdc).
+A [exceção de 24/10/2026](docs/decisions/2026-10-24-server-only-dependency-release.md)
+se encerrou com aquela atualização. Cada nova candidata exige validação e
+autorização próprias. Confira as [restrições de rollback](docs/api/management_migrations.md#garantias-e-retorno)
+antes de trocar os processos de uma instalação existente.
 
 ## Acesso de clientes em produção
 

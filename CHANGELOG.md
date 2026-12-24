@@ -6,7 +6,30 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- O contrato Client 2.3.0 admite ações vinculadas ao hash da definição e inserções e lotes protegidos pelo journal de operações. O Hub verifica capacidades da sessão autenticada e impede reenvios automáticos de solicitações protegidas.
+
+- Lotes JSON-RPC com consultas vinculadas à identidade da base exigem suporte explícito a lotes na sessão autenticada do agente. Um item sem os recursos exigidos bloqueia o envio inteiro. O Hub evita reenvios de consultas verificadas quando falta a confirmação de recebimento.
+
+- A administração global pelo MCP verifica o papel de administrador, a versão da autoridade e o estado do registro antes de confirmar mudanças em usuários ou agentes. O perfil de proprietário comum continua restrito aos próprios recursos.
+
+- A preparação de revisão por IA exige um pedido pendente do próprio titular e permissões explícitas de consulta e preparação. A decisão continua no navegador autenticado.
+
+- O Nginx verifica a prontidão do novo upstream antes da troca e retorna ao anterior se a verificação falhar.
+- Uma versão de transição do Hub grava os códigos na rodada vigente durante a retirada do índice antigo, sem pausar os pedidos de acesso. A aprovação confere o código sob bloqueio antes de decidir.
+
+- O MCP pode restringir a leitura delegada de agentes e pedidos antes da paginação pelo cabeçalho opcional `X-MCP-Agent-Ids`.
+
+- A atualização de gestão em uma base existente exige expansão e retirada explícita dos escritores antigos. A nova migração corrige o índice por pedido que impedia manter códigos de rodadas diferentes. Os logs locais de acesso descartam a query string para proteger os links de aprovação.
+- A gestão do MCP ganha uma projeção provisória `contracts/plug-mcp-management-v1.json`, gerada a partir do OpenAPI montado. Ela lista as 77 operações e os métodos RPC sem substituir o recorte de execução 2.2.0. Uma configuração opcional habilita a emissão e a revogação de concessões por sessão humana e a leitura delegada de agentes e pedidos, além do primeiro pedido, reenvio e reabertura pelo Client com tentativa única. As rotas ficam desligadas por padrão.
+
 - A especificação REST também está disponível em `GET /openapi.json`, com o mesmo conteúdo e ETag de `GET /docs.json` quando o Swagger está habilitado.
+
+### Gestão do MCP
+
+- O catálogo permite selecionar a visão pessoal ou global. O servidor consulta o papel atual da conta antes de conceder acesso administrativo. Bloqueio e reativação invalidam as credenciais de acesso anteriores.
+- As caixas Client e User exibem revisão e rodada do pedido. A aprovação e a recusa pelo proprietário ou pelo link de e-mail aceitam uma tentativa vinculada à revisão. O servidor recusa tentativas repetidas e rodadas divergentes.
+- O banco mantém revisões de autoridade, tentativas, notificações e concessões de gestão. Uma prova ativa identifica apenas uma concessão.
+- O envio de links de cadastro e recuperação aceita uma origem MCP configurada. As suítes de gestão exercitam os módulos em isolamento. A integração com as telas e ferramentas e o aceite operacional continuam pendentes.
 
 ### Added — Recuperação de instalação
 

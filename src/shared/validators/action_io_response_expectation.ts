@@ -4,6 +4,7 @@ import { isRecord } from "../utils/rpc_types";
 export interface ActionIoResponseExpectation {
   readonly faithfulIo?: boolean;
   readonly actionId?: string;
+  readonly definitionHash?: string;
   readonly executionId?: string;
   readonly messageId?: string;
   readonly sequence?: number;
@@ -28,7 +29,13 @@ export const captureActionIoExpectation = (command: unknown): ActionIoResponseEx
         : undefined;
   return {
     ...(Object.hasOwn(p, "io") ? { faithfulIo: true } : {}),
-    ...(Object.hasOwn(p, "io") && typeof p.action_id === "string" ? { actionId: p.action_id } : {}),
+    ...(typeof p.expected_definition_hash === "string"
+      ? { definitionHash: "sha256:" + p.expected_definition_hash }
+      : {}),
+    ...((Object.hasOwn(p, "io") || typeof p.expected_definition_hash === "string") &&
+    typeof p.action_id === "string"
+      ? { actionId: p.action_id }
+      : {}),
     ...(inputBytes !== undefined ? { inputBytes } : {}),
     ...(typeof p.execution_id === "string" ? { executionId: p.execution_id } : {}),
     ...(typeof p.message_id === "string" ? { messageId: p.message_id } : {}),
@@ -42,6 +49,11 @@ export const matchesActionIoExpectation = (
   expected: ActionIoResponseExpectation,
 ): boolean => {
   if (!isRecord(result)) return false;
+  if (
+    expected.definitionHash !== undefined &&
+    result.definition_snapshot_hash !== expected.definitionHash
+  )
+    return false;
   if (expected.actionId !== undefined && result.action_id !== expected.actionId) return false;
   if (expected.executionId !== undefined && result.execution_id !== expected.executionId)
     return false;

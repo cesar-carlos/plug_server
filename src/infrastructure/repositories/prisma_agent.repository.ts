@@ -221,6 +221,20 @@ export class PrismaAgentRepository implements IAgentRepository, IAgentCatalogQue
     this.onCatalogChanged?.();
   }
 
+  async deactivateCurrent(agent: Agent, updatedAt: Date): Promise<boolean> {
+    const result = await prismaClient.agent.updateMany({
+      where: {
+        agentId: agent.agentId,
+        status: "active",
+        updatedAt,
+        profileVersion: agent.profileVersion,
+      },
+      data: { status: "inactive" },
+    });
+    if (result.count !== 1) return false;
+    this.onCatalogChanged?.();
+    return true;
+  }
   async update(agent: Agent): Promise<void> {
     await prismaClient.agent.update({
       where: { agentId: agent.agentId },

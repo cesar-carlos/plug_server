@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { enqueuePwaDeliveries } from "./enqueue_pwa_deliveries";
 import type {
   ClientAgentAccessApproveTxnInput,
@@ -8,12 +10,70 @@ import type {
 import { prismaClient } from "../database/prisma/client";
 import { runPrismaTransactionWithRetry } from "./prisma_transaction_retry";
 
+const pendingRoundWhere = (
+  requestId: string,
+  guard: { readonly expectedRevision?: number; readonly roundId?: string },
+): {
+  readonly id: string;
+  readonly status: "pending";
+  readonly revision?: number;
+  readonly roundId?: string;
+} => ({
+  id: requestId,
+  status: "pending",
+  ...(guard.expectedRevision !== undefined ? { revision: guard.expectedRevision } : {}),
+  ...(guard.roundId !== undefined ? { roundId: guard.roundId } : {}),
+});
+
+const writeDecisionIntent = async (
+  tx: {
+    managementNotificationIntent: {
+      upsert: (args: {
+        where: { transitionKey: string };
+        create: {
+          id: string;
+          transitionKey: string;
+          requestId: string;
+          roundId: string | null;
+          fromStatus: string | null;
+          toStatus: string;
+          createdAt: Date;
+        };
+        update: Record<string, never>;
+      }) => Promise<unknown>;
+    };
+  },
+  input: {
+    readonly requestId: string;
+    readonly roundId?: string;
+    readonly transitionKey?: string;
+    readonly toStatus: string;
+  },
+): Promise<void> => {
+  if (input.transitionKey === undefined) {
+    return;
+  }
+  await tx.managementNotificationIntent.upsert({
+    where: { transitionKey: input.transitionKey },
+    create: {
+      id: randomUUID(),
+      transitionKey: input.transitionKey,
+      requestId: input.requestId,
+      roundId: input.roundId ?? null,
+      fromStatus: "pending",
+      toStatus: input.toStatus,
+      createdAt: new Date(),
+    },
+    update: {},
+  });
+};
+
 export class PrismaClientAgentAccessApprovalTxn implements IClientAgentAccessApprovalTxn {
   async approvePendingAndGrantAccess(input: ClientAgentAccessApproveTxnInput): Promise<boolean> {
     return runPrismaTransactionWithRetry("client_agent_access_approve", () =>
       prismaClient.$transaction(async (tx) => {
         const updated = await tx.clientAgentAccessRequest.updateMany({
-          where: { id: input.requestId, status: "pending" },
+          where: pendingRoundWhere(input.requestId, input),
           data: {
             status: "approved",
             decidedAt: input.approvedAt,
@@ -45,11 +105,24 @@ export class PrismaClientAgentAccessApprovalTxn implements IClientAgentAccessApp
           await tx.clientAgentAccessApprovalToken.deleteMany({
             where: { id: input.consumeTokenId },
           });
+        } else if (input.roundId !== undefined) {
+          await tx.clientAgentAccessApprovalToken.deleteMany({
+            where: { requestId: input.requestId, roundId: input.roundId },
+          });
         } else {
           await tx.clientAgentAccessApprovalToken.deleteMany({
             where: { requestId: input.requestId },
           });
         }
+
+        await writeDecisionIntent(tx, {
+          requestId: input.requestId,
+          toStatus: "approved",
+          ...(input.roundId !== undefined ? { roundId: input.roundId } : {}),
+          ...(input.notificationTransitionKey !== undefined
+            ? { transitionKey: input.notificationTransitionKey }
+            : {}),
+        });
 
         if (input.pushEventId) {
           await enqueuePwaDeliveries(tx, input.clientId, {
@@ -68,10 +141,25 @@ export class PrismaClientAgentAccessApprovalTxn implements IClientAgentAccessApp
         const removed = await tx.clientAgentAccess.deleteMany({
           where: { clientId: input.clientId, agentId: input.agentId },
         });
+        const requestFilter = {
+          clientId: input.clientId,
+          agentId: input.agentId,
+          status: "approved" as const,
+          ...(input.expectedRevision !== undefined ? { revision: input.expectedRevision } : {}),
+          ...(input.roundId !== undefined ? { roundId: input.roundId } : {}),
+        };
         await tx.clientAgentAccessRequest.updateMany({
-          where: { clientId: input.clientId, agentId: input.agentId, status: "approved" },
+          where: requestFilter,
           data: { status: "revoked", decisionReason: input.reason, decidedAt: new Date() },
         });
+        if (input.notificationTransitionKey !== undefined && input.requestId !== undefined) {
+          await writeDecisionIntent(tx, {
+            requestId: input.requestId,
+            toStatus: "revoked",
+            transitionKey: input.notificationTransitionKey,
+            ...(input.roundId !== undefined ? { roundId: input.roundId } : {}),
+          });
+        }
         if (removed.count > 0 && input.pushEventId) {
           await enqueuePwaDeliveries(tx, input.clientId, {
             type: "access-revoked",
@@ -87,7 +175,7 @@ export class PrismaClientAgentAccessApprovalTxn implements IClientAgentAccessApp
     return runPrismaTransactionWithRetry("client_agent_access_reject", () =>
       prismaClient.$transaction(async (tx) => {
         const updated = await tx.clientAgentAccessRequest.updateMany({
-          where: { id: input.requestId, status: "pending" },
+          where: pendingRoundWhere(input.requestId, input),
           data: {
             status: "rejected",
             decidedAt: input.decidedAt,
@@ -102,11 +190,24 @@ export class PrismaClientAgentAccessApprovalTxn implements IClientAgentAccessApp
           await tx.clientAgentAccessApprovalToken.deleteMany({
             where: { id: input.consumeTokenId },
           });
+        } else if (input.roundId !== undefined) {
+          await tx.clientAgentAccessApprovalToken.deleteMany({
+            where: { requestId: input.requestId, roundId: input.roundId },
+          });
         } else {
           await tx.clientAgentAccessApprovalToken.deleteMany({
             where: { requestId: input.requestId },
           });
         }
+
+        await writeDecisionIntent(tx, {
+          requestId: input.requestId,
+          toStatus: "rejected",
+          ...(input.roundId !== undefined ? { roundId: input.roundId } : {}),
+          ...(input.notificationTransitionKey !== undefined
+            ? { transitionKey: input.notificationTransitionKey }
+            : {}),
+        });
 
         return true;
       }),

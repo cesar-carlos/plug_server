@@ -24,7 +24,12 @@ const buildIdentityKey = (userSub: string | undefined, socketId: string): string
 };
 
 const estimateSingleCommandCost = (command: BridgeSingleCommand): number => {
-  if (command.method === "sql.executeBatch") {
+  if (
+    (command.method === "sql.executeBatch" || command.method === "sql.bulkInsert") &&
+    "protectedOperation" in command.params
+  )
+    return command.params.steps.length;
+  if (command.method === "sql.executeBatch" && !("protectedOperation" in command.params)) {
     return Math.max(1, command.params.commands.length);
   }
   return 1;

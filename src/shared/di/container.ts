@@ -1,3 +1,6 @@
+import { ManagementSurfaceService } from "../../application/services/management_surface.service";
+import { InMemoryAccountStatusRevisionRepository } from "../../infrastructure/repositories/in_memory_account_status_revision.repository";
+import { PrismaAccountStatusRevisionRepository } from "../../infrastructure/repositories/prisma_account_status_revision.repository";
 import { PwaPushService } from "../../application/services/pwa_push.service";
 import { AgentInstallationService } from "../../application/services/agent_installation.service";
 import { PrismaAgentInstallationRepository } from "../../infrastructure/repositories/prisma_agent_installation.repository";
@@ -113,6 +116,25 @@ import { PrismaClientRegistrationDecisionTxn } from "../../infrastructure/persis
 import { PrismaClientRegistrationRegisterTxn } from "../../infrastructure/persistence/prisma_client_registration_register_txn";
 import { PrismaRegistrationDecisionTxn } from "../../infrastructure/persistence/prisma_registration_decision_txn";
 import { SequentialPendingClientAgentAccessWriter } from "../../infrastructure/persistence/sequential_pending_client_agent_access.writer";
+import { InMemoryManagementAttemptRepository } from "../../infrastructure/repositories/in_memory_management_attempt.repository";
+import { PrismaManagementAttemptRepository } from "../../infrastructure/repositories/prisma_management_attempt.repository";
+import {
+  InMemoryManagementGrantRepository,
+  InMemoryManagementNotificationIntentRepository,
+} from "../../infrastructure/repositories/in_memory_management_grant.repository";
+import {
+  PrismaManagementGrantRepository,
+  PrismaManagementNotificationIntentRepository,
+} from "../../infrastructure/repositories/prisma_management_grant.repository";
+import { RepositoryManagementPrincipalPort } from "../../infrastructure/repositories/repository_management_principal.port";
+import { ClientAgentAccessCycleService } from "../../application/services/client_agent_access_cycle.service";
+import { ManagementGrantService } from "../../application/services/management_grant.service";
+import type { IManagementAttemptRepository } from "../../domain/repositories/management_attempt.repository.interface";
+import type {
+  IManagementGrantRepository,
+  IManagementNotificationIntentRepository,
+} from "../../domain/repositories/management_grant.repository.interface";
+import type { IManagementPrincipalPort } from "../../domain/ports/management_principal.port";
 import { RestAgentBridgeService } from "../../application/services/rest_agent_bridge.service";
 import {
   agentsHubDiagnosticsAdapter,
@@ -183,10 +205,32 @@ const clientAgentAccessApprovalTokenRepository: IClientAgentAccessApprovalTokenR
     ? new InMemoryClientAgentAccessApprovalTokenRepository()
     : new PrismaClientAgentAccessApprovalTokenRepository();
 
+const managementAttemptRepository: IManagementAttemptRepository = shouldUseInMemoryPersistence
+  ? new InMemoryManagementAttemptRepository()
+  : new PrismaManagementAttemptRepository();
+const managementNotificationIntentRepository: IManagementNotificationIntentRepository =
+  shouldUseInMemoryPersistence
+    ? new InMemoryManagementNotificationIntentRepository()
+    : new PrismaManagementNotificationIntentRepository();
+const managementGrantRepository: IManagementGrantRepository = shouldUseInMemoryPersistence
+  ? new InMemoryManagementGrantRepository()
+  : new PrismaManagementGrantRepository();
+const managementPrincipalPort: IManagementPrincipalPort = new RepositoryManagementPrincipalPort(
+  userRepository,
+  clientRepository,
+);
+const managementGrantService = new ManagementGrantService(
+  managementGrantRepository,
+  managementPrincipalPort,
+  env.managementOrigins,
+);
+
 const pendingClientAgentAccessWriter: IPendingClientAgentAccessWriter = shouldUseInMemoryPersistence
   ? new SequentialPendingClientAgentAccessWriter(
       clientAgentAccessRequestRepository,
       clientAgentAccessApprovalTokenRepository,
+      managementAttemptRepository,
+      managementNotificationIntentRepository,
     )
   : new PrismaPendingClientAgentAccessWriter();
 
@@ -195,6 +239,7 @@ const clientAgentAccessApprovalTxn: IClientAgentAccessApprovalTxn = shouldUseInM
       clientAgentAccessRequestRepository as InMemoryClientAgentAccessRequestRepository,
       clientAgentAccessRepository as InMemoryClientAgentAccessRepository,
       clientAgentAccessApprovalTokenRepository as InMemoryClientAgentAccessApprovalTokenRepository,
+      managementNotificationIntentRepository,
     )
   : new PrismaClientAgentAccessApprovalTxn();
 
@@ -231,6 +276,7 @@ const emailSender = shouldUseNoopEmailSender
   : new NodemailerEmailSender({
       appName: env.appName,
       appBaseUrl: env.appBaseUrl,
+      mcpEmailReturnOrigin: env.mcpEmailReturnOrigin,
       adminEmail: env.adminEmail,
       smtpHost: env.smtpHost,
       smtpPort: env.smtpPort,
@@ -260,9 +306,13 @@ const loginUseCase = new LoginUseCase(userRepository, passwordHasher);
 const changePasswordUseCase = new ChangePasswordUseCase(userRepository, passwordHasher);
 const refreshTokenUseCase = new RefreshTokenUseCase(userRepository, refreshTokenRepository);
 const logoutUseCase = new LogoutUseCase(refreshTokenRepository);
+const revisionRepository = shouldUseInMemoryPersistence
+  ? new InMemoryAccountStatusRevisionRepository()
+  : new PrismaAccountStatusRevisionRepository();
 const adminSetUserStatusUseCase = new AdminSetUserStatusUseCase(
   userRepository,
   refreshTokenRepository,
+  revisionRepository,
 );
 const updateMyCelularUseCase = new UpdateMyCelularUseCase(userRepository);
 
@@ -270,6 +320,7 @@ const agentAccessService = new AgentAccessService(
   agentRepository,
   agentIdentityRepository,
   clientAgentAccessRepository,
+  userRepository,
 );
 const agentCatalogGeneration =
   env.socketIoRedisAdapterUrl.trim() === ""
@@ -344,6 +395,7 @@ const clientManagementService = new ClientManagementService(
   clientRefreshTokenRepository,
   clientRepository,
   clientAuthService,
+  revisionRepository,
 );
 const clientPasswordRecoveryService = new ClientPasswordRecoveryService(
   clientRepository,
@@ -406,6 +458,7 @@ const clientAgentAccessRequestService = new ClientAgentAccessRequestService(
   emailSender,
   pendingClientAgentAccessWriter,
   clientAgentLiveProfileDeps,
+  clientAgentAccessApprovalTxn,
 );
 
 const pwaConfig = readPwaConfig();
@@ -426,6 +479,12 @@ const clientAgentAccessDecisionService = new ClientAgentAccessDecisionService(
   clientAgentAccessApprovalTxn,
   clientAgentLiveProfileDeps,
   pwaConfig.enabled && !shouldUseInMemoryPersistence,
+);
+
+const clientAgentAccessCycleService = new ClientAgentAccessCycleService(
+  clientAgentAccessRequestService,
+  clientAgentAccessDecisionService,
+  managementAttemptRepository,
 );
 
 const clientAgentTokenService = new ClientAgentTokenService(clientAgentAccessRepository);
@@ -490,7 +549,20 @@ export const container = {
   clientAgentAccessQueryService,
   clientAgentAccessRequestService,
   clientAgentAccessDecisionService,
+  clientAgentAccessCycleService,
   clientAgentTokenService,
+  managementGrantService,
+  managementSurface: new ManagementSurfaceService(
+    managementGrantService,
+    managementGrantRepository,
+    agentRepository,
+    agentIdentityRepository,
+    clientAgentAccessRepository,
+    clientAgentAccessRequestRepository,
+    clientAgentAccessRequestService,
+    managementAttemptRepository,
+    userRepository,
+  ),
   healthReadinessService,
   isAgentConnectedToHub,
   restAgentBridgeService,

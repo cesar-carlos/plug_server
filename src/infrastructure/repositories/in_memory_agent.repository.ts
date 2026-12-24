@@ -88,6 +88,17 @@ export class InMemoryAgentRepository implements IAgentRepository {
     this.onCatalogChanged?.();
   }
 
+  async deactivateCurrent(agent: Agent, updatedAt: Date): Promise<boolean> {
+    const current = this.agentsById.get(agent.agentId);
+    if (
+      current?.status !== "active" ||
+      current.updatedAt.getTime() !== updatedAt.getTime() ||
+      current.profileVersion !== agent.profileVersion
+    )
+      return false;
+    await this.update(agent);
+    return true;
+  }
   async update(agent: Agent): Promise<void> {
     this.agentsById.set(agent.agentId, agent);
     this.onCatalogChanged?.();

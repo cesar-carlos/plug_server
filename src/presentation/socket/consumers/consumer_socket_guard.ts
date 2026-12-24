@@ -9,6 +9,7 @@ import {
   assertJwtUserAccountActive,
   type SocketAccountSnapshot,
 } from "../auth/ensure_socket_active_account";
+import { effectiveSocketAuthoritySnapshotTtlMs } from "../auth/socket_authority_snapshot";
 import { joinConsumerClientAgentRoom } from "../hub/consumer_identity_rooms";
 
 /**
@@ -20,6 +21,7 @@ export interface SocketAgentAccessSnapshot {
   readonly principalId: string;
   readonly principalType: AgentAccessPrincipal["type"];
   readonly credentialsVersion: number | undefined;
+  readonly authorityVersion: number | undefined;
   validatedAtMs: number;
 }
 
@@ -151,7 +153,7 @@ export const resolveConsumerAgentAccessPrincipal = (
 
   return user.principal_type === "client"
     ? { type: "client", id: user.sub }
-    : { type: "user", id: user.sub, ...(user.role !== undefined ? { role: user.role } : {}) };
+    : { type: "user", id: user.sub, ...(user.role === "admin" ? { role: "admin" } : {}) };
 };
 
 const buildAgentAccessSnapshot = (
@@ -163,6 +165,7 @@ const buildAgentAccessSnapshot = (
   principalId: principal.id,
   principalType: principal.type,
   credentialsVersion: user.credentials_version,
+  authorityVersion: user.authority_version,
   validatedAtMs: Date.now(),
 });
 
@@ -172,7 +175,7 @@ const tryGetCachedAgentAccess = (
   principal: AgentAccessPrincipal,
   socket: GuardSocket,
 ): AgentAccessPrincipal | null => {
-  const ttlMs = env.socketConsumerAgentAccessSnapshotTtlMs;
+  const ttlMs = effectiveSocketAuthoritySnapshotTtlMs(env.socketConsumerAgentAccessSnapshotTtlMs);
   if (ttlMs <= 0) {
     return null;
   }
@@ -185,7 +188,8 @@ const tryGetCachedAgentAccess = (
   const principalOk =
     snap.principalId === principal.id &&
     snap.principalType === principal.type &&
-    snap.credentialsVersion === user.credentials_version;
+    snap.credentialsVersion === user.credentials_version &&
+    snap.authorityVersion === user.authority_version;
   if (!principalOk || Date.now() - snap.validatedAtMs >= ttlMs) {
     return null;
   }
@@ -199,6 +203,8 @@ const recordAgentAccessSnapshot = (
   principal: AgentAccessPrincipal,
   socket: GuardSocket,
 ): void => {
+  // Indexes remain for same-process invalidation hooks. Authorization reuse is
+  // refused: effectiveSocketAuthoritySnapshotTtlMs is always 0 (V22).
   if (env.socketConsumerAgentAccessSnapshotTtlMs <= 0) {
     return;
   }

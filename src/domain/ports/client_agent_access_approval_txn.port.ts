@@ -2,28 +2,38 @@
  * Atomic client→agent access approval/rejection across request row, access grant,
  * and approval token rows (production uses a single DB transaction).
  */
-export interface ClientAgentAccessApproveTxnInput {
+export interface ClientAgentAccessRoundGuard {
+  /** CAS: refuse if the pending row moved to another round. */
+  readonly expectedRevision?: number;
+  readonly roundId?: string;
+}
+
+export interface ClientAgentAccessApproveTxnInput extends ClientAgentAccessRoundGuard {
   readonly requestId: string;
   readonly clientId: string;
   readonly agentId: string;
   readonly approvedAt: Date;
   readonly pushEventId?: string;
-  /** When set, removes this approval token row; otherwise removes tokens by `requestId`. */
+  /** When set, removes this approval token row; otherwise removes the current-round token. */
   readonly consumeTokenId?: string;
+  readonly notificationTransitionKey?: string;
 }
 
-export interface ClientAgentAccessRejectTxnInput {
+export interface ClientAgentAccessRejectTxnInput extends ClientAgentAccessRoundGuard {
   readonly requestId: string;
   readonly decidedAt: Date;
   readonly reason?: string;
   readonly consumeTokenId?: string;
+  readonly notificationTransitionKey?: string;
 }
 
-export interface ClientAgentAccessRevokeTxnInput {
+export interface ClientAgentAccessRevokeTxnInput extends ClientAgentAccessRoundGuard {
   readonly clientId: string;
   readonly agentId: string;
   readonly reason: string;
   readonly pushEventId?: string;
+  readonly requestId?: string;
+  readonly notificationTransitionKey?: string;
 }
 
 export interface IClientAgentAccessApprovalTxn {

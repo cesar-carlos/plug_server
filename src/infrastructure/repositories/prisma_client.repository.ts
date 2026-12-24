@@ -47,6 +47,7 @@ export class PrismaClientRepository implements IClientRepository, IManagedClient
         id: true,
         status: true,
         credentialsUpdatedAt: true,
+        authorityVersion: true,
       },
     });
 
@@ -58,6 +59,7 @@ export class PrismaClientRepository implements IClientRepository, IManagedClient
       id: row.id,
       status: row.status as ClientStatus,
       credentialsUpdatedAt: row.credentialsUpdatedAt,
+      authorityVersion: row.authorityVersion,
     };
   }
 
@@ -182,6 +184,8 @@ export class PrismaClientRepository implements IClientRepository, IManagedClient
           thumbnailUrl: client.thumbnailUrl ?? null,
           credentialsUpdatedAt: client.credentialsUpdatedAt,
           status: client.status as PrismaClientStatus,
+          authorityVersion: client.authorityVersion,
+          blockedFromStatus: client.blockedFromStatus ?? null,
           createdAt: client.createdAt,
           updatedAt: client.updatedAt,
         },
@@ -195,6 +199,8 @@ export class PrismaClientRepository implements IClientRepository, IManagedClient
           thumbnailUrl: client.thumbnailUrl ?? null,
           credentialsUpdatedAt: client.credentialsUpdatedAt,
           status: client.status as PrismaClientStatus,
+          authorityVersion: client.authorityVersion,
+          blockedFromStatus: client.blockedFromStatus ?? null,
           updatedAt: client.updatedAt,
         },
       });
@@ -224,8 +230,12 @@ export class PrismaClientRepository implements IClientRepository, IManagedClient
         : {}),
       credentialsUpdatedAt: client.credentialsUpdatedAt,
       status: client.status as ClientStatus,
+      authorityVersion: client.authorityVersion,
       createdAt: client.createdAt,
       updatedAt: client.updatedAt,
+      ...(client.blockedFromStatus != null
+        ? { blockedFromStatus: client.blockedFromStatus as ClientStatus }
+        : {}),
     });
   }
 }

@@ -8,6 +8,7 @@ export interface ClientActiveSnapshot {
   readonly id: string;
   readonly status: ClientStatus;
   readonly credentialsUpdatedAt: Date;
+  readonly authorityVersion: number;
 }
 
 export interface ManagedClientListFilter {

@@ -19,6 +19,7 @@ export class InMemoryUserRepository implements IUserRepository {
       status: user.status,
       credentialsUpdatedAt: user.credentialsUpdatedAt,
       role: user.role,
+      authorityVersion: user.authorityVersion,
     };
   }
 
@@ -53,6 +54,17 @@ export class InMemoryUserRepository implements IUserRepository {
     return null;
   }
 
+  async saveAuthorityChange(previous: User, next: User): Promise<boolean> {
+    const current = this.store.get(previous.id);
+    if (
+      current?.authorityVersion !== previous.authorityVersion ||
+      current.status !== previous.status ||
+      current.role !== previous.role
+    )
+      return false;
+    this.store.set(previous.id, next);
+    return true;
+  }
   async save(user: User): Promise<void> {
     this.store.set(user.id, user);
   }

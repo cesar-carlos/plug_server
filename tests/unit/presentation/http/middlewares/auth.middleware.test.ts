@@ -2,7 +2,10 @@ import type { NextFunction, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppError } from "../../../../../src/shared/errors/app_error";
-import { requireAuth } from "../../../../../src/presentation/http/middlewares/auth.middleware";
+import {
+  requireAuth,
+  requireRole,
+} from "../../../../../src/presentation/http/middlewares/auth.middleware";
 import { verifyAccessToken } from "../../../../../src/shared/utils/jwt";
 
 vi.mock("../../../../../src/shared/utils/jwt", () => ({
@@ -68,5 +71,74 @@ describe("requireAuth middleware", () => {
       sub: "user-id",
       tokenType: "access",
     });
+  });
+});
+
+describe("requireRole (H01 management channel)", () => {
+  it("rejects client tokens on the management channel", () => {
+    const next = vi.fn();
+    requireRole("admin")(
+      {} as Request,
+      {
+        locals: {
+          authUser: { sub: "client-1", principal_type: "client", role: "client" },
+        },
+      } as unknown as Response,
+      next as NextFunction,
+    );
+    const error = next.mock.calls[0]?.[0] as AppError;
+    expect(error.code).toBe("FORBIDDEN");
+  });
+
+  it("rejects installation tokens even when the JWT role is admin", () => {
+    const next = vi.fn();
+    requireRole("admin")(
+      {} as Request,
+      {
+        locals: {
+          authUser: {
+            sub: "admin-1",
+            principal_type: "user",
+            role: "admin",
+            agent_id: "agent-data",
+          },
+          activeAccountUserSnapshot: { role: "admin" },
+        },
+      } as unknown as Response,
+      next as NextFunction,
+    );
+    const error = next.mock.calls[0]?.[0] as AppError;
+    expect(error.code).toBe("FORBIDDEN");
+  });
+
+  it("uses the DB snapshot role, not a stale admin JWT claim", () => {
+    const next = vi.fn();
+    requireRole("admin")(
+      {} as Request,
+      {
+        locals: {
+          authUser: { sub: "u1", principal_type: "user", role: "admin" },
+          activeAccountUserSnapshot: { role: "user" },
+        },
+      } as unknown as Response,
+      next as NextFunction,
+    );
+    const error = next.mock.calls[0]?.[0] as AppError;
+    expect(error.code).toBe("FORBIDDEN");
+  });
+
+  it("allows when the current DB role matches", () => {
+    const next = vi.fn();
+    requireRole("admin")(
+      {} as Request,
+      {
+        locals: {
+          authUser: { sub: "u1", principal_type: "user", role: "user" },
+          activeAccountUserSnapshot: { role: "admin" },
+        },
+      } as unknown as Response,
+      next as NextFunction,
+    );
+    expect(next).toHaveBeenCalledWith();
   });
 });

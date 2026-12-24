@@ -88,6 +88,56 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
     });
   });
 
+  it("locks delegated requests against concurrent creation and grant revocation", async (ctx) => {
+    if (!databaseAvailable) return ctx.skip();
+    const owner = await createUser();
+    const client = await createClient(owner.id);
+    const { agentId } = await createAgent();
+    await prismaClient.agentIdentity.create({ data: { agentId, userId: owner.id } });
+    const grant = await prismaClient.managementGrant.create({
+      data: {
+        clientId: client.id,
+        principalType: "client",
+        profile: "client",
+        origin: "https://mcp.fixture.test",
+        issueAttemptId: randomUUID(),
+        issueContentHash: "a".repeat(64),
+        bindingRevision: 1,
+        credentialsAtIssue: client.credentialsUpdatedAt,
+        authorityVersionAtIssue: client.authorityVersion,
+        proofHash: randomUUID().replaceAll("-", "").repeat(2),
+        actions: ["primeiro_pedido_selecionados"],
+        agentIds: [agentId],
+        personaId: randomUUID(),
+        expiresAt: new Date(Date.now() + 60000),
+      },
+    });
+    const delegated = { grantId: grant.id, ownerId: owner.id, prior: null };
+    const request = ClientAgentAccessRequest.create({
+      clientId: client.id,
+      agentId,
+      retryCount: 0,
+    });
+    const token = {
+      id: generateOpaqueClientAccessToken(),
+      requestId: request.id,
+      roundId: request.roundId,
+      createdAt: new Date(),
+      expiresAt: grant.expiresAt,
+    };
+    const write = (): Promise<void> => writer.writePendingRequests([{ request, token, delegated }]);
+    const results = await Promise.allSettled([write(), write()]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    await prismaClient.managementGrant.update({
+      where: { id: grant.id },
+      data: { revokedAt: new Date() },
+    });
+    await expect(
+      writer.writePendingRequests([
+        { request, token, delegated: { ...delegated, prior: request } },
+      ]),
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
   it("writes request and token in a single transaction", async () => {
     if (!databaseAvailable) {
       return;
@@ -107,6 +157,7 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
     const token = {
       id: generateOpaqueClientAccessToken(),
       requestId: request.id,
+      roundId: request.roundId,
       expiresAt: new Date(Date.now() + 3600 * 1000),
       createdAt: new Date(),
     };
@@ -125,6 +176,36 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
     const savedToken = await tokenRepository.findById(token.id);
     expect(savedToken).not.toBeNull();
     expect(savedToken?.requestId).toBe(request.id);
+  });
+
+  it("preserves approval links from prior rounds when the request id is reused", async (ctx) => {
+    if (!databaseAvailable) return ctx.skip();
+    const owner = await createUser();
+    const client = await createClient(owner.id);
+    const agent = await createAgent();
+    const request = ClientAgentAccessRequest.create({
+      clientId: client.id,
+      agentId: agent.agentId,
+      retryCount: 0,
+    });
+    const token = {
+      id: generateOpaqueClientAccessToken(),
+      requestId: request.id,
+      roundId: request.roundId,
+      expiresAt: new Date(Date.now() + 60000),
+      createdAt: new Date(),
+    };
+    await writer.writePendingRequests([{ request, token }]);
+    const next = new ClientAgentAccessRequest({
+      ...request,
+      revision: request.revision + 1,
+      roundId: randomUUID(),
+      publicRef: randomUUID(),
+    });
+    const fresh = { ...token, id: generateOpaqueClientAccessToken(), roundId: next.roundId };
+    await writer.writePendingRequests([{ request: next, token: fresh }]);
+    expect((await tokenRepository.findById(token.id))?.roundId).toEqual(request.roundId);
+    expect((await tokenRepository.findById(fresh.id))?.roundId).toEqual(next.roundId);
   });
 
   it("persists retryCount correctly when non-zero", async () => {
@@ -146,6 +227,7 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
     const token = {
       id: generateOpaqueClientAccessToken(),
       requestId: request.id,
+      roundId: request.roundId,
       expiresAt: new Date(Date.now() + 3600 * 1000),
       createdAt: new Date(),
     };
@@ -177,6 +259,7 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
     const firstToken = {
       id: generateOpaqueClientAccessToken(),
       requestId: request.id,
+      roundId: request.roundId,
       expiresAt: new Date(Date.now() + 3600 * 1000),
       createdAt: new Date(),
     };
@@ -191,6 +274,7 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
     const secondToken = {
       id: generateOpaqueClientAccessToken(),
       requestId: request.id,
+      roundId: reopened.roundId,
       expiresAt: new Date(Date.now() + 7200 * 1000),
       createdAt: new Date(),
     };

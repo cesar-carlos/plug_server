@@ -43,6 +43,7 @@ import { conversationIdSchema } from "../../../shared/validators/schemas";
 import {
   AGENT_TIMEOUT_MS_LIMIT,
   bridgeSingleCommandSchema,
+  requiresSingleResponse,
   payloadFrameCompressionSchema,
 } from "../../../shared/validators/agent_command";
 import { decodePayloadFrameAsync } from "../../../shared/utils/payload_frame";
@@ -230,6 +231,17 @@ const validateBatchItems = (
     }
     seenIds.add(clientRequestId);
 
+    if (requiresSingleResponse(command)) {
+      return {
+        ok: false,
+        error: {
+          code: "BATCH_PROTECTED_ITEM_REJECTED",
+          message: "Protected requests must be sent individually.",
+          statusCode: 400,
+          details: { itemIndex: index },
+        },
+      };
+    }
     if (STREAMING_CAPABLE_METHODS.has(command.method)) {
       return {
         ok: false,

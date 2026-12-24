@@ -16,6 +16,11 @@ export class PrismaClientAgentAccessRequestRepository implements IClientAgentAcc
     return row ? this.toDomain(row) : null;
   }
 
+  async findByPublicRef(publicRef: string): Promise<ClientAgentAccessRequest | null> {
+    const row = await prismaClient.clientAgentAccessRequest.findUnique({ where: { publicRef } });
+    return row ? this.toDomain(row) : null;
+  }
+
   async findByClientAndAgent(
     clientId: string,
     agentId: string,
@@ -200,6 +205,9 @@ export class PrismaClientAgentAccessRequestRepository implements IClientAgentAcc
         ...(request.decidedAt ? { decidedAt: request.decidedAt } : {}),
         ...(request.decisionReason ? { decisionReason: request.decisionReason } : {}),
         retryCount: request.retryCount,
+        revision: request.revision,
+        roundId: request.roundId,
+        publicRef: request.publicRef,
         createdAt: request.createdAt,
         updatedAt: request.updatedAt,
       },
@@ -209,6 +217,9 @@ export class PrismaClientAgentAccessRequestRepository implements IClientAgentAcc
         decidedAt: request.decidedAt ?? null,
         decisionReason: request.decisionReason ?? null,
         retryCount: request.retryCount,
+        revision: request.revision,
+        roundId: request.roundId,
+        publicRef: request.publicRef,
         updatedAt: request.updatedAt,
       },
     });
@@ -239,6 +250,9 @@ export class PrismaClientAgentAccessRequestRepository implements IClientAgentAcc
       ...(row.decidedAt ? { decidedAt: row.decidedAt } : {}),
       ...(row.decisionReason ? { decisionReason: row.decisionReason } : {}),
       retryCount: row.retryCount,
+      revision: row.revision,
+      roundId: row.roundId,
+      publicRef: row.publicRef,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     });

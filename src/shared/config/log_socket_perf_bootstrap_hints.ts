@@ -12,9 +12,9 @@ export type SocketPerfBootstrapEnvSlice = {
 };
 
 /**
- * Production boot hints for Socket transport CPU settings and optional auth
- * snapshot TTLs. Defaults in `env.ts` are already production-friendly; this
- * warns when operators override them into costly combinations.
+ * Production boot hints for Socket transport CPU settings. Warns when
+ * authority-authorizing socket snapshot TTLs are set above 0: those values
+ * are ignored because invalidation is in-process.
  */
 export const logSocketPerfBootstrapHints = (
   slice: SocketPerfBootstrapEnvSlice = {
@@ -31,6 +31,20 @@ export const logSocketPerfBootstrapHints = (
     logger.info("socket_relay_sticky_sessions_required", {
       message:
         "Relay conversations, pending requests, streams and idempotency remain process-local. Sticky sessions (or equivalent affinity) are required when SOCKET_IO_REDIS_ADAPTER_URL is set.",
+    });
+  }
+
+  if (
+    slice.socketAuthAccountSnapshotTtlMs > 0 ||
+    slice.socketConsumerAgentAccessSnapshotTtlMs > 0
+  ) {
+    logger.warn("socket_auth_snapshot_ttl_ignored_for_authority", {
+      socketAuthAccountSnapshotTtlMs: slice.socketAuthAccountSnapshotTtlMs,
+      socketConsumerAgentAccessSnapshotTtlMs: slice.socketConsumerAgentAccessSnapshotTtlMs,
+      message:
+        "SOCKET_AUTH_ACCOUNT_SNAPSHOT_TTL_MS and SOCKET_CONSUMER_AGENT_ACCESS_SNAPSHOT_TTL_MS do not skip account or agent-access revalidation. Keep both at 0.",
+      remediation:
+        "Block and role-loss bump authority_version without rotating credentials; invalidation is in-process. Keep both at 0 so another replica cannot keep a revoked grant.",
     });
   }
 
@@ -58,18 +72,6 @@ export const logSocketPerfBootstrapHints = (
       payloadFrameGzipLevel: slice.payloadFrameGzipLevel,
       remediation:
         "Set PAYLOAD_FRAME_GZIP_LEVEL=1..3 (production default when unset is 3) to reduce zlib CPU on high-throughput hubs.",
-    });
-  }
-
-  if (
-    slice.socketAuthAccountSnapshotTtlMs === 0 &&
-    slice.socketConsumerAgentAccessSnapshotTtlMs === 0
-  ) {
-    logger.info("socket_auth_snapshot_ttls_disabled_in_production", {
-      message:
-        "SOCKET_AUTH_ACCOUNT_SNAPSHOT_TTL_MS and SOCKET_CONSUMER_AGENT_ACCESS_SNAPSHOT_TTL_MS are 0 (DB check on every sensitive consumer event).",
-      remediation:
-        "Opt-in short TTLs (e.g. 15000–30000 for account, 15000 for agent access) reduce DB load; block/revoke may lag up to the TTL unless invalidation hooks fire. See docs/performance/performance_hub_agent.md.",
     });
   }
 };

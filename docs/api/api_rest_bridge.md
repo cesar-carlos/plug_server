@@ -4,13 +4,14 @@ O hub valida o pedido HTTP, encaminha o comando JSON-RPC ao agente conectado
 em `/agents` e devolve um único JSON. Para receber partes do resultado em
 tempo real, use o [relay Socket.IO](../socket/socket_relay_protocol.md).
 
-| Tarefa | Seções |
-| --- | --- |
-| Enviar o primeiro comando | [Autenticação](#autenticacao), [corpo do pedido](#request-body) e [exemplos](#exemplos-de-request) |
-| Interpretar o retorno | [Resposta HTTP](#response-http) e [erros RPC](#catalogo-de-erros-rpc) |
-| Consultar ações e interagir com processos | [Catálogo](#agentactionlistavailable) e [fluxo de I/O fiel](#fluxo-rest-completo-de-io-fiel) |
-| Reconciliar uma operação SQL | [Operações persona-v2](#persona-v2-sql-operation-contract-in-progress) |
-| Atualizar a integração MCP | [Contrato versionado](#contrato-versionado-do-plug_mcp) |
+| Tarefa                                    | Seções                                                                                                  |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Enviar o primeiro comando                 | [Autenticação](#autenticacao), [corpo do pedido](#request-body) e [exemplos](#exemplos-de-request)      |
+| Interpretar o retorno                     | [Resposta HTTP](#response-http) e [erros RPC](#catalogo-de-erros-rpc)                                   |
+| Consultar ações e interagir com processos | [Catálogo](#agentactionlistavailable) e [fluxo de I/O fiel](#fluxo-rest-completo-de-io-fiel)            |
+| Reconciliar uma operação SQL              | [Operações persona-v2](#persona-v2-sql-operation-contract-in-progress)                                  |
+| Atualizar a integração MCP                | [Execução](#contrato-versionado-do-plug_mcp) e [gestão](management_mcp.md)                              |
+| Localizar implementação e testes          | [REST e Socket.IO](../implementacoes.md#rest-e-socketio) e [SQL](../implementacoes.md#sql-e-persona-v2) |
 
 ## Fluxo REST completo de I/O fiel
 
@@ -37,10 +38,10 @@ Na resposta HTTP 200, obtenha `accessToken`; `token` é seu alias legado.
 O login também emite `refreshToken` e cookie HttpOnly `client_refresh_token`.
 Não registre senha, tokens ou payloads em logs.
 
-| Credencial | Onde enviar | Responsabilidade |
-| --- | --- | --- |
-| `accessToken` do login | `Authorization: Bearer <accessToken>` | Autenticação e acesso ao hub |
-| Credencial local do agente | `command.params.client_token` | Identidade Client, vínculo ao agente, scopes e allowlist da ação |
+| Credencial                 | Onde enviar                           | Responsabilidade                                                 |
+| -------------------------- | ------------------------------------- | ---------------------------------------------------------------- |
+| `accessToken` do login     | `Authorization: Bearer <accessToken>` | Autenticação e acesso ao hub                                     |
+| Credencial local do agente | `command.params.client_token`         | Identidade Client, vínculo ao agente, scopes e allowlist da ação |
 
 O login do hub não cria a credencial local. Ela deve ser provisionada no agente
 e autorizar I/O fiel e a operação desejada. Não use o JWT do hub como substituto.
@@ -61,7 +62,27 @@ nem apenas o JSON-RPC diretamente à rota HTTP. Este exemplo usa uma chave de
 idempotência já persistida pelo cliente para esta intenção de execução.
 
 ```json
-{"agentId":"agente-exemplo","timeoutMs":30000,"command":{"jsonrpc":"2.0","id":"io-run-1","method":"agent.action.run","params":{"client_token":"CREDENCIAL_LOCAL_DO_AGENTE","action_id":"acao-exemplo","trigger_id":"gatilho-remoto","idempotency_key":"intencao-io-001","io":{"version":1,"mode":"faithful","initial_input_base64":"b2kK","close_input":false}}}}
+{
+  "agentId": "agente-exemplo",
+  "timeoutMs": 30000,
+  "command": {
+    "jsonrpc": "2.0",
+    "id": "io-run-1",
+    "method": "agent.action.run",
+    "params": {
+      "client_token": "CREDENCIAL_LOCAL_DO_AGENTE",
+      "action_id": "acao-exemplo",
+      "trigger_id": "gatilho-remoto",
+      "idempotency_key": "intencao-io-001",
+      "io": {
+        "version": 1,
+        "mode": "faithful",
+        "initial_input_base64": "b2kK",
+        "close_input": false
+      }
+    }
+  }
+}
 ```
 
 `b2kK` representa exatamente `oi\n`; a ponte não acrescenta newline. Ausência
@@ -84,20 +105,69 @@ abertura. Aguarde a sessão ficar pronta. Serialize os envios e persista
 message ID, sequência e bytes pretendidos antes de enviá-los.
 
 ```json
-{"agentId":"agente-exemplo","timeoutMs":30000,"command":{"jsonrpc":"2.0","id":"io-send-1","method":"agent.action.sendInput","params":{"client_token":"CREDENCIAL_LOCAL_DO_AGENTE","execution_id":"exec-exemplo","message_id":"mensagem-001","sequence":1,"data_base64":"AP+A"}}}
+{
+  "agentId": "agente-exemplo",
+  "timeoutMs": 30000,
+  "command": {
+    "jsonrpc": "2.0",
+    "id": "io-send-1",
+    "method": "agent.action.sendInput",
+    "params": {
+      "client_token": "CREDENCIAL_LOCAL_DO_AGENTE",
+      "execution_id": "exec-exemplo",
+      "message_id": "mensagem-001",
+      "sequence": 1,
+      "data_base64": "AP+A"
+    }
+  }
+}
 ```
 
 `AP+A` representa os bytes `00 ff 80`. Exemplo completo do envelope de admissão
 (requestId ilustrativo; metadados adicionais podem ser retornados):
 
 ```json
-{"mode":"bridge","agentId":"agente-exemplo","requestId":"hub-send-1","response":{"type":"single","success":true,"item":{"id":"io-send-1","success":true,"result":{"execution_id":"exec-exemplo","message_id":"mensagem-001","sequence":1,"state":"accepted","confirmed_bytes":0,"next_input_sequence":2,"stdin_state":"open"}}}}
+{
+  "mode": "bridge",
+  "agentId": "agente-exemplo",
+  "requestId": "hub-send-1",
+  "response": {
+    "type": "single",
+    "success": true,
+    "item": {
+      "id": "io-send-1",
+      "success": true,
+      "result": {
+        "execution_id": "exec-exemplo",
+        "message_id": "mensagem-001",
+        "sequence": 1,
+        "state": "accepted",
+        "confirmed_bytes": 0,
+        "next_input_sequence": 2,
+        "stdin_state": "open"
+      }
+    }
+  }
+}
 ```
 
 `accepted` é admissão durável, não escrita. Consulte sem repetir o envio:
 
 ```json
-{"agentId":"agente-exemplo","timeoutMs":30000,"command":{"jsonrpc":"2.0","id":"io-status-1","method":"agent.action.getInputStatus","params":{"client_token":"CREDENCIAL_LOCAL_DO_AGENTE","execution_id":"exec-exemplo","message_id":"mensagem-001"}}}
+{
+  "agentId": "agente-exemplo",
+  "timeoutMs": 30000,
+  "command": {
+    "jsonrpc": "2.0",
+    "id": "io-status-1",
+    "method": "agent.action.getInputStatus",
+    "params": {
+      "client_token": "CREDENCIAL_LOCAL_DO_AGENTE",
+      "execution_id": "exec-exemplo",
+      "message_id": "mensagem-001"
+    }
+  }
+}
 ```
 
 O resultado tem o mesmo formato de recibo. `written` com `confirmed_bytes=3`
@@ -109,7 +179,21 @@ Feche stdin quando o protocolo do programa exigir EOF, usando a sequência
 seguinte efetivamente retornada pelo agente:
 
 ```json
-{"agentId":"agente-exemplo","timeoutMs":30000,"command":{"jsonrpc":"2.0","id":"io-close-1","method":"agent.action.closeInput","params":{"client_token":"CREDENCIAL_LOCAL_DO_AGENTE","execution_id":"exec-exemplo","message_id":"fechamento-001","sequence":2}}}
+{
+  "agentId": "agente-exemplo",
+  "timeoutMs": 30000,
+  "command": {
+    "jsonrpc": "2.0",
+    "id": "io-close-1",
+    "method": "agent.action.closeInput",
+    "params": {
+      "client_token": "CREDENCIAL_LOCAL_DO_AGENTE",
+      "execution_id": "exec-exemplo",
+      "message_id": "fechamento-001",
+      "sequence": 2
+    }
+  }
+}
 ```
 
 `closing` aguarda as escritas anteriores e impede novas entradas; `closed` é
@@ -122,11 +206,60 @@ O cursor inicial é zero; long polling espera até 20 segundos dentro do orçame
 total de 30 segundos, reservando tempo para autorização e resposta.
 
 ```json
-{"agentId":"agente-exemplo","timeoutMs":30000,"command":{"jsonrpc":"2.0","id":"io-read-1","method":"agent.action.readIo","params":{"client_token":"CREDENCIAL_LOCAL_DO_AGENTE","execution_id":"exec-exemplo","after_sequence":0,"max_bytes":262144,"wait_ms":20000}}}
+{
+  "agentId": "agente-exemplo",
+  "timeoutMs": 30000,
+  "command": {
+    "jsonrpc": "2.0",
+    "id": "io-read-1",
+    "method": "agent.action.readIo",
+    "params": {
+      "client_token": "CREDENCIAL_LOCAL_DO_AGENTE",
+      "execution_id": "exec-exemplo",
+      "after_sequence": 0,
+      "max_bytes": 262144,
+      "wait_ms": 20000
+    }
+  }
+}
 ```
 
 ```json
-{"mode":"bridge","agentId":"agente-exemplo","requestId":"hub-read-1","response":{"type":"single","success":true,"item":{"id":"io-read-1","success":true,"result":{"execution_id":"exec-exemplo","events":[{"sequence":1,"type":"output","stream":"stdout","offset":0,"data_base64":"AP+A"},{"sequence":2,"type":"output","stream":"stderr","offset":0,"data_base64":"YXZpc28K"}],"next_sequence":2,"terminal":false,"output_complete":false}}}}
+{
+  "mode": "bridge",
+  "agentId": "agente-exemplo",
+  "requestId": "hub-read-1",
+  "response": {
+    "type": "single",
+    "success": true,
+    "item": {
+      "id": "io-read-1",
+      "success": true,
+      "result": {
+        "execution_id": "exec-exemplo",
+        "events": [
+          {
+            "sequence": 1,
+            "type": "output",
+            "stream": "stdout",
+            "offset": 0,
+            "data_base64": "AP+A"
+          },
+          {
+            "sequence": 2,
+            "type": "output",
+            "stream": "stderr",
+            "offset": 0,
+            "data_base64": "YXZpc28K"
+          }
+        ],
+        "next_sequence": 2,
+        "terminal": false,
+        "output_complete": false
+      }
+    }
+  }
+}
 ```
 
 Decodifique cada `data_base64` em bytes e grave no stream indicado, respeitando
@@ -154,18 +287,34 @@ Uma falha HTTP do hub usa outro envelope. Exemplo de resposta HTTP 503 após
 possível dispatch; os metadados disponíveis dependem do ponto da falha:
 
 ```json
-{"success":false,"message":"Action outcome is unknown","code":"ACTION_OUTCOME_UNKNOWN","requestId":"hub-run-1","error":{"code":"ACTION_OUTCOME_UNKNOWN","message":"Action outcome is unknown","details":{"retryable":false,"outcome_unknown":true,"phase":"await_response","origin":"hub","recovery":"reconcile_execution"}}}
+{
+  "success": false,
+  "message": "Action outcome is unknown",
+  "code": "ACTION_OUTCOME_UNKNOWN",
+  "requestId": "hub-run-1",
+  "error": {
+    "code": "ACTION_OUTCOME_UNKNOWN",
+    "message": "Action outcome is unknown",
+    "details": {
+      "retryable": false,
+      "outcome_unknown": true,
+      "phase": "await_response",
+      "origin": "hub",
+      "recovery": "reconcile_execution"
+    }
+  }
+}
 ```
 
-| Situação | Ação do consumidor |
-| --- | --- |
-| HTTP 401 do hub | Renovar login; não reenviar mutação automaticamente |
-| Credencial/allowlist/aprovação recusada pelo agente | Corrigir autorização local; renovar JWT do hub não resolve essa credencial |
-| Capacidade ou fila cheia antes de admissão | Respeitar espera informada; confirmar não admissão antes de decidir novo envio |
-| Timeout, desconexão, resposta inválida após envio | Consultar execução/mensagem original; não presumir ausência de efeitos |
-| Entrega parcial ou `unknown` | Preservar bytes confirmados e reconciliar efeitos com o programa |
-| `OUTPUT_EXPIRED` | Informar expiração; não executar novamente para recriar saída |
-| Limite de saída, disco cheio ou captura incompleta | Preservar prefixo disponível e diagnóstico; verificar término e intervenção local |
+| Situação                                            | Ação do consumidor                                                                |
+| --------------------------------------------------- | --------------------------------------------------------------------------------- |
+| HTTP 401 do hub                                     | Renovar login; não reenviar mutação automaticamente                               |
+| Credencial/allowlist/aprovação recusada pelo agente | Corrigir autorização local; renovar JWT do hub não resolve essa credencial        |
+| Capacidade ou fila cheia antes de admissão          | Respeitar espera informada; confirmar não admissão antes de decidir novo envio    |
+| Timeout, desconexão, resposta inválida após envio   | Consultar execução/mensagem original; não presumir ausência de efeitos            |
+| Entrega parcial ou `unknown`                        | Preservar bytes confirmados e reconciliar efeitos com o programa                  |
+| `OUTPUT_EXPIRED`                                    | Informar expiração; não executar novamente para recriar saída                     |
+| Limite de saída, disco cheio ou captura incompleta  | Preservar prefixo disponível e diagnóstico; verificar término e intervenção local |
 
 O cliente de referência não faz retries. Ele preserva códigos e metadados seguros
 em `ActionIoClientError`; JSON/UTF-8 inválido gera `INVALID_HTTP_JSON`, e falhas
@@ -180,18 +329,53 @@ continue consultando os mesmos IDs. Permissões atuais continuam sendo verificad
 Se a resposta de `run` se perdeu, procure pela ação e chave originais:
 
 ```json
-{"agentId":"agente-exemplo","timeoutMs":30000,"command":{"jsonrpc":"2.0","id":"io-find-1","method":"agent.action.findExecution","params":{"client_token":"CREDENCIAL_LOCAL_DO_AGENTE","action_id":"acao-exemplo","idempotency_key":"intencao-io-001"}}}
+{
+  "agentId": "agente-exemplo",
+  "timeoutMs": 30000,
+  "command": {
+    "jsonrpc": "2.0",
+    "id": "io-find-1",
+    "method": "agent.action.findExecution",
+    "params": {
+      "client_token": "CREDENCIAL_LOCAL_DO_AGENTE",
+      "action_id": "acao-exemplo",
+      "idempotency_key": "intencao-io-001"
+    }
+  }
+}
 ```
 
 ```json
-{"mode":"bridge","agentId":"agente-exemplo","requestId":"hub-find-1","response":{"type":"single","success":true,"item":{"id":"io-find-1","success":true,"result":{"found":true,"execution_id":"exec-exemplo"}}}}
+{
+  "mode": "bridge",
+  "agentId": "agente-exemplo",
+  "requestId": "hub-find-1",
+  "response": {
+    "type": "single",
+    "success": true,
+    "item": {
+      "id": "io-find-1",
+      "success": true,
+      "result": { "found": true, "execution_id": "exec-exemplo" }
+    }
+  }
+}
 ```
 
 Se um envio perdeu a resposta, consulte `getInputStatus` com seu message ID.
 Para conferir o estado da execução recuperada:
 
 ```json
-{"agentId":"agente-exemplo","timeoutMs":30000,"command":{"jsonrpc":"2.0","id":"io-get-1","method":"agent.action.getExecution","params":{"client_token":"CREDENCIAL_LOCAL_DO_AGENTE","execution_id":"exec-exemplo"}}}
+{
+  "agentId": "agente-exemplo",
+  "timeoutMs": 30000,
+  "command": {
+    "jsonrpc": "2.0",
+    "id": "io-get-1",
+    "method": "agent.action.getExecution",
+    "params": { "client_token": "CREDENCIAL_LOCAL_DO_AGENTE", "execution_id": "exec-exemplo" }
+  }
+}
 ```
 
 Se uma leitura foi interrompida, repita `readIo` a partir do último cursor
@@ -252,8 +436,8 @@ Com `SWAGGER_ENABLED=true`, use `GET /docs/` para navegar pelas rotas.
 
 ### Contrato versionado do plug_mcp
 
-O [contrato REST 2.2.0](../../contracts/plug-mcp-rest-v2.json) inclui
-`agent.action.listAvailable` na união de comandos. A versão anterior
+O [contrato REST 2.3.0](../../contracts/plug-mcp-rest-v2.json) inclui
+`agent.action.listAvailable` e variantes protegidas de ações e lotes na união de comandos. A versão anterior
 [1.15.0](../../contracts/plug-mcp-rest-v1.json) permanece disponível.
 Os números 1.x nas seções de persona-v2 indicam quando cada extensão foi
 introduzida. O [perfil do agente](../../src/shared/constants/agent_transport_contract.ts)
@@ -289,7 +473,7 @@ Isto e independente da [matriz oficial de paridade do bridge](#matriz-oficial-de
 
 ### REST vs Socket no consumer (mesmo comando, canais diferentes)
 
-- **Dois canais** chegam ao mesmo fluxo interno (`executeAgentCommand` → dispatch para o agente): **HTTP** (`POST /api/v1/agents/commands`) ou **Socket** (`agents:command` no `/consumers`, ou relay `relay:rpc.request`).
+- HTTP (`POST /api/v1/agents/commands`) e `agents:command` compartilham `executeAgentCommand`. O relay usa `relay:rpc.request` e `dispatchRelayRpcToAgent` no contexto da conversa.
 - O cliente pode usar **apenas REST** (sem abrir Socket de consumer), **apenas Socket**, ou **misturar** (ex.: login e `GET /agents` por HTTP e comandos por Socket).
 - **Streaming**: no REST, o hub **nao** envia chunks progressivos ao cliente HTTP; quando o agente devolve `stream_id`, o servidor **materializa** o stream por dentro e responde com **um** JSON final. Para chunks em tempo real e `stream_pull`, usar o canal Socket (legado ou relay). Ver `docs/PROJECT_OVERVIEW.md` e `docs/performance/performance_hub_agent.md`.
 
@@ -316,28 +500,28 @@ O Socket **nao** duplica a API REST inteira. REST continua sendo o canal para
 bootstrap, auth, catalogo, CRUD/admin, health HTTP e metricas. A paridade abaixo
 vale apenas para o bridge de comandos (`POST /api/v1/agents/commands`).
 
-| Recurso do bridge                                                    | REST `POST /agents/commands`  | Socket `agents:command`        | Socket `relay:*`                                                                         |
-| -------------------------------------------------------------------- | ----------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------- |
-| `sql.execute`                                                        | Sim                           | Sim                            | Sim                                                                                      |
-| `sql.executeBatch`                                                   | Sim                           | Sim                            | Sim, apenas request unico que pode chamar o metodo; nao batch JSON-RPC no envelope relay |
-| `sql.bulkInsert`                                                     | Sim                           | Sim                            | Sim                                                                                      |
-| `sql.cancel`                                                         | Sim                           | Sim                            | Sim                                                                                      |
-| `rpc.discover`                                                       | Sim                           | Sim                            | Sim                                                                                      |
-| `agent.getHealth`                                                    | Sim                           | Sim                            | Sim                                                                                      |
-| `agent.getProfile`                                                   | Sim                           | Sim                            | Sim                                                                                      |
-| `agent.action.*` (run, validateRun, cancel, getExecution) | Sim | Sim | Sim |
-| [I/O fiel](#fluxo-rest-completo-de-io-fiel) | Com I/O v1 | Com I/O v1 | Com I/O v1 |
-| [Catálogo de ações](#agentactionlistavailable) | Com I/O e catálogo v1 | Com I/O e catálogo v1 | Com I/O e catálogo v1 |
-| `sql.describeSource` e `sql.describeSchema` | Com capacidade negociada | Com capacidade negociada | Com capacidade negociada |
-| [Operações SQL](#persona-v2-sql-operation-contract-in-progress) | Com `sqlOperations` v1 | Com `sqlOperations` v1 | Com `sqlOperations` v1 |
-| `client_token.getPolicy`                                             | Sim                           | Sim                            | Sim                                                                                      |
-| Batch JSON-RPC (`command: []`)                                       | Sim, ate 32 itens             | Sim, mesmo schema              | Nao no envelope unary; use `relay:rpc.request.batch` (gated)                             |
-| Notification (`id: null`)                                            | Sim                           | Sim                            | Nao, por desenho                                                                         |
-| `timeoutMs`                                                          | Sim                           | Sim                            | Usa timeout do relay por request                                                         |
-| `pagination` no body                                                 | Sim, para `sql.execute` unico | Sim, mesmo schema              | Nao no envelope relay; use params/options do comando                                     |
-| `payloadFrameCompression`                                            | Sim                           | Sim                            | Sim no envelope `relay:rpc.request`                                                      |
-| Streaming progressivo ao cliente                                     | Nao, REST materializa         | Sim, `agents:command_stream_*` | Sim, `relay:rpc.*`                                                                       |
-| Idempotencia forte por retry de cliente                              | Nao                           | Nao                            | Sim, via `client_request_id` por conversa                                                |
+| Recurso do bridge                                               | REST `POST /agents/commands`  | Socket `agents:command`        | Socket `relay:*`                                                                         |
+| --------------------------------------------------------------- | ----------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------- |
+| `sql.execute`                                                   | Sim                           | Sim                            | Sim                                                                                      |
+| `sql.executeBatch`                                              | Sim                           | Sim                            | Sim, apenas request unico que pode chamar o metodo; nao batch JSON-RPC no envelope relay |
+| `sql.bulkInsert`                                                | Sim                           | Sim                            | Sim                                                                                      |
+| `sql.cancel`                                                    | Sim                           | Sim                            | Sim                                                                                      |
+| `rpc.discover`                                                  | Sim                           | Sim                            | Sim                                                                                      |
+| `agent.getHealth`                                               | Sim                           | Sim                            | Sim                                                                                      |
+| `agent.getProfile`                                              | Sim                           | Sim                            | Sim                                                                                      |
+| `agent.action.*` (run, validateRun, cancel, getExecution)       | Sim                           | Sim                            | Sim                                                                                      |
+| [I/O fiel](#fluxo-rest-completo-de-io-fiel)                     | Com I/O v1                    | Com I/O v1                     | Com I/O v1                                                                               |
+| [Catálogo de ações](#agentactionlistavailable)                  | Com I/O e catálogo v1         | Com I/O e catálogo v1          | Com I/O e catálogo v1                                                                    |
+| `sql.describeSource` e `sql.describeSchema`                     | Com capacidade negociada      | Com capacidade negociada       | Com capacidade negociada                                                                 |
+| [Operações SQL](#persona-v2-sql-operation-contract-in-progress) | Com `sqlOperations` v1        | Com `sqlOperations` v1         | Com `sqlOperations` v1                                                                   |
+| `client_token.getPolicy`                                        | Sim                           | Sim                            | Sim                                                                                      |
+| Batch JSON-RPC (`command: []`)                                  | Sim, ate 32 itens             | Sim, mesmo schema              | Nao no envelope unary; use `relay:rpc.request.batch` (gated)                             |
+| Notification (`id: null`)                                       | Sim                           | Sim                            | Nao, por desenho                                                                         |
+| `timeoutMs`                                                     | Sim                           | Sim                            | Usa timeout do relay por request                                                         |
+| `pagination` no body                                            | Sim, para `sql.execute` unico | Sim, mesmo schema              | Nao no envelope relay; use params/options do comando                                     |
+| `payloadFrameCompression`                                       | Sim                           | Sim                            | Sim no envelope `relay:rpc.request`                                                      |
+| Streaming progressivo ao cliente                                | Nao, REST materializa         | Sim, `agents:command_stream_*` | Sim, `relay:rpc.*`                                                                       |
+| Idempotencia forte por retry de cliente                         | Nao                           | Nao                            | Sim, via `client_request_id` por conversa                                                |
 
 `relay:rpc.request` (unary) rejeita batch JSON-RPC e notification de forma
 intencional: cada request precisa ser correlacionavel. Para N requests no mesmo
@@ -380,10 +564,9 @@ e `docs/configuration.md`.
 
 ### Ownership automatica do agente
 
-- `POST /api/v1/auth/agent-login` autentica a sessao do agente, mas nao cria ownership sozinho
-- o ownership oficial do `Agent` nasce quando o agente conclui `agent:register`
-- o sync de cadastro via `agent.getProfile` segue o estado de prontidao do protocolo
-- `lastLoginUserId` e apenas atributo operacional e nao substitui `AgentIdentity`
+O login emite o token. O primeiro registro válido estabelece a
+[propriedade do agente](client_agent_business_rules.md#21-fluxo-de-ownership-automatica-do-agent).
+Para trocar de instalação, siga a [recuperação do ID original](../runbooks/agent_installation_recovery.md).
 
 ### Falhas de `agent:register` ate o ownership ser criado
 
@@ -395,18 +578,23 @@ O agente usa `reason` para decidir entre
 **reagendar** o registo (`transient_failure`, `rate_limited`) ou **forcar
 reconexao** (demais valores).
 
-| `reason`                | Codigo   | Causa tipica                                                                                                                                      |
-| ----------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid_payload`       | `-32009` | `PayloadFrame` nao decodifica (encoding, signature, tamanho)                                                                                      |
-| `invalid_request`       | `-32600` | Schema zod do `agent:register` falhou (capabilities incompleto, etc.)                                                                             |
-| `authentication_failed` | `-32001` | Token sem `agent_id` ou divergente do `agentId` enviado                                                                                           |
-| `unauthorized`          | `-32002` | `agentId` ja pertence a outro `User` (`AGENT_ALREADY_LINKED`) ou outro bloqueio de ownership                                                      |
-| `session_active`        | `-32014` | Ja existe outra sessao `agent:register` canonica para o mesmo `agentId` no processo (politica `reject_active`); ver `SOCKET_AGENT_SESSION_POLICY` |
-| `rate_limited`          | `-32013` | Rajada de `agent:register` por `(userId, agentId)` quando `SOCKET_AGENT_REGISTER_RATE_LIMIT_*` > 0                                                |
-| `transient_failure`     | `-32603` | Falha temporaria do hub que justifica retry                                                                                                       |
-| `internal_error`        | `-32603` | Erro inesperado nao categorizado                                                                                                                  |
+| `reason`                | Codigo   | Causa tipica                                                                                                               |
+| ----------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_payload`       | `-32009` | `PayloadFrame` nao decodifica (encoding, signature, tamanho)                                                               |
+| `invalid_request`       | `-32600` | Schema zod do `agent:register` falhou (capabilities incompleto, etc.)                                                      |
+| `authentication_failed` | `-32001` | Token sem `agent_id` ou divergente do `agentId` enviado                                                                    |
+| `unauthorized`          | `-32002` | `agentId` ja pertence a outro `User` (`AGENT_ALREADY_LINKED`) ou outro bloqueio de ownership                               |
+| `session_active`        | `-32014` | Sessão ativa no processo ou reserva de instalação ainda vigente. Confira a sessão anterior antes de tentar outro registro. |
+| `rate_limited`          | `-32013` | Rajada de `agent:register` por `(userId, agentId)` quando `SOCKET_AGENT_REGISTER_RATE_LIMIT_*` > 0                         |
+| `transient_failure`     | `-32603` | Falha temporaria do hub que justifica retry                                                                                |
+| `internal_error`        | `-32603` | Erro inesperado nao categorizado                                                                                           |
 
-Hub → agente quando outra conexao assume o mesmo agente (`SOCKET_AGENT_SESSION_POLICY=takeover_disconnect_previous`): antes de desligar o socket antigo, o hub pode emitir **`agent:session.superseded`** (JSON puro: `reason`, `message`, `policy`) e depois `disconnect` no socket substituido.
+A [política de sessão](../configuration.md#sessão-limites-de-registro-e-perfil)
+pode permitir a substituição de uma sessão de versão zero, com evento
+`agent:session.superseded` em JSON puro antes da desconexão na opção
+`takeover_disconnect_previous`. Uma instalação recuperada preserva sua reserva
+mesmo quando o socket anterior pertence a outra réplica. Confira o
+[prazo da reserva](../runbooks/agent_installation_recovery.md#antes-de-começar).
 
 Implementacao: `src/presentation/socket/hub/handshake/agent_register_error.ts`. Cada
 emissao e logada como `agent_register_error_emitted` com `socketId`, `code`,
@@ -443,11 +631,8 @@ Consumer (HTTP) <- plug_server (REST) <- plug_server (Socket bridge) <-
    ownership oficial do agente e confirmado no servidor.
 6. Bridge localiza o agente no registry, gera ou reutiliza `requestId`,
    empacota o comando em `PayloadFrame` e emite `rpc:request`.
-   Antes do primeiro dispatch, o hub aplica uma curta janela de estabilizacao
-   apos `agent:register` (`SOCKET_AGENT_PROTOCOL_READY_GRACE_MS`) e pode liberar
-   mais cedo ao receber `agent:heartbeat`; agentes que anunciam
-   `extensions.protocolReadyAck` podem liberar o dispatch de forma explicita com
-   `agent:ready`, reduzindo corrida com `protocol_not_ready` no `plug_agente`.
+   O envio exige [prontidão na sessão atual](../configuration.md#registro-e-prontidão-do-agente).
+   Com `protocolReadyAck`, aguarde `agent:ready`.
 7. Bridge aguarda `rpc:response` (timeout efetivo: veja `timeoutMs` abaixo).
 8. Se for `sql.execute` **unico** pelo REST e a resposta trouxer `stream_id`, o hub concede
    creditos de entrega como no relay: um `rpc:stream.pull` inicial com
@@ -737,8 +922,8 @@ para saber se uma acao concreta pode ser iniciada.
 
 | Metodo                      | Side effect | Params obrigatorios            | Notas                                                                                                                                                                                         |
 | --------------------------- | ----------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agent.action.run`          | sim         | `action_id`, `idempotency_key` | `trigger_id` opcional. Exige gatilho `remote` habilitado; no codigo revisado, o rate limit antecede a resolucao do gatilho. A resposta identifica a execucao, nao sua conclusao |
-| `agent.action.validateRun`  | nao         | `action_id`, `idempotency_key` | Preflight sem persistir execucao nem iniciar processo. O hub aceita `trigger_id` opcional; suporte do agente em alinhamento coordenado |
+| `agent.action.run`          | sim         | `action_id`, `idempotency_key` | `trigger_id` opcional. Exige gatilho `remote` habilitado; no codigo revisado, o rate limit antecede a resolucao do gatilho. A resposta identifica a execucao, nao sua conclusao               |
+| `agent.action.validateRun`  | nao         | `action_id`, `idempotency_key` | Preflight sem persistir execucao nem iniciar processo. O hub aceita `trigger_id` opcional; suporte do agente em alinhamento coordenado                                                        |
 | `agent.action.cancel`       | sim         | `execution_id`                 | No Windows, processo associado a Job Object e encerrado como arvore. Rate limit e auditoria usam `action_id` da execucao, nao `execution_id`                                                  |
 | `agent.action.getExecution` | nao         | `execution_id`                 | Leitura redigida. Paginacao UTF-8 de stdout/stderr via `stdout_offset`, `stderr_offset` e `max_output_bytes` (defeito 65536, teto 524288 por stream). Prefetch nao hidrata o output capturado |
 
@@ -821,6 +1006,24 @@ Nao requer token de autorizacao.
 
 Alem do metodo `sql.executeBatch` (batch semantico do agente), a rota tambem
 aceita **batch JSON-RPC nativo** no campo `command` (array de requests).
+
+Em um array que contém `sql.execute` com `expectedSource`, o Hub exige
+`batchSupport: true` e `sourceIdentity: 1` na sessão autenticada do agente.
+Para `expectedStructure` também exige `sourceSchema: 1` e, para constraints,
+`sourceConstraints: 1`. A ausência de um requisito impede o envio do envelope
+inteiro com `CAPABILITY_UNAVAILABLE`. Consultas com identidade verificada,
+isoladas ou em array, não são reenviadas após perda de ACK.
+Cada item deve apresentar a credencial,
+o banco e a identidade correspondentes. O perfil de consultas publicadas do
+MCP usa exclusivamente leituras autorizadas e IDs distintos. A resposta em
+`response.items` é correlacionada por ID. Os SELECTs podem executar em paralelo
+e não constituem snapshot simultâneo. A camada de transporte não interpreta
+o SQL nem concede autorização. O Hub mantém os limites negociados do agente.
+
+Os métodos semânticos `sql.executeBatch` e `sql.bulkInsert` não aceitam essas
+provas de identidade. A opção de transação e a chave de idempotência não garantem
+um comprovante durável. Não converter um pedido desses métodos em chamadas
+separadas nem reenviar diante de resultado incerto.
 
 Regras:
 
@@ -1528,7 +1731,7 @@ sem precisar parsear o envelope JSON-RPC. Implementacao:
 | `SOCKET_REST_AGENT_MAX_INFLIGHT`                | `32`        | Quantas requests simultaneas por `agentId` podem ficar em voo                                                                                                                                                                                                                                                                                            |
 | `SOCKET_REST_AGENT_MAX_QUEUE`                   | `64`        | Quantas requests adicionais por `agentId` podem esperar fila                                                                                                                                                                                                                                                                                             |
 | `SOCKET_REST_AGENT_QUEUE_WAIT_MS`               | `200`       | Tempo maximo de espera na fila por agente antes de rejeitar                                                                                                                                                                                                                                                                                              |
-| `SOCKET_AGENT_PROTOCOL_READY_GRACE_MS`          | `100`       | Fallback de estabilizacao apos `agent:register`; durante esse periodo o hub rejeita dispatch com `503`/`Retry-After`. `agent:heartbeat` libera antes e agentes com `extensions.protocolReadyAck` podem liberar explicitamente com `agent:ready`                                                                                                          |
+| `SOCKET_AGENT_PROTOCOL_READY_GRACE_MS`          | `100`       | Espera do [modo legado](../configuration.md#registro-e-prontidão-do-agente). Durante a espera, o hub pode retornar `503` com `Retry-After`.                                                                                                                                                                                                              |
 | `SOCKET_REST_STREAM_PULL_WINDOW_SIZE`           | `256`       | Janela base por pull no REST materializado; o hub pode reduzir/clamp pelo que o agente anunciar como recomendado/maximo em capabilities                                                                                                                                                                                                                  |
 | `SOCKET_REST_STREAM_PULL_MAX_WINDOW_SIZE`       | `256`       | Teto anunciado pelo hub em `agent:capabilities.extensions.maxStreamPullWindowSize` e aplicado como limite final de `rpc:stream.pull`; separa recomendacao e limite quando necessario                                                                                                                                                                     |
 | `SOCKET_REST_SQL_STREAM_MATERIALIZE_MAX_ROWS`   | `1000000`   | Teto de linhas agregadas (resposta inicial + chunks) na materialização REST; `0` desativa (não recomendado em produção)                                                                                                                                                                                                                                  |
@@ -1949,79 +2152,24 @@ precisar da variavel — util para depuracao local sem poluir producao.
 
 ### Relay e auditoria
 
-Os knobs de relay, fila outbound, idempotencia e auditoria Socket continuam
-documentados em `docs/performance/performance_hub_agent.md`, `docs/observability/observability.md` e
-`docs/configuration.md`, porque sao compartilhados entre REST, `agents:*` e
-`relay:*` e nao pertencem apenas a este endpoint.
-
----
+Consulte os [limites do transporte](../configuration.md#rest-bridge-e-auditoria-env)
+e a [recuperação da auditoria Socket](../observability/observability.md#recuperação-da-auditoria-socket).
 
 ## Roadmap tecnico
 
-Refatoracao incremental de **`rpc_bridge.ts`**: `rest_sql_stream_materialize.ts` (stream SQL REST),
-`rest_agent_dispatch_queue.ts` (fila/inflight por agente), `rest_pending_requests.ts` (pending JSON-RPC
-REST por correlation id), `relay_idempotency_store.ts` (idempotencia relay por conversa),
-`relay_stream_flow_state.ts` (buffer/creditos de stream relay), `relay_request_registry.ts` (rotas
-relay pendentes e indices), `bridge_relay_health_metrics.ts` (circuit, latencia, contadores, snapshot
-`/metrics`), `active_stream_registry.ts` (streams ativos agente↔cliente), `rpc_bridge_command_helpers.ts`
-(helpers puros `BridgeCommand`/JSON-RPC), `rpc_bridge_relay_stream.ts` (handlers de stream relay + timeout),
-`rpc_bridge_agent_inbound.ts` (respostas/chunks/complete/acks vindos do agente),
-`rpc_bridge_stream_pull.ts` / `rpc_bridge_dispatch_relay.ts` / `rpc_bridge_dispatch_command.ts` (stream pull, dispatch relay, dispatch REST/Socket).
-O que resta em `rpc_bridge.ts` e sobretudo **wiring** (namespaces, `emitToConsumer`, factories) e **`resetSocketBridgeState`** (delega stores a `rpc_bridge_lifecycle.ts`); pode
-seguir o mesmo padrao. Acompanhamento:
-[CHANGELOG.md](../../CHANGELOG.md)
-(secao _Roadmap tecnico_).
+A refatoração da ponte separou os fluxos de envio e de limpeza.
+[`rpc_bridge.ts`](../../src/presentation/socket/hub/relay/rpc_bridge.ts)
+compõe os manipuladores. Para investigar um comando, distinga o
+[despacho REST e agents:command](../../src/presentation/socket/hub/relay/rpc_bridge_dispatch_command.ts)
+do [despacho relay](../../src/presentation/socket/hub/relay/rpc_bridge_dispatch_relay.ts).
+A [limpeza das pendências](../../src/presentation/socket/hub/relay/rpc_bridge_lifecycle.ts)
+é compartilhada.
 
 ## Mapa de arquivos relevantes
 
-| Arquivo                                                                  | Papel                                                                                                                      |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `src/presentation/http/routes/agents.routes.ts`                          | Definicao da rota e Swagger                                                                                                |
-| `src/presentation/http/validators/agents.validator.ts`                   | Reexporta schemas de `shared/validators/agent_command`                                                                     |
-| `src/presentation/http/controllers/agents.controller.ts`                 | Controller: chama executeAgentCommand                                                                                      |
-| `src/presentation/http/serializers/agent_rpc_response.serializer.ts`     | Normalizacao da resposta do agente                                                                                         |
-| `src/presentation/socket/hub/relay/rpc_bridge.ts`                        | Bridge: emit rpc:request no namespace /agents                                                                              |
-| `src/presentation/socket/hub/relay/rest_sql_stream_materialize.ts`       | Creditos + estado do stream REST materializado (`sql.execute`)                                                             |
-| `src/presentation/socket/hub/relay/rest_agent_dispatch_queue.ts`         | Fila + inflight por `agentId` no bridge REST (`SOCKET_REST_AGENT_*`)                                                       |
-| `src/presentation/socket/hub/registries/rest_pending_requests.ts`        | Mapa correlation id -> `PendingRequest`, capacidade `SOCKET_REST_MAX_PENDING_REQUESTS`                                     |
-| `src/presentation/socket/hub/registries/relay_idempotency_store.ts`      | Idempotencia relay (`client_request_id` por conversa), TTL e timer de limpeza                                              |
-| `src/presentation/socket/hub/relay/relay_stream_flow_state.ts`           | Estado de backpressure do stream relay (creditos, fila de chunks, complete pendente)                                       |
-| `src/presentation/socket/hub/registries/relay_request_registry.ts`       | Registo de `RelayRequestRoute`, limites `SOCKET_RELAY_MAX_PENDING_*`, cleanup por conversa/socket                          |
-| `src/presentation/socket/hub/relay/bridge_relay_health_metrics.ts`       | Circuit por agente, latencia, `relayMetrics`, snapshot Prometheus (via `rpc_bridge.getRelayMetricsSnapshot`)               |
-| `src/presentation/socket/hub/registries/active_stream_registry.ts`       | Rotas `ActiveStreamRoute` (legacy + relay), limite `SOCKET_RELAY_MAX_ACTIVE_STREAMS` (gauge)                               |
-| `src/presentation/socket/hub/relay/rpc_bridge_command_helpers.ts`        | Helpers puros: ids de resposta/correlation, `withBridgeMeta`, `api_version`, `stream_id` em resultados                     |
-| `src/presentation/socket/hub/relay/rpc_bridge_relay_stream.ts`           | Stream relay: `createRelayStreamHandlers`, `emitRelayTimeoutResponse` (backpressure + idempotencia no timeout)             |
-| `src/presentation/socket/hub/relay/rpc_bridge_agent_inbound.ts`          | Handlers de entrada do agente: `createRpcBridgeAgentInboundHandlers` → `handleAgentRpc*` (reexportados em `rpc_bridge.ts`) |
-| `src/presentation/socket/hub/relay/rpc_bridge_stream_pull.ts`            | `createRequestAgentStreamPull` — pull de stream (legacy + creditos relay apos emit ao agente)                              |
-| `src/presentation/socket/hub/relay/rpc_bridge_dispatch_relay.ts`         | `createRpcBridgeRelayDispatch` — `dispatchRelayRpcToAgent`, `requestRelayStreamPull`                                       |
-| `src/presentation/socket/hub/relay/rpc_bridge_dispatch_command.ts`       | `createDispatchRpcCommandToAgent` — `dispatchRpcCommandToAgent` (HTTP + `agents:command`)                                  |
-| `src/presentation/socket/hub/relay/rpc_bridge_lifecycle.ts`              | Cleanup por socket/conversa, `resetRpcBridgeMutableStores` (reexport cleanup via `rpc_bridge.ts`)                          |
-| `src/application/agent_commands/merge_sql_stream_rpc_response.ts`        | Junta `rpc:response` inicial + chunks + `rpc:complete` em uma resposta JSON-RPC                                            |
-| `src/presentation/socket/hub/registries/agent_registry.ts`               | Registry de agentes conectados                                                                                             |
-| `src/presentation/socket/consumers/agents_command.handler.ts`            | Handler Socket para agents:command no /consumers                                                                           |
-| `src/presentation/socket/consumers/agents_stream_pull.handler.ts`        | Handler Socket para agents:stream_pull no /consumers                                                                       |
-| `src/presentation/socket/consumers/relay_conversation_start.handler.ts`  | Handler Socket relay:conversation.start                                                                                    |
-| `src/presentation/socket/consumers/relay_conversation_end.handler.ts`    | Handler Socket relay:conversation.end                                                                                      |
-| `src/presentation/socket/consumers/relay_rpc_request.handler.ts`         | Handler Socket relay:rpc.request                                                                                           |
-| `src/presentation/socket/consumers/relay_rpc_stream_pull.handler.ts`     | Handler Socket relay:rpc.stream.pull                                                                                       |
-| `src/presentation/socket/hub/registries/conversation_registry.ts`        | Registry de conversas relay por socket/agent                                                                               |
-| `src/presentation/socket/hub/rate_limits/consumer_relay_rate_limiter.ts` | Rate-limit por consumer para relay                                                                                         |
-| `src/application/agent_commands/execute_agent_command.ts`                | Caso de uso compartilhado HTTP + Socket                                                                                    |
-| `src/application/agent_commands/command_transformers.ts`                 | Paginacao, `preserve_sql`, `ensureJsonRpcIdsForBridge`                                                                     |
-| `src/application/services/socket_audit.service.ts`                       | Auditoria Socket (INSERT simples ou em lote), retencao, flush no shutdown                                                  |
-| `src/presentation/http/controllers/metrics.controller.ts`                | Endpoint `/metrics` (Prometheus text); cache + delegacao para `metrics_renderer.ts`                                        |
-| `src/presentation/http/controllers/metrics_renderer.ts`                  | `buildMetricsLines(snapshots)` — render puro de todas as metricas Prometheus                                               |
-| `src/shared/validators/agent_command.ts`                                 | Schemas transport-agnosticos                                                                                               |
-| `src/shared/utils/payload_frame.ts`                                      | Encode/decode PayloadFrame; preencode para batch ack                                                                       |
-| `src/shared/utils/percentile.ts`                                         | Percentil quickselect (metricas)                                                                                           |
-| `src/shared/utils/latency_ring_buffer.ts`                                | Buffer circular de amostras de latencia                                                                                    |
-| `src/shared/utils/rpc_types.ts`                                          | isRecord, toRequestId, toJsonRpcId                                                                                         |
-| `src/shared/constants/socket_events.ts`                                  | Nomes dos eventos e namespaces                                                                                             |
-| `src/socket.ts`                                                          | Factory `createSocketServer`: namespaces /agents e /consumers, sinks e timers                                              |
-| `src/socket_state.ts`                                                    | Tipos e estado por servidor; `agentsNamespace`/`consumersNamespace` live bindings                                          |
-| `src/socket_room_ops.ts`                                                 | Helpers de sala: contagem, desconexao, cleanup de conversas expiradas                                                      |
-| `src/socket_lifecycle.ts`                                                | `closeSocketServer`: drains, unregister bridge, reset de estado global                                                     |
-| `src/socket_metrics_snapshot.ts`                                         | `getSocketMetricsSnapshot()` para o controller `/metrics`                                                                  |
+Busque o método, evento ou sintoma no [índice de implementações](../implementacoes.md#rest-e-socketio).
+Ele aponta para o código e os testes por fluxo, inclusive [SQL](../implementacoes.md#sql-e-persona-v2)
+e [operação](../implementacoes.md#operação-e-desempenho).
 
 ## Persona-v2 SQL operation contract (in progress)
 
@@ -2047,6 +2195,13 @@ The MCP checkout holds the report and revision inventory at
 file. Its recorded local source hashes include test changes beyond the Git
 commits. Production acceptance remains governed by the
 [coordinated release manifest](../../contracts/persona-v2-release.json).
+
+### Proteções de ações e lotes na versão 2.3.0
+
+- F07 usa `expected_definition_hash` com os 64 dígitos hexadecimais minúsculos da definição em `agent.action.validateRun` e `agent.action.run`. A sessão autenticada precisa anunciar `extensions.actionDefinitionGuard: 1`. Na prévia o Hub exige `definition_guard_version: 1`. Nos dois retornos de sucesso verifica o `action_id` e o `definition_snapshot_hash` no formato `sha256:<hash>`. A aprovação humana e a autorização ficam com os responsáveis de origem. A extensão não habilita o catálogo. A versão 1 recusa a combinação com `io` interativo.
+- F08 aceita `sql.bulkInsert` e `sql.executeBatch` com `protectedOperation: 1`, `expectedSource` obrigatório e o plano completo de `sql.operation.execute`. A variante de inserção aceita apenas etapas `insert`. A variante de lote exige pelo menos uma escrita. O plano admite de uma a 32 etapas, respeita os limites negociados e preserva os comandos sem alterar SQL. `commands`, `rows`, opções de BCP e execução paralela pertencem aos formatos antigos e são recusados nessa variante.
+- O detalhe do agente pode apresentar `sqlOperations.protectedBatch: 1`. Antes do envio, o Hub exige a capacidade na sessão autenticada vigente, com `sourceIdentity: 1`, versão 1 de operações, journal durável, transação única e replay automático desabilitado. `expectedStructure` exige ainda as extensões estruturais correspondentes. O agente controla permissão, identidade na conexão executora, consumo único e transação.
+- Cada variante protegida exige uma chamada isolada com ID JSON-RPC explícito. São recusados notificações, arrays externos e agrupamentos de transporte. Troca de sessão ou perda da capacidade durante a preparação impede o envio. Não há reenvio por ACK perdido ou substituição pelo formato antigo. Desconexão ou timeout após envio exigem conciliação. Para SQL consulte `sql.operation.get` com a referência original. Para ações verifique a execução original. Uma resposta incerta não autoriza nova tentativa.
 
 ### Mensagem para recurso indisponível
 

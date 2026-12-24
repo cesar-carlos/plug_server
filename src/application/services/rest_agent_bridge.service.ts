@@ -20,6 +20,7 @@ export class RestAgentBridgeService {
   sqlOperationCapabilities(agentId: string): {
     version: 1;
     structureGuard?: 1;
+    protectedBatch?: 1;
     maxSteps: number;
     maxAffectedRows: number;
     timeoutMs: number;

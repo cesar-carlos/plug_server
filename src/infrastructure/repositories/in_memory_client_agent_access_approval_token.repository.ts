@@ -17,21 +17,24 @@ export type InMemoryClientAgentAccessApprovalTokenReviewSummaryDeps = {
   readonly findAgentById: (id: string) => Promise<Agent | null>;
 };
 
+const roundKey = (requestId: string, roundId: string): string => `${requestId}\0${roundId}`;
+
 export class InMemoryClientAgentAccessApprovalTokenRepository implements IClientAgentAccessApprovalTokenRepository {
   private readonly store = new Map<string, ClientAgentAccessApprovalToken>();
-  private readonly tokenIdByRequestId = new Map<string, string>();
+  private readonly tokenIdByRound = new Map<string, string>();
 
   constructor(
     private readonly reviewSummaryDeps?: InMemoryClientAgentAccessApprovalTokenReviewSummaryDeps,
   ) {}
 
   async save(token: ClientAgentAccessApprovalToken): Promise<void> {
-    const existingTokenId = this.tokenIdByRequestId.get(token.requestId);
-    if (existingTokenId) {
+    const key = roundKey(token.requestId, token.roundId);
+    const existingTokenId = this.tokenIdByRound.get(key);
+    if (existingTokenId && existingTokenId !== token.id) {
       this.store.delete(existingTokenId);
     }
     this.store.set(token.id, token);
-    this.tokenIdByRequestId.set(token.requestId, token.id);
+    this.tokenIdByRound.set(key, token.id);
   }
 
   async findById(id: string): Promise<ClientAgentAccessApprovalToken | null> {
@@ -64,22 +67,35 @@ export class InMemoryClientAgentAccessApprovalTokenRepository implements IClient
       ...(agent !== null ? { agentName: agent.name } : {}),
       requestStatus: request.status,
       expiresAt: token.expiresAt,
+      requestId: request.id,
+      roundId: request.roundId,
+      tokenRoundId: token.roundId,
+      revision: request.revision,
     };
   }
 
   async deleteById(id: string): Promise<void> {
     const token = this.store.get(id);
     if (token) {
-      this.tokenIdByRequestId.delete(token.requestId);
+      this.tokenIdByRound.delete(roundKey(token.requestId, token.roundId));
     }
     this.store.delete(id);
   }
 
   async deleteByRequestId(requestId: string): Promise<void> {
-    const tokenId = this.tokenIdByRequestId.get(requestId);
+    for (const [id, token] of this.store) {
+      if (token.requestId === requestId) {
+        this.tokenIdByRound.delete(roundKey(token.requestId, token.roundId));
+        this.store.delete(id);
+      }
+    }
+  }
+
+  async deleteByRequestRound(requestId: string, roundId: string): Promise<void> {
+    const tokenId = this.tokenIdByRound.get(roundKey(requestId, roundId));
     if (tokenId) {
       this.store.delete(tokenId);
+      this.tokenIdByRound.delete(roundKey(requestId, roundId));
     }
-    this.tokenIdByRequestId.delete(requestId);
   }
 }

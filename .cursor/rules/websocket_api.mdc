@@ -62,6 +62,9 @@ require native evidence. Copy/restore limits are documented by the MCP.
 Old agents fail closed. Capabilities never grant policy/Client authorization.
 expectedSource v1 on sql.execute/sql.operation.* requires sourceIdentity:1 on
 the current authenticated ready socket, including batches and async dispatch.
+Verified sql.execute inside a JSON-RPC array additionally requires the exact
+batchSupport:true capability on that socket, including dispatch revalidation.
+The individual required source and structure guards remain in force.
 No automatic retries or legacy fallback for verified requests. Preserve the hash
 and SOURCE_IDENTITY_MISMATCH; only the agent opens/verifies the executing DB
 connection. See docs/api/api_rest_bridge.md. Deployment remains blocked by full acceptance.

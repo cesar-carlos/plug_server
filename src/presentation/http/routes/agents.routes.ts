@@ -89,12 +89,13 @@ agentsRouter.post(
  *     summary: List registered plug_agents (online)
  *     description: >
  *       Returns agents that have successfully emitted agent:register in the /agents Socket.IO namespace.
- *       Admins see all connected agents. Non-admin users only see agents whose agentId is linked to their account.
- *       The list is sourced from the in-memory registry of the current hub process (not paginated at the database layer).
+ *       Personal scope (default for non-admin, optional for Admin) lists only agents linked to the
+ *       authenticated owner. Global scope is Admin only and lists every connected agent on this process.
+ *       Connection observed here is not catalog status and is not cluster-wide.
  *       Optional `page` and `pageSize` query parameters slice the filtered in-memory result after visibility rules;
  *       when omitted, the full visible set is returned. Practical scale is bounded by connected agents on this instance.
- *       Requires Bearer token. In non-production, admins receive _diagnostic.socketConnectionsInAgentsNamespace
- *       (raw socket count) for debugging; non-admins do not receive this field.
+ *       Requires Bearer token. In non-production, global Admin receives _diagnostic.socketConnectionsInAgentsNamespace
+ *       (raw socket count) for debugging; personal listings do not receive this field.
  *     tags: [Agents]
  *     security:
  *       - bearerAuth: []
@@ -110,6 +111,11 @@ agentsRouter.post(
  *           type: integer
  *           minimum: 1
  *           maximum: 100
+ *       - in: query
+ *         name: scope
+ *         schema:
+ *           type: string
+ *           enum: [personal, global]
  *     responses:
  *       200:
  *         description: List of registered agents
