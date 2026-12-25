@@ -8,6 +8,7 @@ import { getValidated } from "../middlewares/validate.middleware";
 import { getAuthUser, getAuthClient } from "../middlewares/auth.middleware";
 import {
   managementHeaders,
+  managementPage,
   managementReadHeaders,
   type ManagementPage,
   type ManagementCommand,
@@ -81,6 +82,24 @@ const delegatedHeaders = (req: Request): DelegatedCredentials => {
   };
 };
 const id = z.string().uuid();
+const ownerClientQuery = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("clients"), ...managementPage.shape }),
+  z.strictObject({ kind: z.literal("client"), clientId: id, ...managementPage.shape }),
+  z.strictObject({ kind: z.literal("links"), agentId: id, ...managementPage.shape }),
+  z.strictObject({ kind: z.literal("link"), agentId: id, clientId: id, ...managementPage.shape }),
+]);
+export const delegatedOwnerClients = async (req: Request, res: Response): Promise<void> => {
+  const query = ownerClientQuery.safeParse(req.query);
+  const headers = managementReadHeaders.safeParse(req.headers);
+  if (!query.success || !headers.success) throw forbidden();
+  res.json(
+    await container.managementSurface.ownerClients(
+      delegatedHeaders(req),
+      headers.data["x-mcp-agent-ids"] ?? [],
+      query.data,
+    ),
+  );
+};
 const adminQuery = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("verify") }),
   z.strictObject({ kind: z.literal("metrics") }),

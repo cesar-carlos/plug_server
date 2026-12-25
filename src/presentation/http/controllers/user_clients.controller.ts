@@ -64,7 +64,11 @@ export const approveMyClientRegistration = async (
 ): Promise<void> => {
   const authUser = getAuthUser(response);
   const { clientId } = getValidated<UserClientIdParam>(response, "params");
-  const result = await container.clientRegistrationService.approveByOwner(authUser.sub, clientId);
+  const result = await container.clientRegistrationService.approveByOwner(
+    authUser.sub,
+    clientId,
+    _request.get("X-MCP-Expected-Version"),
+  );
   if (!result.ok) {
     next(result.error);
     return;
@@ -87,6 +91,7 @@ export const rejectMyClientRegistration = async (
     authUser.sub,
     clientId,
     body.reason,
+    _request.get("X-MCP-Expected-Version"),
   );
   if (!result.ok) {
     next(result.error);
@@ -110,6 +115,7 @@ export const setMyClientStatus = async (
     authUser.sub,
     clientId,
     body.status,
+    _request.get("X-MCP-Expected-Version"),
   );
   if (!result.ok) {
     next(result.error);
@@ -253,6 +259,7 @@ export const revokeMyAgentClientAccess = async (
     authUser.sub,
     agentId,
     clientId,
+    _request.get("X-MCP-Expected-Version"),
   );
   if (!result.ok) {
     next(result.error);

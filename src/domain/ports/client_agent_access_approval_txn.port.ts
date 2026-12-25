@@ -28,6 +28,7 @@ export interface ClientAgentAccessRejectTxnInput extends ClientAgentAccessRoundG
 }
 
 export interface ClientAgentAccessRevokeTxnInput extends ClientAgentAccessRoundGuard {
+  readonly expectedApprovedAt?: Date;
   readonly clientId: string;
   readonly agentId: string;
   readonly reason: string;

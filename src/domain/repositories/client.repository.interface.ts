@@ -25,7 +25,21 @@ export interface ManagedClientListPage {
   readonly pageSize: number;
 }
 
+export interface OwnerClientPage {
+  readonly offset: number;
+  readonly limit: number;
+  readonly clientId?: string;
+  readonly agentId?: string;
+}
+export interface OwnerClientRow {
+  readonly clientId: string;
+  readonly status: ClientStatus;
+  readonly version: string;
+  readonly agentId?: string;
+}
 export interface IClientRepository {
+  listOwnerRows?(userId: string, page: OwnerClientPage): Promise<OwnerClientRow[]>;
+  updateStatusIfCurrent?(client: Client, previous: Client): Promise<boolean>;
   findById(id: string): Promise<Client | null>;
   /** Batch load clients by id (de-duplicated). Order is not guaranteed; missing ids are omitted. */
   findByIds(ids: readonly string[]): Promise<Client[]>;

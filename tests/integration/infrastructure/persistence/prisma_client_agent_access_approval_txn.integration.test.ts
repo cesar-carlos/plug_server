@@ -87,6 +87,28 @@ describe("PrismaClientAgentAccessApprovalTxn", () => {
     });
   });
 
+  it("preserves an approved link replaced after review and exposes no credentials", async () => {
+    const { PrismaClientRepository } =
+      await import("../../../../src/infrastructure/repositories/prisma_client.repository");
+    const owner = await createUser();
+    const { id: clientId, status } = await createClient(owner.id);
+    const { agentId } = await createAgent();
+    const approvedAt = new Date();
+    await prismaClient.clientAgentAccess.create({
+      data: { clientId, agentId, approvedAt, clientToken: "fixture" },
+    });
+    const rows = await new PrismaClientRepository().listOwnerRows(owner.id, {
+      agentId,
+      limit: 1,
+      offset: 0,
+    });
+    expect(rows).toEqual([{ clientId, agentId, status, version: approvedAt.toISOString() }]);
+    const revoke = (expectedApprovedAt: Date): Promise<boolean> =>
+      txn.revokeAccess({ clientId, agentId, expectedApprovedAt, reason: "review" });
+    await expect(revoke(new Date(0))).resolves.toBe(false);
+    await expect(revoke(approvedAt)).resolves.toBe(true);
+    await expect(revoke(approvedAt)).resolves.toBe(false);
+  });
   it("approvePendingAndGrantAccess updates request, upserts access, removes token", async () => {
     if (!databaseAvailable) {
       return;

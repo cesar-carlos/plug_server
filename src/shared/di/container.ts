@@ -562,6 +562,7 @@ export const container = {
     clientAgentAccessRequestService,
     managementAttemptRepository,
     userRepository,
+    clientRepository,
   ),
   healthReadinessService,
   isAgentConnectedToHub,

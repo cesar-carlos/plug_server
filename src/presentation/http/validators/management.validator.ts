@@ -21,9 +21,19 @@ export const managementIssue = z
       new Set(input.actions).size === input.actions.length &&
       new Set(input.agentIds).size === input.agentIds.length &&
       (input.profile === "client"
-        ? input.personaId !== null && !input.actions.includes("preparar_decisao")
+        ? input.personaId !== null &&
+          !input.actions.some((a) =>
+            ["preparar_decisao", "consultar_clientes", "consultar_vinculos"].includes(a),
+          )
         : input.personaId === null &&
-          input.actions.every((action) => action === "consultar" || action === "preparar_decisao")),
+          input.actions.every(
+            (action) =>
+              action === "consultar" ||
+              action === "preparar_decisao" ||
+              (input.profile === "owner" &&
+                input.actions.includes("consultar") &&
+                (action === "consultar_clientes" || action === "consultar_vinculos")),
+          )),
   );
 export const managementPage = z.strictObject({
   offset: z.coerce.number().int().nonnegative().max(2147483647).default(0),

@@ -114,6 +114,12 @@ export class InMemoryClientRepository implements IClientRepository, IManagedClie
     return out;
   }
 
+  async updateStatusIfCurrent(client: Client, previous: Client): Promise<boolean> {
+    if (this.store.get(previous.id) !== previous) return false;
+    this.store.set(client.id, client);
+    return true;
+  }
+
   async save(client: Client): Promise<void> {
     this.store.set(client.id, client);
   }

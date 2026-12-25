@@ -317,6 +317,7 @@ export class ClientRegistrationService {
   async approveByOwner(
     ownerUserId: string,
     clientId: string,
+    expectedVersion?: string,
   ): Promise<Result<{ clientEmail: string }>> {
     const ownerResult = await assertActiveOwner(this.userRepository, ownerUserId);
     if (!ownerResult.ok) {
@@ -333,7 +334,11 @@ export class ClientRegistrationService {
 
     return this.wrapRegistrationDecisionTxn(
       "approve",
-      () => this.clientRegistrationDecisionTxn.approveByClientId(clientId),
+      () =>
+        this.clientRegistrationDecisionTxn.approveByClientId(
+          clientId,
+          ...(expectedVersion === undefined ? [] : [{ ownerUserId, expectedVersion }]),
+        ),
       undefined,
       Date.now(),
     );
@@ -343,6 +348,7 @@ export class ClientRegistrationService {
     ownerUserId: string,
     clientId: string,
     reason?: string,
+    expectedVersion?: string,
   ): Promise<Result<{ clientEmail: string }>> {
     const ownerResult = await assertActiveOwner(this.userRepository, ownerUserId);
     if (!ownerResult.ok) {
@@ -359,7 +365,11 @@ export class ClientRegistrationService {
 
     return this.wrapRegistrationDecisionTxn(
       "reject",
-      () => this.clientRegistrationDecisionTxn.rejectByClientId(clientId),
+      () =>
+        this.clientRegistrationDecisionTxn.rejectByClientId(
+          clientId,
+          ...(expectedVersion === undefined ? [] : [{ ownerUserId, expectedVersion }]),
+        ),
       reason,
       Date.now(),
     );

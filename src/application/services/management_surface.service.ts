@@ -1,3 +1,8 @@
+import type {
+  IClientRepository,
+  OwnerClientPage,
+  OwnerClientRow,
+} from "../../domain/repositories/client.repository.interface";
 import type { IUserRepository } from "../../domain/repositories/user.repository.interface";
 import { getAuthAccountMetricsSnapshot } from "../../shared/metrics/auth_account.metrics";
 import { randomUUID } from "node:crypto";
@@ -59,6 +64,7 @@ export class ManagementSurfaceService {
     private readonly cycle: ClientAgentAccessRequestService,
     private readonly attempts: IManagementAttemptRepository,
     private readonly users?: IUserRepository,
+    private readonly clients?: IClientRepository,
   ) {}
   async list(session: ManagementSession): Promise<readonly H03VinculoGrantV1[]> {
     const grants = await this.grants.listByPrincipal(session.principalType, session.principalId);
@@ -111,6 +117,60 @@ export class ManagementSurfaceService {
       };
     }
     return { counters: getAuthAccountMetricsSnapshot() };
+  }
+
+  async ownerClients(
+    view: DelegatedCredentials,
+    selected: readonly string[],
+    page: OwnerClientPage,
+  ): Promise<{ items: OwnerClientRow[]; offset: number; limit: number }> {
+    const grant = await this.verify(view);
+    const owner = grant.userId;
+    const { agentId, clientId, offset, limit } = page;
+    const clients = this.clients;
+    if (
+      !clients ||
+      !owner ||
+      grant.profile !== "owner" ||
+      view.personaId !== null ||
+      !grant.actions.includes(agentId ? "consultar_vinculos" : "consultar_clientes") ||
+      (agentId && !selected.length) ||
+      selected.some((id) => !grant.agentIds?.includes(id)) ||
+      (agentId && !selected.includes(agentId))
+    )
+      throw forbidden();
+    const checkOwner = async (): Promise<void> => {
+      if (
+        agentId &&
+        (await this.owners.findOwnerUserIdsByAgentIds([agentId])).get(agentId) !== owner
+      )
+        throw forbidden();
+    };
+    await checkOwner();
+    let items: OwnerClientRow[];
+    if (clients.listOwnerRows) items = await clients.listOwnerRows(owner, page);
+    else {
+      const links = agentId ? await this.access.listByAgentId(agentId) : [];
+      const rows = agentId
+        ? await clients.findByIds(links.map((l) => l.clientId))
+        : await clients.listByUserId(owner);
+      items = rows
+        .filter((row) => !clientId || row.id === clientId)
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .slice(offset, offset + limit)
+        .map((row) => ({
+          clientId: row.id,
+          status: row.status,
+          ...(agentId ? { agentId } : {}),
+          version: agentId
+            ? links.find((l) => l.clientId === row.id)!.approvedAt.toISOString()
+            : String(row.authorityVersion) + "." + row.updatedAt.getTime(),
+        }));
+    }
+    await checkOwner();
+    await this.verify(view);
+    if (clientId && items.length !== 1) throw notFound("Client");
+    return { items, offset, limit };
   }
 
   async adminRead(

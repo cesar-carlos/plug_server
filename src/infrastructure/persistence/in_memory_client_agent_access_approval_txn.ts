@@ -66,6 +66,13 @@ export class InMemoryClientAgentAccessApprovalTxn implements IClientAgentAccessA
 
   async revokeAccess(input: ClientAgentAccessRevokeTxnInput): Promise<boolean> {
     const hadAccess = await this.accessRepository.hasAccess(input.clientId, input.agentId);
+    if (
+      input.expectedApprovedAt &&
+      (
+        await this.accessRepository.findByClientAndAgent(input.clientId, input.agentId)
+      )?.approvedAt.getTime() !== input.expectedApprovedAt.getTime()
+    )
+      return false;
     await this.accessRepository.removeAccess(input.clientId, input.agentId);
     const request = await this.requestRepository.findByClientAndAgent(
       input.clientId,

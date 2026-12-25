@@ -44,6 +44,90 @@ describe("H03 authenticated grants and restricted projections", () => {
     ])
       expect(() => managementOrigins(true, value)).toThrow();
   });
+  it("isolates owner clients and links, checks explicit permissions and rejects stale writes", async () => {
+    const { registerOwnerAndClientSession } = await import("./helpers/client_sessions");
+    const { seedAgent, seedAgentBinding } = await import("./helpers/seed_agent");
+    const { getTestRepositoryAccess } = await import("../../src/shared/di/container");
+    const { client, owner } = await registerOwnerAndClientSession(app);
+    const other = await registerOwnerAndClientSession(app);
+    const { agentId } = await seedAgent({ name: "Owner projection", cnpjCpf: randomUUID() });
+    await seedAgentBinding(owner.userId, agentId);
+    const session = { Authorization: "Bearer " + owner.accessToken, "X-MCP-Origin": origin };
+    const issue = async (actions: string[]): Promise<Record<string, string>> => {
+      const { body } = await request(app)
+        .post("/api/v1/auth/management-grants")
+        .set(session)
+        .send({
+          attemptId: randomUUID(),
+          profile: "owner",
+          personaId: null,
+          agentIds: [agentId],
+          actions,
+          bindingRevision: 1,
+          expiresAt: new Date(Date.now() + 120000).toISOString(),
+        })
+        .expect(201);
+      return {
+        "X-MCP-Origin": origin,
+        "X-MCP-Agent-Ids": agentId,
+        Authorization: "Bearer " + body.proof,
+        "X-MCP-Grant-Id": body.grantId,
+      };
+    };
+    const legacy = await issue(["consultar"]);
+    const base = "/api/v1/management/owner-clients";
+    await request(app).get(base).query({ kind: "clients" }).set(legacy).expect(403);
+    const headers = await issue(["consultar", "consultar_clientes"]);
+    const page = await request(app).get(base).query({ kind: "clients" }).set(headers).expect(200);
+    const { clientId } = client;
+    expect(page.body).toEqual({
+      items: [{ clientId, status: "active", version: expect.stringMatching(/^\d+\.\d+$/) }],
+      offset: 0,
+      limit: 25,
+    });
+    await request(app)
+      .get(base)
+      .query({ kind: "client", clientId: other.client.clientId })
+      .set(headers)
+      .expect(404);
+    await request(app).get(base).query({ kind: "links", agentId }).set(headers).expect(403);
+    const links = await issue(["consultar", "consultar_vinculos"]);
+    await request(app).get(base).query({ kind: "clients" }).set(links).expect(403);
+    await request(app)
+      .get(base)
+      .query({ kind: "links", agentId: randomUUID() })
+      .set(links)
+      .expect(403);
+    const repo = getTestRepositoryAccess().clientAgentAccess;
+    const approvedAt = new Date();
+    await repo.addAccess(clientId, agentId, approvedAt);
+    const link = await request(app)
+      .get(base)
+      .query({ kind: "link", clientId, agentId })
+      .set(links)
+      .expect(200);
+    expect(link.body.items).toEqual([
+      { clientId, agentId, status: "active", version: approvedAt.toISOString() },
+    ]);
+    const expected = "X-MCP-Expected-Version";
+    const revoke = (version: string): request.Test =>
+      request(app)
+        .delete("/api/v1/me/agents/" + agentId + "/clients/" + clientId)
+        .set(session)
+        .set(expected, version);
+    await revoke(new Date(0).toISOString()).expect(409);
+    expect(await repo.hasAccess(clientId, agentId)).toBe(true);
+    await revoke(approvedAt.toISOString()).expect(200);
+    const block = (version: string): request.Test =>
+      request(app)
+        .patch("/api/v1/me/clients/" + clientId + "/status")
+        .set(session)
+        .set(expected, version)
+        .send({ status: "blocked" });
+    await block("1.0").expect(409);
+    await block(page.body.items[0].version).expect(200);
+    await block(page.body.items[0].version).expect(409);
+  });
   it("limits the administrator to selected agents and stops on loss of role", async () => {
     const { getTestRepositoryAccess } = await import("../../src/shared/di/container");
     const { User } = await import("../../src/domain/entities/user.entity");

@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   adminPreview,
   delegatedAdminRead,
+  delegatedOwnerClients,
   grantCollection,
   managementRead,
   managementRequest,
@@ -50,6 +51,7 @@ export const createManagementRouter = (): Router => {
       handler,
     );
   }
+  router.get("/management/owner-clients", protectManagement, asyncHandler(delegatedOwnerClients));
   router.get("/management/admin", protectManagement, asyncHandler(delegatedAdminRead));
   router.get(
     "/management/admin-review",

@@ -11,7 +11,7 @@ import type { IClientRepository } from "../../domain/repositories/client.reposit
 import type { IUserRepository } from "../../domain/repositories/user.repository.interface";
 import type { ClientAuthUserDto } from "../dtos/client_auth.dto";
 import { disconnectConsumerPrincipalSockets } from "./consumer_socket_control_sink";
-import { forbidden, notFound } from "../../shared/errors/http_errors";
+import { conflict, forbidden, notFound } from "../../shared/errors/http_errors";
 import { type Result, err, ok } from "../../shared/errors/result";
 import {
   assertManagedClientStatusTransition,
@@ -103,6 +103,7 @@ export class ClientManagementService {
     ownerUserId: string,
     clientId: string,
     status: ClientStatus,
+    expectedVersion?: string,
   ): Promise<Result<ClientAuthUserDto>> {
     const owner = await this.userRepository.findActiveSnapshotById(ownerUserId);
     if (!owner) {
@@ -117,6 +118,11 @@ export class ClientManagementService {
       return err(notFound("Client"));
     }
 
+    if (
+      expectedVersion !== undefined &&
+      expectedVersion !== String(client.authorityVersion) + "." + client.updatedAt.getTime()
+    )
+      return err(conflict("Client changed"));
     if (client.status === status) {
       return ok(toClientAuthUserDto(client));
     }
@@ -135,7 +141,10 @@ export class ClientManagementService {
       return mutated;
     }
     const updated = mutated.value;
-    await this.clientRepository.save(updated);
+    if (expectedVersion !== undefined) {
+      if (!(await this.clientRepository.updateStatusIfCurrent?.(updated, client)))
+        return err(conflict("Client changed"));
+    } else await this.clientRepository.save(updated);
     await this.revisionRepository.append(
       AccountStatusRevision.create({
         principalType: "client",

@@ -71,6 +71,21 @@ Em `GET /management/access-requests?offset=0&limit=1`, para conferir o primeiro 
 
 Para validar uma referência no cadastro de fonte, use `GET /management/access-requests?offset=0&limit=1` com `X-MCP-Approved-Request` (UUID do pedido) e `X-MCP-Agent-Ids` (agente único). Exige prova Client com `consultar`, persona e agente selecionado. Somente o pedido atual aprovado, com agente ativo e acesso vigente, retorna `approvedActive: true` junto dos identificadores de conta, agente, pedido, rodada e revisão. A leitura não reserva acesso, não aceita cabeçalhos de tentativa ou revisão de proprietário e não cobre IDs novos fora da seleção.
 
+## Clientes e vínculos do proprietário
+
+Com a gestão habilitada, o perfil `owner` pode receber `consultar_clientes` ou `consultar_vinculos` junto com `consultar`. As novas permissões são explícitas. Concessões antigas, de persona ou de administração global não acessam esta projeção.
+
+Use `GET /management/owner-clients` com os cabeçalhos da prova H03 e os parâmetros de paginação acima. A resposta contém `items`, `offset` e `limit`. Cada item expõe `clientId`, `status` e `version`. Os vínculos também informam `agentId`. Para uma leitura individual, envie `offset=0&limit=1`.
+
+| kind    | Permissão          | Filtro                                                     |
+| ------- | ------------------ | ---------------------------------------------------------- |
+| clients | consultar_clientes | Cadastros do gestor, mesmo sem agentes                     |
+| client  | consultar_clientes | clientId do cadastro próprio                               |
+| links   | consultar_vinculos | agentId próprio incluído na concessão e em X-MCP-Agent-Ids |
+| link    | consultar_vinculos | Mesmo agente e clientId vinculado                          |
+
+A prova delegada só permite leitura. O navegador usa a sessão do proprietário e o MCP encaminha `X-MCP-Expected-Version` ao confirmar uma proposta nas rotas de aprovação, recusa, status do cadastro ou revogação de vínculo. A versão do cadastro combina a revisão de autoridade e o instante de atualização em milissegundos, separados por ponto. Para o vínculo, a versão é a data ISO da aprovação. Uma divergência impede a gravação. Confira o estado antes de qualquer nova decisão.
+
 ## Teste
 
 Execute `npx vitest run tests/integration/management_surface.integration.test.ts`

@@ -150,6 +150,12 @@ export class ManagementGrantService {
     }
 
     const actions = normalizeGrantActions(input.actions);
+    if (
+      actions.some((a) => a === "consultar_clientes" || a === "consultar_vinculos") &&
+      (input.profile !== "owner" || input.personaId !== null || !actions.includes("consultar"))
+    ) {
+      return err(gestaoError(forbidden("Owner grant required"), supportId));
+    }
     if (actions.length === 0) {
       return err(gestaoError(forbidden("Omission grants zero management"), supportId));
     }

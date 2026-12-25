@@ -7,6 +7,8 @@ export const H03_GRANT_ACTIONS = [
   "reenviar",
   "reabrir",
   "preparar_decisao",
+  "consultar_clientes",
+  "consultar_vinculos",
 ] as const;
 
 export type H03GrantAction = (typeof H03_GRANT_ACTIONS)[number];

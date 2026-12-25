@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- H03 separa a consulta de cadastros do proprietário da consulta de vínculos de agentes selecionados. A confirmação humana de uma proposta do MCP pode exigir a versão observada do cadastro ou da aprovação. Não há mudança de esquema.
+
 - Durante a troca de versão, o Hub encaminha comandos REST sem streaming ao processo que mantém o agente conectado. Uma resposta perdida não dispara novo envio a outras réplicas. Operações SQL e ações com resultado incerto preservam as indicações de reconciliação na resposta HTTP. O operador pode conferir as conexões da porta anterior com `deploy/nginx/check-hub-drain.sh`.
 
 - O contrato Client 2.3.0 admite ações vinculadas ao hash da definição e inserções e lotes protegidos pelo journal de operações. O Hub verifica capacidades da sessão autenticada e impede reenvios automáticos de solicitações protegidas.

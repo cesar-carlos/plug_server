@@ -1,6 +1,7 @@
 import { Client, type ClientStatus } from "../../domain/entities/client.entity";
 import type {
   ClientRegistrationDecisionResult,
+  ClientReview,
   IClientRegistrationDecisionTxn,
 } from "../../domain/ports/client_registration_decision_txn.port";
 import { hashRegistrationToken } from "../../shared/utils/registration_token_hash";
@@ -24,6 +25,7 @@ interface ClientRow {
   readonly lastName: string;
   readonly mobile: string | null;
   readonly thumbnailUrl: string | null;
+  readonly authorityVersion: number;
   readonly credentialsUpdatedAt: Date;
   readonly status: ClientStatus;
   readonly createdAt: Date;
@@ -43,12 +45,18 @@ export class PrismaClientRegistrationDecisionTxn implements IClientRegistrationD
     return this.decideByToken(tokenId, "reject");
   }
 
-  async approveByClientId(clientId: string): Promise<ClientRegistrationDecisionResult> {
-    return this.decideByClientId(clientId, "approve");
+  async approveByClientId(
+    clientId: string,
+    review?: ClientReview,
+  ): Promise<ClientRegistrationDecisionResult> {
+    return this.decideByClientId(clientId, "approve", review);
   }
 
-  async rejectByClientId(clientId: string): Promise<ClientRegistrationDecisionResult> {
-    return this.decideByClientId(clientId, "reject");
+  async rejectByClientId(
+    clientId: string,
+    review?: ClientReview,
+  ): Promise<ClientRegistrationDecisionResult> {
+    return this.decideByClientId(clientId, "reject", review);
   }
 
   private async decideByToken(
@@ -95,6 +103,7 @@ export class PrismaClientRegistrationDecisionTxn implements IClientRegistrationD
   private async decideByClientId(
     clientId: string,
     decision: ClientDecision,
+    review?: ClientReview,
   ): Promise<ClientRegistrationDecisionResult> {
     const nextStatus: ClientStatus = decision === "approve" ? "active" : "rejected";
     const updatedAt = new Date();
@@ -119,6 +128,7 @@ export class PrismaClientRegistrationDecisionTxn implements IClientRegistrationD
           nextStatus,
           updatedAt,
           decision,
+          review,
         );
       }),
     );
@@ -131,6 +141,7 @@ export class PrismaClientRegistrationDecisionTxn implements IClientRegistrationD
     nextStatus: ClientStatus,
     updatedAt: Date,
     decision: ClientDecision,
+    review?: ClientReview,
   ): Promise<ClientRegistrationDecisionResult> {
     const clients = await tx.$queryRaw<ClientRow[]>`
       SELECT
@@ -142,6 +153,7 @@ export class PrismaClientRegistrationDecisionTxn implements IClientRegistrationD
         last_name AS "lastName",
         mobile,
         thumbnail_url AS "thumbnailUrl",
+        authority_version AS "authorityVersion",
         credentials_updated_at AS "credentialsUpdatedAt",
         status,
         created_at AS "createdAt",
@@ -158,6 +170,13 @@ export class PrismaClientRegistrationDecisionTxn implements IClientRegistrationD
       return { status: "client_not_found" };
     }
 
+    if (
+      review &&
+      (client.userId !== review.ownerUserId ||
+        String(client.authorityVersion) + "." + client.updatedAt.getTime() !==
+          review.expectedVersion)
+    )
+      return { status: "not_pending" };
     const owners = await tx.$queryRaw<OwnerRow[]>`
       SELECT status
       FROM users
@@ -192,6 +211,7 @@ export class PrismaClientRegistrationDecisionTxn implements IClientRegistrationD
         last_name AS "lastName",
         mobile,
         thumbnail_url AS "thumbnailUrl",
+        authority_version AS "authorityVersion",
         credentials_updated_at AS "credentialsUpdatedAt",
         status,
         created_at AS "createdAt",
@@ -224,6 +244,7 @@ export class PrismaClientRegistrationDecisionTxn implements IClientRegistrationD
       ...(row.thumbnailUrl !== null && row.thumbnailUrl !== ""
         ? { thumbnailUrl: row.thumbnailUrl }
         : {}),
+      authorityVersion: row.authorityVersion,
       credentialsUpdatedAt: row.credentialsUpdatedAt,
       status: row.status,
       createdAt: row.createdAt,

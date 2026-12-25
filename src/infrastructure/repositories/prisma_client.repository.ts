@@ -13,6 +13,8 @@ import {
 import { Client, type ClientStatus } from "../../domain/entities/client.entity";
 import type {
   ClientActiveSnapshot,
+  OwnerClientPage,
+  OwnerClientRow,
   IClientRepository,
   ManagedClientListFilter,
   ManagedClientListPage,
@@ -155,6 +157,60 @@ export class PrismaClientRepository implements IClientRepository, IManagedClient
     });
     const active = new Set(rows.map((row) => row.id));
     return unique.filter((id) => active.has(id));
+  }
+
+  async listOwnerRows(userId: string, page: OwnerClientPage): Promise<OwnerClientRow[]> {
+    const paging = { skip: page.offset, take: page.limit };
+    if (page.agentId) {
+      const rows = await prismaClient.clientAgentAccess.findMany({
+        where: { agentId: page.agentId, ...(page.clientId ? { clientId: page.clientId } : {}) },
+        select: {
+          clientId: true,
+          agentId: true,
+          approvedAt: true,
+          client: { select: { status: true } },
+        },
+        orderBy: { clientId: "asc" },
+        ...paging,
+      });
+      return rows.map((row) => ({
+        clientId: row.clientId,
+        agentId: row.agentId,
+        status: row.client.status,
+        version: row.approvedAt.toISOString(),
+      }));
+    }
+    const rows = await prismaClient.client.findMany({
+      where: { userId, ...(page.clientId ? { id: page.clientId } : {}) },
+      select: { id: true, status: true, authorityVersion: true, updatedAt: true },
+      orderBy: { id: "asc" },
+      ...paging,
+    });
+    return rows.map((row) => ({
+      clientId: row.id,
+      status: row.status,
+      version: String(row.authorityVersion) + "." + row.updatedAt.getTime(),
+    }));
+  }
+
+  async updateStatusIfCurrent(client: Client, previous: Client): Promise<boolean> {
+    const result = await prismaClient.client.updateMany({
+      where: {
+        id: previous.id,
+        userId: previous.userId,
+        status: previous.status,
+        authorityVersion: previous.authorityVersion,
+        updatedAt: previous.updatedAt,
+      },
+      data: {
+        status: client.status,
+        authorityVersion: client.authorityVersion,
+        blockedFromStatus: client.blockedFromStatus ?? null,
+        updatedAt: client.updatedAt,
+        credentialsUpdatedAt: client.credentialsUpdatedAt,
+      },
+    });
+    return result.count === 1;
   }
 
   async save(client: Client): Promise<void> {

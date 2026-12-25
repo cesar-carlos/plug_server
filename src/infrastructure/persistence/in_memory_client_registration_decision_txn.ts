@@ -1,5 +1,6 @@
 import type {
   ClientRegistrationDecisionResult,
+  ClientReview,
   IClientRegistrationDecisionTxn,
 } from "../../domain/ports/client_registration_decision_txn.port";
 import type { IClientRegistrationApprovalTokenRepository } from "../../domain/repositories/client_registration_approval_token.repository.interface";
@@ -35,12 +36,18 @@ export class InMemoryClientRegistrationDecisionTxn implements IClientRegistratio
     return this.runExclusive(() => this.decideByToken(tokenId, "reject"));
   }
 
-  async approveByClientId(clientId: string): Promise<ClientRegistrationDecisionResult> {
-    return this.runExclusive(() => this.decideByClientId(clientId, "approve"));
+  async approveByClientId(
+    clientId: string,
+    review?: ClientReview,
+  ): Promise<ClientRegistrationDecisionResult> {
+    return this.runExclusive(() => this.decideByClientId(clientId, "approve", review));
   }
 
-  async rejectByClientId(clientId: string): Promise<ClientRegistrationDecisionResult> {
-    return this.runExclusive(() => this.decideByClientId(clientId, "reject"));
+  async rejectByClientId(
+    clientId: string,
+    review?: ClientReview,
+  ): Promise<ClientRegistrationDecisionResult> {
+    return this.runExclusive(() => this.decideByClientId(clientId, "reject", review));
   }
 
   private async decideByToken(
@@ -63,15 +70,17 @@ export class InMemoryClientRegistrationDecisionTxn implements IClientRegistratio
   private async decideByClientId(
     clientId: string,
     decision: ClientDecision,
+    review?: ClientReview,
   ): Promise<ClientRegistrationDecisionResult> {
     const token = await this.tokenRepository.findByClientId(clientId);
-    return this.transitionClient(clientId, token?.id, decision);
+    return this.transitionClient(clientId, token?.id, decision, review);
   }
 
   private async transitionClient(
     clientId: string,
     approvalTokenId: string | undefined,
     decision: ClientDecision,
+    review?: ClientReview,
   ): Promise<ClientRegistrationDecisionResult> {
     const client = await this.clientRepository.findById(clientId);
     if (!client) {
@@ -81,6 +90,13 @@ export class InMemoryClientRegistrationDecisionTxn implements IClientRegistratio
       return { status: "client_not_found" };
     }
 
+    if (
+      review &&
+      (client.userId !== review.ownerUserId ||
+        String(client.authorityVersion) + "." + client.updatedAt.getTime() !==
+          review.expectedVersion)
+    )
+      return { status: "not_pending" };
     const owner = await this.userRepository.findById(client.userId);
     if (!owner || owner.status !== "active") {
       return { status: "owner_inactive" };

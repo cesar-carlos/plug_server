@@ -1,5 +1,9 @@
 import type { Client } from "../entities/client.entity";
 
+export interface ClientReview {
+  readonly ownerUserId: string;
+  readonly expectedVersion: string;
+}
 export type ClientRegistrationDecisionResult =
   | { readonly status: "approved"; readonly client: Client }
   | { readonly status: "rejected"; readonly client: Client }
@@ -18,6 +22,12 @@ export type ClientRegistrationDecisionResult =
 export interface IClientRegistrationDecisionTxn {
   approve(tokenId: string): Promise<ClientRegistrationDecisionResult>;
   reject(tokenId: string): Promise<ClientRegistrationDecisionResult>;
-  approveByClientId(clientId: string): Promise<ClientRegistrationDecisionResult>;
-  rejectByClientId(clientId: string): Promise<ClientRegistrationDecisionResult>;
+  approveByClientId(
+    clientId: string,
+    review?: ClientReview,
+  ): Promise<ClientRegistrationDecisionResult>;
+  rejectByClientId(
+    clientId: string,
+    review?: ClientReview,
+  ): Promise<ClientRegistrationDecisionResult>;
 }

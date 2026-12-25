@@ -842,6 +842,7 @@ export class ClientAgentAccessDecisionService {
     ownerUserId: string,
     agentId: string,
     clientId: string,
+    expectedVersion?: string,
   ): Promise<Result<void>> {
     const ownerResult = await this.assertAgentOwnership(ownerUserId, agentId);
     if (!ownerResult.ok) {
@@ -855,9 +856,18 @@ export class ClientAgentAccessDecisionService {
       clientId,
       agentId,
     );
+    const expectedApprovedAt =
+      expectedVersion === undefined ? undefined : new Date(expectedVersion);
+    if (
+      expectedApprovedAt &&
+      (!Number.isFinite(expectedApprovedAt.getTime()) ||
+        expectedApprovedAt.toISOString() !== expectedVersion)
+    )
+      return err(conflict("Access changed"));
     let hadAccess: boolean;
     try {
       hadAccess = await this.approvalTxn.revokeAccess({
+        ...(expectedApprovedAt ? { expectedApprovedAt } : {}),
         clientId,
         agentId,
         reason: clientAgentAccessRevokedByOwnerDecisionReason,
@@ -880,6 +890,7 @@ export class ClientAgentAccessDecisionService {
       this.logAccessTxnFailure("revoke_by_owner", error);
       return err(serviceUnavailable("Unable to revoke access. Try again shortly."));
     }
+    if (expectedApprovedAt && !hadAccess) return err(conflict("Access changed"));
     this.liveProfileDeps?.onAccessRevoked?.(clientId, agentId);
     if (hadAccess) {
       await revokeConsumerClientAccessSockets({

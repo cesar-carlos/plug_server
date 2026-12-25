@@ -139,8 +139,13 @@ export class PrismaClientAgentAccessApprovalTxn implements IClientAgentAccessApp
     return runPrismaTransactionWithRetry("client_agent_access_revoke", () =>
       prismaClient.$transaction(async (tx) => {
         const removed = await tx.clientAgentAccess.deleteMany({
-          where: { clientId: input.clientId, agentId: input.agentId },
+          where: {
+            clientId: input.clientId,
+            agentId: input.agentId,
+            ...(input.expectedApprovedAt ? { approvedAt: input.expectedApprovedAt } : {}),
+          },
         });
+        if (input.expectedApprovedAt && !removed.count) return false;
         const requestFilter = {
           clientId: input.clientId,
           agentId: input.agentId,

@@ -77,6 +77,42 @@ describe("Prisma registration decision transactions", () => {
     return client.id;
   };
 
+  it("binds owner reviews to the exact client revision and serializes status changes", async () => {
+    const { PrismaClientRepository } =
+      await import("../../../../src/infrastructure/repositories/prisma_client.repository");
+    const repo = new PrismaClientRepository();
+    const clientId = await createClient();
+    const row = (await repo.findById(clientId))!;
+    const [snapshot] = await repo.listOwnerRows(row.userId, { limit: 1, offset: 0, clientId });
+    const ownerUserId = row.userId;
+    expect(snapshot).toEqual({
+      clientId,
+      status: "pending",
+      version: expect.stringMatching(/^\d+\.\d+$/),
+    });
+    await expect(
+      clientTxn.rejectByClientId(clientId, { ownerUserId, expectedVersion: "1.0" }),
+    ).resolves.toEqual({ status: "not_pending" });
+    await expect(
+      clientTxn.approveByClientId(clientId, {
+        ownerUserId: randomUUID(),
+        expectedVersion: snapshot!.version,
+      }),
+    ).resolves.toEqual({ status: "not_pending" });
+    await expect(
+      clientTxn.approveByClientId(clientId, { ownerUserId, expectedVersion: snapshot!.version }),
+    ).resolves.toMatchObject({ status: "approved" });
+    const current = (await repo.findById(clientId))!;
+    const blocked = current.withStatus("blocked", {
+      authorityVersion: current.authorityVersion + 1,
+      blockedFromStatus: "active",
+    });
+    const outcomes = await Promise.all([
+      repo.updateStatusIfCurrent(blocked, current),
+      repo.updateStatusIfCurrent(blocked, current),
+    ]);
+    expect(outcomes.sort()).toEqual([false, true]);
+  });
   it("serializes concurrent user approve/approve on one token", async () => {
     if (!databaseAvailable) {
       return;
