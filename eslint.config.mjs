@@ -12,7 +12,7 @@ export default tseslint.config({
       // Keep the native build compiler separate from ESLint's TypeScript 6 API
       // and its optional experimental @typescript/native backend.
       // Remove this split when typescript-eslint supports the stable TypeScript 7 API: one `"typescript": "^7"`.
-      project: ["./tsconfig.json", "./tsconfig.test.json"],
+      project: ["./tsconfig.json", "./tests/tsconfig.json"],
       tsconfigRootDir: import.meta.dirname,
     },
   },
@@ -26,10 +26,7 @@ export default tseslint.config({
       "error",
       { allowExpressions: true, allowTypedFunctionExpressions: true },
     ],
-    "@typescript-eslint/consistent-type-imports": [
-      "error",
-      { prefer: "type-imports" },
-    ],
+    "@typescript-eslint/consistent-type-imports": ["error", { prefer: "type-imports" }],
     "@typescript-eslint/no-import-type-side-effects": "error",
 
     "no-console": "warn",

@@ -2442,7 +2442,6 @@ redirecting only its support directory. Restart removes ODBC/JWT bootstrap. A
 second agent restart checks unknown journals through hub RPC and durable duplicate
 refusal, without relying on cached MCP receipts.
 Explicit memory mode remains available, without persistent restart evidence.
-The companion runs in the private temporary session, never loading checkout .env.
 Desktop bootstrap/installer and multi-process vault concurrency remain untested;
 Redis/TLS, process crashes during commit and full platform
 acceptance are not certified by this slice. Release stays blocked.

@@ -38,7 +38,7 @@ Isto **não passa pelo `plug_server`**.
 ### Testes e2e no `plug_server` (comunicação com o agente)
 
 O [executor E2E](../../scripts/run-e2e.cjs) usa
-[vitest.e2e.config.mjs](../../vitest.e2e.config.mjs) com `fileParallelism: false`.
+[vitest.e2e.config.mjs](../../tests/config/vitest.e2e.config.mjs) com `fileParallelism: false`.
 Use um banco isolado, defina `E2E_TESTS_ENABLED=true` e execute
 `npm run test:e2e`. Sem essa opção, o comando pode encerrar com código zero
 sem executar a suíte.

@@ -60,6 +60,10 @@ ou importe [openapi.json](http://localhost:3000/openapi.json). A rota
 | `npm run contract:management:check` | [Projeção de gestão do MCP](docs/api/management_mcp.md), separada do contrato de execução |
 | `npm run build` | Compilação local para `dist/` |
 
+O Vitest usa [vitest.config.mjs](vitest.config.mjs) por padrão. As configurações
+das suítes específicas ficam em [tests/config/](tests/config/). Para salvar logs
+de execuções locais, use `tmp/logs/`. O TypeScript grava o cache em `tmp/cache/`.
+
 Para executar `npm run test:e2e`, use um banco isolado em `DATABASE_URL` e
 `E2E_TESTS_ENABLED=true`. A suíte inclui o [fluxo de aprovação por link público](tests/e2e/flows/client_access_public_token.e2e.test.ts).
 Com a opção desativada, o comando pode terminar com código zero sem executar testes.

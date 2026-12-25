@@ -138,8 +138,7 @@ node scripts/verify-native-availability.mjs ../plug_agente ../plug_server $dart
 node scripts/verify-native-availability.mjs ../plug_agente ../plug_server $dart --historical-root ../plug_server/tmp/agent-v1.8.6
 ```
 
-`$dart` é o caminho absoluto do executável Dart do Flutter. O cenário histórico
-usa a [fixture da v1.8.6](../../tool/homologation/agent_1_8_6_availability_test.dart).
+`$dart` é o caminho absoluto do executável Dart do Flutter.
 Os resultados por chamada ficam no plug_node em
 `tmp/native-node-availability/availability-report.json` e
 `tmp/native-node-availability-historical/availability-report.json`.

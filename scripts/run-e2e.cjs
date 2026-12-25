@@ -85,7 +85,8 @@ const run = async () => {
   await logLiveSuiteStatus();
 
   const vitestCli = path.join(root, "node_modules", "vitest", "vitest.mjs");
-  const result = spawnSync(process.execPath, [vitestCli, "run", "-c", "vitest.e2e.config.mjs"], {
+  const config = "tests/config/vitest.e2e.config.mjs";
+  const result = spawnSync(process.execPath, [vitestCli, "run", "-c", config], {
     cwd: root,
     stdio: "inherit",
     env: process.env,

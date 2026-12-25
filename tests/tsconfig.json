@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "tsBuildInfoFile": "../tmp/cache/tsconfig.test.tsbuildinfo",
+    "types": ["node", "vitest/globals"]
+  },
+  "include": ["../src/**/*.ts", "**/*.ts"],
+  "exclude": ["../dist", "../node_modules"]
+}

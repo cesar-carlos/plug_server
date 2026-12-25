@@ -16,13 +16,13 @@ coverage
 !.env.example
 
 # Build artifacts and editor caches
-tsconfig.tsbuildinfo
+tmp
+*.tsbuildinfo
 *.log
 
 # Tests and dev configs not needed in the runtime image
 tests
 vitest.config.mjs
-vitest.e2e.config.mjs
 eslint.config.mjs
 
 # Docs and scripts not used at runtime

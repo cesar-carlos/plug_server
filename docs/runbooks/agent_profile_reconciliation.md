@@ -27,18 +27,39 @@ auditoria podem não ter histórico. Não registre valores pessoais em logs.
 
 ## Recuperação sem perda de dados
 
-1. No agente afetado, preserve uma cópia do perfil local e eventuais edições
-   ainda não sincronizadas. Compare com o catálogo do hub usando a identidade
-   autenticada do próprio agente. Não faça PATCH exploratório.
-2. Se o catálogo do hub for o conteúdo desejado, use o fluxo de recarregar perfil
-   do hub disponível no agente. Ele carrega conteúdo, versão e data juntos,
-   persiste a configuração e invalida o cache do snapshot de registro.
-3. Se houver alterações locais legítimas, reconcilie os campos antes de salvar.
-   A gravação deve usar `expectedProfileVersion` da versão que foi comparada.
-   Um conflito 409 exige nova leitura e comparação, nunca repetição sem condição.
-4. Confirme a persistência local de conteúdo e versão após reinício e um novo
-   registro. Verifique que o aviso não reaparece. Falha de persistência local
-   após PATCH não autoriza repetir a atualização sem consultar o catálogo.
+1. Na instalação afetada, confira o agente e o servidor. Preserve em local
+   protegido os dados e rascunhos que precisará consultar depois da decisão.
+   A comparação não cria um backup das opções descartadas.
+2. Com a sessão do próprio agente, abra **Perfil do agente → Comparar com o
+   servidor**. A consulta lê `GET /api/v1/agents/catalog/{agentId}`. Não é
+   preciso salvar para provocar um conflito. Se veio de **Salvar perfil**, a
+   edição já foi salva localmente. Cancelar a comparação preserva essa edição.
+3. Compare as versões e escolha o valor de cada diferença. **Neste computador**
+   inclui as edições do formulário. **No servidor** mostra o catálogo consultado.
+   Escolher um valor vazio pode apagar um campo opcional. Em **Revisar escolhas**,
+   confira o resultado e onde será salvo. Volte para corrigir ou cancele se
+   houver dúvida.
+4. Ao confirmar, se o resultado já corresponde ao catálogo, só a instalação
+   precisa ser atualizada. Para enviar mudanças, mantenha o agente conectado.
+   O `PATCH /api/v1/agents/{agentId}/profile` usa a versão comparada do servidor
+   em `expectedProfileVersion` (por exemplo, 9 quando o agente ainda está em 8).
+   O agente verifica a configuração local antes do envio e relê o catálogo
+   para conferir conteúdo e versão antes de gravá-los juntos na instalação.
+5. Confira o conteúdo e a versão persistidos ao reabrir o perfil. No próximo
+   registro normal, verifique que o aviso não reaparece para o mesmo agente.
+
+Em conflito de versão (409), resposta incerta ou falha ao salvar localmente,
+mantenha o formulário aberto e compare de novo antes de enviar. Uma gravação no
+hub pode ter sido concluída. Se o erro for `AGENT_DOCUMENT_CONFLICT`, confira
+o CPF/CNPJ e a identidade da instalação. A comparação não transfere vínculos.
+
+Em versões antigas sem essa tela, compare a cópia local com o catálogo por
+leitura autenticada. Use **Recarregar do servidor** somente se puder substituir
+os dados locais. Preserve à parte as edições que precisar reaplicar.
+
+O [teste de reconciliação HTTP](../../tests/integration/agent_self_profile_http.integration.test.ts)
+cobre edição concorrente, recusa da versão antiga, nova leitura e gravação
+condicional com remoção explícita de um campo opcional.
 
 O hub não tem acesso à configuração em disco do agente nem pode decidir quais
 edições locais não sincronizadas descartar. A recuperação exige acesso ao agente

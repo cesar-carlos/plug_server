@@ -76,7 +76,7 @@ jobs:
                 ;;
             esac
             case "$file" in
-              .github/actions/*|src/presentation/socket/*|src/shared/constants/socket_events*|src/shared/utils/payload_frame*|tests/fixtures/socket/*|tests/contract/*|tests/integration/agent_dart_socket_bridge*|tests/integration/sql_operation_dart*)
+              .github/actions/*|src/presentation/socket/*|src/shared/constants/socket_events*|src/shared/utils/payload_frame*|tests/fixtures/socket/*|tests/contract/*|tests/integration/agent_dart_socket_bridge*|tests/integration/sql_operation_dart*|tests/config/vitest.sql-recovery.config.mjs)
                 socket=true
                 ;;
             esac
@@ -87,12 +87,12 @@ jobs:
                 ;;
             esac
             case "$file" in
-              src/presentation/socket/*|tests/performance/*|tests/fixtures/performance/*|scripts/socket-bridge-bench*|vitest.perf.config.mjs)
+              src/presentation/socket/*|tests/performance/*|tests/fixtures/performance/*|scripts/socket-bridge-bench*|tests/config/vitest.perf.config.mjs)
                 bench=true
                 ;;
             esac
             case "$file" in
-              src/presentation/http/*|src/application/*|src/infrastructure/repositories/*|src/infrastructure/redis/*|src/shared/*|src/app.ts|src/server.ts|tests/performance/rest_api*|scripts/run-rest-bench-comparison.mjs|vitest.rest-perf.config.mjs)
+              src/presentation/http/*|src/application/*|src/infrastructure/repositories/*|src/infrastructure/redis/*|src/shared/*|src/app.ts|src/server.ts|tests/performance/rest_api*|scripts/run-rest-bench-comparison.mjs|tests/config/vitest.rest-perf.config.mjs)
                 rest_bench=true
                 ;;
             esac
@@ -234,7 +234,7 @@ jobs:
       - name: Q01 HTTP replicas on PostgreSQL
         env:
           CONTAINER_PERSISTENCE_MODE: prisma
-        run: npx vitest run --config vitest.gestao-q01.config.mjs -t "spawns two HTTP replicas"
+        run: npm run test:gestao-q01 -- -t "spawns two HTTP replicas"
 
       - name: PostgreSQL read projections (required infrastructure)
         env:
@@ -305,7 +305,10 @@ jobs:
       - name: Prepare comparison commit when benchmark is available
         if: steps.base_ref.outputs.available == 'true'
         run: |
-          if [ ! -f bench-base/vitest.perf.config.mjs ]; then
+          # Use the path expected by the comparison revision's npm script.
+          config=tests/config/vitest.perf.config.mjs
+          if [ ! -f "bench-base/$config" ]; then config=vitest.perf.config.mjs; fi
+          if [ ! -f "bench-base/$config" ]; then
             echo "::warning::Comparison commit predates the socket bridge benchmark; this bootstrap run checks correctness only."
             exit 0
           fi
@@ -313,7 +316,7 @@ jobs:
           npm --prefix bench-base run db:generate
           # Compare runtime changes using identical benchmark scenarios on both revisions.
           cp tests/performance/*.ts bench-base/tests/performance/
-          cp vitest.perf.config.mjs bench-base/vitest.perf.config.mjs
+          cp tests/config/vitest.perf.config.mjs "bench-base/$config"
           echo "SOCKET_BRIDGE_BENCH_PAIRED=true" >> "$GITHUB_ENV"
 
       - name: Socket bridge performance bench
@@ -468,22 +471,22 @@ jobs:
       - name: Prepare comparison checkout with the identical REST harness
         if: steps.base_ref.outputs.available == 'true'
         run: |
-          if [ ! -f rest-bench-base/vitest.rest-perf.config.mjs ]; then
+          if [ ! -f rest-bench-base/tests/config/vitest.rest-perf.config.mjs ] && [ ! -f rest-bench-base/vitest.rest-perf.config.mjs ]; then
             echo "::warning::Comparison commit predates the REST API benchmark; this run checks the candidate only."
             exit 0
           fi
           npm --prefix rest-bench-base ci --prefer-offline
           npm --prefix rest-bench-base run db:generate
-          mkdir -p rest-bench-base/tests/performance
+          mkdir -p rest-bench-base/tests/performance rest-bench-base/tests/config
           cp tests/performance/rest_api_bench*.ts rest-bench-base/tests/performance/
-          cp vitest.rest-perf.config.mjs rest-bench-base/
+          cp tests/config/vitest.rest-perf.config.mjs rest-bench-base/tests/config/
       - name: Compare candidate without relaxing regression limits
         env:
           REST_BENCH_GROUP: ${{ matrix.rest_group }}
           REST_BENCH_ISOLATED_DATABASE: "true"
           REST_BENCH_ISOLATED_REDIS: "true"
         run: |
-          if [ -f rest-bench-base/vitest.rest-perf.config.mjs ]; then
+          if [ -f rest-bench-base/tests/config/vitest.rest-perf.config.mjs ]; then
             taskset -p $$
             node --import tsx scripts/run-rest-bench-comparison.mjs --base rest-bench-base
           else
@@ -598,7 +601,7 @@ jobs:
         env:
           RUN_DART_SQL_OPERATION_TRANSPORT: "true"
           FLUTTER_BIN: flutter
-        run: npx vitest run --config vitest.sql-recovery.config.mjs
+        run: npx vitest run --config tests/config/vitest.sql-recovery.config.mjs
 
       - name: Upload cross-project revisions
         if: always()

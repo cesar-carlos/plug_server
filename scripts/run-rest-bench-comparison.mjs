@@ -40,6 +40,7 @@ const templateName = decodeURIComponent(template.pathname.slice(1));
 if (!/^[a-z][a-z0-9_]*_test$/.test(templateName))
   throw new Error("Template must be a dedicated *_test database");
 const roots = { base: path.resolve(process.argv[baseArg + 1]), head: process.cwd() };
+const vitestConfig = "tests/config/vitest.rest-perf.config.mjs";
 const output = path.resolve("tmp/rest-bench-comparison");
 mkdirSync(output, { recursive: true });
 
@@ -54,8 +55,7 @@ const sourceFingerprint = (root) => {
       hash.update(readFileSync(absolute));
     }
   };
-  for (const file of ["src", "package.json", "package-lock.json", "vitest.rest-perf.config.mjs"])
-    visit(file);
+  for (const file of ["src", "package.json", "package-lock.json", vitestConfig]) visit(file);
   for (const file of readdirSync(path.join(root, "tests/performance"))
     .filter((name) => name.startsWith("rest_api_bench"))
     .sort()) {
@@ -155,7 +155,7 @@ try {
             "node_modules/vitest/vitest.mjs",
             "run",
             "--config",
-            "vitest.rest-perf.config.mjs",
+            vitestConfig,
           ],
           {
             cwd: root,

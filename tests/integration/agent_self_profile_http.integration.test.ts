@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createTestServer, type TestServerResult } from "../helpers/test_server";
 import { approveRegistrationByToken } from "./helpers/approve_registration";
-import { seedAgent } from "./helpers/seed_agent";
+import { seedAgent, seedAgentBinding } from "./helpers/seed_agent";
 import { env } from "../../src/shared/config/env";
 import { getTestRepositoryAccess } from "../../src/shared/di/container";
 
@@ -103,6 +103,68 @@ describe("Agent self profile HTTP route", () => {
     expect(persisted?.email).toBe("http-self@test.local");
     expect(persisted?.city).toBe("Tangara da Serra");
     expect(persisted?.lastLoginUserId).toBe(user.userId);
+  });
+
+  it("should preserve concurrent edits until the agent reconciles against the latest catalog version", async () => {
+    const user = await registerApprovedUser(baseUrl, "reconcile");
+    const { agentId } = await seedAgent({
+      name: "Profile reconciliation",
+      phone: "1130303030",
+      notes: "Original notes",
+      address: { city: "Cuiaba", state: "MT" },
+    });
+    await seedAgentBinding(user.userId, agentId);
+    const login = await request(baseUrl)
+      .post("/api/v1/auth/agent-login")
+      .send({ email: user.email, password: user.password, agentId })
+      .expect(200);
+    const authorization = `Bearer ${login.body.accessToken as string}`;
+    const readCatalog = (): request.Test =>
+      request(baseUrl)
+        .get(`/api/v1/agents/catalog/${agentId}`)
+        .set("Authorization", authorization)
+        .expect(200);
+    const changeProfile = (
+      expectedProfileVersion: number,
+      fields: Record<string, unknown>,
+    ): request.Test =>
+      request(baseUrl)
+        .patch(`/api/v1/agents/${agentId}/profile`)
+        .set("Authorization", authorization)
+        .set("Idempotency-Key", randomUUID())
+        .send({ ...fields, expectedProfileVersion });
+
+    const initial = await readCatalog();
+    const comparedVersion = initial.body.agent.profileVersion as number;
+    await changeProfile(comparedVersion, { notes: "Edited on the server" }).expect(200);
+    const localChanges = { phone: null, address: { city: "Sinop" } };
+    const stale = await changeProfile(comparedVersion, {
+      ...localChanges,
+      notes: "Original notes",
+    }).expect(409);
+    expect(stale.body.code).toBe("CONFLICT");
+
+    const current = await readCatalog();
+    expect(current.body.agent).toMatchObject({
+      agentId,
+      profileVersion: comparedVersion + 1,
+      phone: "1130303030",
+      notes: "Edited on the server",
+      address: { city: "Cuiaba", state: "MT" },
+    });
+    const merged = await changeProfile(
+      current.body.agent.profileVersion as number,
+      localChanges,
+    ).expect(200);
+    expect(merged.body.agent).toMatchObject({
+      agentId,
+      profileVersion: comparedVersion + 2,
+      profileUpdatedAt: expect.any(String),
+      phone: null,
+      notes: "Edited on the server",
+      address: { city: "Sinop", state: "MT" },
+    });
+    expect((await readCatalog()).body.agent).toEqual(merged.body.agent);
   });
 
   it("should normalize empty nullable strings to null and clear existing fields", async () => {

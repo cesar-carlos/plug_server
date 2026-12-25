@@ -10,8 +10,8 @@ on:
       - .github/actions/setup-node-project/**
       - src/**
       - tests/integration/*desktop_bootstrap*
-      - vitest.desktop-bootstrap.config.mjs
-      - vitest.sql-recovery.config.mjs
+      - tests/config/vitest.desktop-bootstrap.config.mjs
+      - tests/config/vitest.sql-recovery.config.mjs
       - package.json
       - package-lock.json
   push:
@@ -23,8 +23,8 @@ on:
       - .github/actions/setup-node-project/**
       - src/**
       - tests/integration/*desktop_bootstrap*
-      - vitest.desktop-bootstrap.config.mjs
-      - vitest.sql-recovery.config.mjs
+      - tests/config/vitest.desktop-bootstrap.config.mjs
+      - tests/config/vitest.sql-recovery.config.mjs
       - package.json
       - package-lock.json
 
@@ -81,7 +81,7 @@ jobs:
           "hub=$(git rev-parse HEAD)" | Set-Content tmp/native-agent-revisions.txt
           "agent=$(git -C plug_agente rev-parse HEAD)" | Add-Content tmp/native-agent-revisions.txt
       - name: Cold start, restart and configured private profile
-        run: npx vitest run --config vitest.desktop-bootstrap.config.mjs --reporter=default --reporter=json --outputFile.json=tmp/native-agent-results.json
+        run: npx vitest run --config tests/config/vitest.desktop-bootstrap.config.mjs --reporter=default --reporter=json --outputFile.json=tmp/native-agent-results.json
       - name: Preserve native test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
