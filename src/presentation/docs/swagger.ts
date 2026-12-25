@@ -10,6 +10,7 @@ import path from "node:path";
 
 import pkg from "../../../package.json";
 import { env } from "../../shared/config/env";
+import { REST_CONTRACT_VERSION } from "../../shared/constants/rest_contract";
 import { authSchemas } from "./swagger/auth_schemas";
 import {
   HUB_PAYLOAD_FRAME_COMPRESSION_THRESHOLD_BYTES,
@@ -42,6 +43,8 @@ const routeDocGlobs = [routeDocGlob.split(path.sep).join("/")];
  */
 const swaggerDefinition = {
   openapi: "3.0.0",
+  "x-rest-contract-version": REST_CONTRACT_VERSION,
+  ...(env.buildRevision ? { "x-build-revision": env.buildRevision } : {}),
   info: {
     title: `${env.appName} API`,
     version: pkg.version,

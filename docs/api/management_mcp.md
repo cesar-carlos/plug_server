@@ -9,18 +9,18 @@ tem contrato e verificação próprios.
 
 | Superfície          | Arquivo                                                    | Prefixo                             | Ativação                              |
 | ------------------- | ---------------------------------------------------------- | ----------------------------------- | ------------------------------------- |
-| Execução Client     | `contracts/plug-mcp-rest-v2.json` (2.3.0)                  | `/api/v1`                           | Versão local com extensões negociadas |
+| Execução Client     | `contracts/plug-mcp-rest-v2.json` (2.4.0)                  | `/api/v1`                           | Versão local com extensões negociadas |
 | Gestão (projeção)   | `contracts/plug-mcp-management-v1.json` (0.1.0 provisório) | `/api/v1` + propostas `/management` | Ativação explícita por ambiente       |
 | Console MCP Cliente | —                                                          | `/api/admin`                        | Sessão Client existente               |
 | Console MCP Gestão  | —                                                          | `/api/gestao`                       | M02; P00 só nomeia a rota             |
 | MCP gestão          | —                                                          | `/mcp/gestao`, escopo `se7e:gestao` | M06                                   |
 
-O recorte REST 2.3.0 inclui [ações e lotes protegidos](api_rest_bridge.md#proteções-de-ações-e-lotes-na-versão-230). O inventário V01 descreve as operações OpenAPI e os métodos RPC com a gestão desativada. A presença de uma rota na lista de propostas não garante sua ativação. A opção documentada em [concessões HTTP](management_grants.md) habilita as coleções Client e User e as leituras e solicitações de acesso delegadas. As demais rotas propostas permanecem ausentes.
+O recorte REST 2.4.0 inclui [ações e lotes protegidos](api_rest_bridge.md#proteções-de-ações-e-lotes-na-versão-230). O inventário V01 descreve as operações OpenAPI e os métodos RPC com a gestão desativada. A presença de uma rota na lista de propostas não garante sua ativação. A opção documentada em [concessões HTTP](management_grants.md) habilita as coleções Client e User e as leituras e solicitações de acesso delegadas. As demais rotas propostas permanecem ausentes.
 
 ## Compatibilidade com o cliente anterior
 
 - `npm run contract:check` permanece no gerador de execução.
-- Campos públicos do recorte 2.3.0 não mudam por este arquivo.
+- Campos públicos do recorte 2.4.0 não mudam por este arquivo.
 - Cliente MCP antigo continua autenticando como Client nas rotas já recortadas.
 - Gestão User não usa o adapter de execução nem encaminha SQL.
 

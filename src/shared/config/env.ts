@@ -100,6 +100,11 @@ const envSchema = z.object({
    */
   HUB_INSTANCE_ID: z.string().max(256).default(""),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  BUILD_REVISION: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
+    .optional()
+    .catch(undefined),
   CONTAINER_PERSISTENCE_MODE: z.enum(["auto", "memory", "prisma"]).default("auto"),
   CONTAINER_EMAIL_SENDER_MODE: z.enum(["auto", "noop", "smtp"]).default("auto"),
   /**
@@ -1885,6 +1890,7 @@ const agentHubPresenceEnabled =
 
 export const env = {
   appName: parsedEnv.APP_NAME,
+  buildRevision: parsedEnv.BUILD_REVISION,
   enableActionIoHomologation: parsedEnv.ENABLE_ACTION_IO_HOMOLOGATION,
   rootLandingLang: parsedEnv.ROOT_LANDING_LANG as RootLandingLangConfig,
   hubInstanceId: parsedEnv.HUB_INSTANCE_ID,

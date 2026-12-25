@@ -82,21 +82,24 @@ export const getMyClientAgent = async (
     next(result.error);
     return;
   }
-  const [hasClientToken, isHubConnected] = await Promise.all([
+  const bridge = container.restAgentBridgeService;
+  const [hasClientToken, clusterPresence] = await Promise.all([
     container.clientAgentAccessQueryService.hasClientTokenForAgent(authClient.sub, agentId),
-    (async (): Promise<boolean> =>
-      (await container.restAgentBridgeService.isAgentConnectedCluster?.(agentId)) ??
-      container.restAgentBridgeService.isAgentConnected(agentId))(),
+    bridge.isAgentConnectedCluster?.(agentId),
   ]);
+  // Snapshot local registration after the async lookups. Cluster presence alone cannot attest extensions.
+  const local = bridge.isAgentConnected(agentId);
+  const isHubConnected = local || clusterPresence === true;
   recordClientMeAgentsDetailResponse(isHubConnected);
   response.status(200).json({
     agent: {
       ...toClientAgentDto(result.value, isHubConnected, hasClientToken),
-      sqlOperations: container.restAgentBridgeService.sqlOperationCapabilities?.(agentId) ?? null,
-      sourceIdentity: container.restAgentBridgeService.sourceIdentityCapability?.(agentId) ?? null,
-      sourceSchema: container.restAgentBridgeService.sourceSchemaCapability?.(agentId) ?? null,
-      sourceConstraints:
-        container.restAgentBridgeService.sourceConstraintsCapability?.(agentId) ?? null,
+      capabilityScope: local ? "local" : isHubConnected ? "remote" : "offline",
+      ...(local ? { sourceDiscovery: bridge.sourceDiscoveryCapability(agentId) } : {}),
+      sqlOperations: local ? bridge.sqlOperationCapabilities(agentId) : null,
+      sourceIdentity: local ? bridge.sourceIdentityCapability(agentId) : null,
+      sourceSchema: local ? bridge.sourceSchemaCapability(agentId) : null,
+      sourceConstraints: local ? bridge.sourceConstraintsCapability(agentId) : null,
     },
   });
 };

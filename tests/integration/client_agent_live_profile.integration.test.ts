@@ -80,6 +80,7 @@ const registerAgentAndWaitReady = async (
     encodePayloadFrame({
       agentId,
       capabilities: {
+        extensions: { sourceDiscovery: 1, sourceIdentity: 1, sourceSchema: 1 },
         protocols: ["jsonrpc-v2"],
         encodings: ["json"],
         compressions: ["none"],
@@ -277,6 +278,12 @@ describe("Client agent live profile API", () => {
       });
       expect(response.body.agent.notes).toBe("TESTE DE SISTEMA");
       expect(response.body.agent.isHubConnected).toBe(true);
+      expect(response.body.agent).toMatchObject({
+        capabilityScope: "local",
+        sourceDiscovery: 1,
+        sourceIdentity: 1,
+        sourceSchema: 1,
+      });
 
       const persisted = await repositories.agent.findById(agentId);
       expect(persisted).not.toBeNull();
@@ -461,6 +468,12 @@ describe("Client agent live profile API", () => {
       expect(response.body.agent.tradeName).toBe("Versioned Trade");
       expect(response.body.agent.email).toBe("versioned@test.local");
       expect(response.body.agent.isHubConnected).toBe(true);
+      expect(response.body.agent).toMatchObject({
+        capabilityScope: "local",
+        sourceDiscovery: 1,
+        sourceIdentity: 1,
+        sourceSchema: 1,
+      });
 
       const persisted = await repositories.agent.findById(agentId);
       expect(persisted?.name).toBe("Versioned Snapshot");

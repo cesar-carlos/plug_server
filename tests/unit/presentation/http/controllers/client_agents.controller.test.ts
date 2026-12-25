@@ -14,6 +14,8 @@ const mockListApprovedAgentsPage = vi.fn();
 const mockFindApprovedAgent = vi.fn();
 const mockHasClientTokenForAgent = vi.fn();
 const mockIsAgentConnected = vi.fn();
+const mockCluster = vi.fn();
+const mockDiscovery = vi.fn();
 const mockGetConnectedAgentIdSet = vi.fn();
 const mockSourceSchemaCapability = vi.fn((..._args: unknown[]) => 1);
 const mockSourceConstraintsCapability = vi.fn((..._args: unknown[]) => 1);
@@ -26,6 +28,10 @@ vi.mock("../../../../../src/shared/di/container", () => ({
       hasClientTokenForAgent: (...args: unknown[]) => mockHasClientTokenForAgent(...args),
     },
     restAgentBridgeService: {
+      sqlOperationCapabilities: () => null,
+      sourceIdentityCapability: () => 1,
+      isAgentConnectedCluster: (...args: unknown[]) => mockCluster(...args),
+      sourceDiscoveryCapability: (...args: unknown[]) => mockDiscovery(...args),
       sourceSchemaCapability: (...args: unknown[]) => mockSourceSchemaCapability(...args),
       sourceConstraintsCapability: (...args: unknown[]) => mockSourceConstraintsCapability(...args),
       isAgentConnected: (...args: unknown[]) => mockIsAgentConnected(...args),
@@ -69,6 +75,8 @@ describe("client_agents.controller", () => {
     mockFindApprovedAgent.mockReset();
     mockHasClientTokenForAgent.mockReset();
     mockIsAgentConnected.mockReset();
+    mockCluster.mockReset();
+    mockDiscovery.mockReset();
     mockGetConnectedAgentIdSet.mockReset();
   });
 
@@ -104,32 +112,50 @@ describe("client_agents.controller", () => {
   });
 
   describe("getMyClientAgent", () => {
-    it("should map isHubConnected via restAgentBridgeService", async () => {
-      mockFindApprovedAgent.mockResolvedValue(ok(sampleAgent));
-      mockIsAgentConnected.mockReturnValue(false);
-      mockHasClientTokenForAgent.mockResolvedValue(false);
+    it.each([
+      { local: true, cluster: true, scope: "local", discovery: 1 },
+      { local: true, cluster: false, scope: "local", discovery: null },
+      { local: false, cluster: true, scope: "remote" },
+      { local: false, cluster: false, scope: "offline" },
+    ])(
+      "distinguishes $scope observation from missing support ($discovery)",
+      async ({ local, cluster, scope, discovery }) => {
+        mockFindApprovedAgent.mockResolvedValue(ok(sampleAgent));
+        mockIsAgentConnected.mockReturnValue(local);
+        mockCluster.mockResolvedValue(cluster);
+        mockDiscovery.mockReturnValue(discovery);
+        mockHasClientTokenForAgent.mockResolvedValue(false);
 
-      const response = Object.assign(new EventEmitter(), {
-        locals: {
-          authClient: { sub: "client-1" },
-          validated: { params: { agentId: "agent-a" } },
-        },
-        status: vi.fn().mockReturnThis(),
-        json: vi.fn(),
-      }) as unknown as Response;
-      const next = vi.fn();
+        const response = Object.assign(new EventEmitter(), {
+          locals: {
+            authClient: { sub: "client-1" },
+            validated: { params: { agentId: "agent-a" } },
+          },
+          status: vi.fn().mockReturnThis(),
+          json: vi.fn(),
+        }) as unknown as Response;
+        const next = vi.fn();
 
-      await getMyClientAgent({} as never, response, next);
+        await getMyClientAgent({} as never, response, next);
 
-      expect(mockIsAgentConnected).toHaveBeenCalledWith("agent-a");
-      expect(response.json).toHaveBeenCalledWith({
-        agent: expect.objectContaining({
-          agentId: "agent-a",
-          isHubConnected: false,
-          sourceSchema: 1,
-          sourceConstraints: 1,
-        }),
-      });
-    });
+        expect(mockIsAgentConnected).toHaveBeenCalledWith("agent-a");
+        if (!local) {
+          expect(mockDiscovery).not.toHaveBeenCalled();
+          expect(vi.mocked(response.json).mock.calls[0]?.[0]).not.toHaveProperty(
+            "agent.sourceDiscovery",
+          );
+        }
+        expect(response.json).toHaveBeenCalledWith({
+          agent: expect.objectContaining({
+            agentId: "agent-a",
+            isHubConnected: cluster || local,
+            capabilityScope: scope,
+            ...(local ? { sourceDiscovery: discovery } : {}),
+            sourceSchema: local ? 1 : null,
+            sourceConstraints: local ? 1 : null,
+          }),
+        });
+      },
+    );
   });
 });

@@ -6,6 +6,9 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- O [contrato REST 2.4.0](docs/api/api_rest_bridge.md#contrato-versionado-do-plug_mcp) distingue presença local, remota e offline no detalhe do agente. O OpenAPI identifica a versão REST e, se configurada, a revisão pública do build.
+- O OpenAPI documenta as duas formas das listas de agentes, com e sem paginação, e os formatos de resposta da auditoria e dos dispositivos.
+
 - A CI executa as duas suítes de administração global em um PostgreSQL separado e exige que todos os casos rodem nessa etapa.
 
 - O [diretório administrativo](docs/api/admin_directory.md) permite consultar contas, decidir registros de proprietários, transferir e reativar agentes, consultar eventos e cancelar inscrições Web Push. O contrato de gestão cobre 84 operações HTTP.

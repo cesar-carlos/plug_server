@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { buildSwaggerSpec } from "../../src/presentation/docs/swagger";
 import { supportedAgentRpcMethods } from "../../src/shared/validators/agent_command";
@@ -60,6 +60,71 @@ it("management projection lists every OpenAPI operation and does not replace the
     contractVersion: string;
     paths: Record<string, unknown>;
   };
-  expect(execution.contractVersion).toBe("2.3.0");
+  expect(execution.contractVersion).toBe("2.4.0");
+  expect(spec).toHaveProperty("x-rest-contract-version", execution.contractVersion);
   expect(Object.keys(execution.paths).length).toBe(11);
 });
+
+it("documents all three agent pagination fields together and always returns an agent ID", () => {
+  const { spec } = buildSwaggerSpec();
+  const paging = ["page", "pageSize", "total"];
+  const pageProperties = Object.fromEntries(paging.map((key) => [key, { type: "integer" }]));
+  for (const route of ["/me/agents", "/users/{userId}/agents", "/agents"]) {
+    const schema = [
+      "paths",
+      route,
+      "get",
+      "responses",
+      "200",
+      "content",
+      "application/json",
+      "schema",
+    ];
+    expect(spec).toHaveProperty(
+      [...schema, "required"],
+      expect.arrayContaining(["count", "agents"]),
+    );
+    expect(spec).toHaveProperty(
+      [...schema, "properties"],
+      expect.objectContaining(
+        Object.fromEntries(
+          Object.entries(pageProperties).map(([key, shape]) => [
+            key,
+            expect.objectContaining(shape),
+          ]),
+        ),
+      ),
+    );
+    expect(spec).toHaveProperty(
+      [...schema, "oneOf"],
+      [{ required: paging }, { not: { anyOf: paging.map((key) => ({ required: [key] })) } }],
+    );
+    expect(spec).toHaveProperty(
+      [...schema, "properties", "agents", "items"],
+      route === "/agents"
+        ? expect.objectContaining({ required: expect.arrayContaining(["agentId"]) })
+        : { $ref: "#/components/schemas/UserAgentEnriched" },
+    );
+  }
+  expect(spec).toHaveProperty(
+    ["components", "schemas", "UserAgentEnriched", "required"],
+    expect.arrayContaining(["agentId"]),
+  );
+});
+
+it.each(["a".repeat(40), "invalid/revision", "f".repeat(41)])(
+  "only publishes a complete build revision matching the approved format (%s)",
+  async (revision) => {
+    vi.resetModules();
+    vi.stubEnv("BUILD_REVISION", revision);
+    try {
+      const { buildSwaggerSpec: build } = await import("../../src/presentation/docs/swagger");
+      const { spec } = build();
+      if (revision === "a".repeat(40)) expect(spec).toHaveProperty("x-build-revision", revision);
+      else expect(spec).not.toHaveProperty("x-build-revision");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  },
+);

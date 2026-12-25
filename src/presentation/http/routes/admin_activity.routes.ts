@@ -27,7 +27,35 @@ adminActivityRouter.use(...requirePrincipalAuthAndFreshActiveAccount, requireRol
  *       - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100 } }
  *       - { in: query, name: search, schema: { type: string, maxLength: 120 } }
  *     responses:
- *       200: { description: "Page of audit events (data.items, total, page, pageSize)" }
+ *       200:
+ *         description: Audit metadata
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, data]
+ *               properties:
+ *                 success: { type: boolean, enum: [true] }
+ *                 requestId: { type: string }
+ *                 data:
+ *                   type: object
+ *                   required: [items, total, page, pageSize]
+ *                   properties:
+ *                     total: { type: integer, minimum: 0 }
+ *                     page: { type: integer, minimum: 1 }
+ *                     pageSize: { type: integer, minimum: 1, maximum: 100 }
+ *                     items:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         required: [id, label, status, revision]
+ *                         properties:
+ *                           id: { type: string }
+ *                           label: { type: string }
+ *                           status: { type: string }
+ *                           revision: { type: string, format: date-time }
+ *                           ownerId: { type: string }
+ *                           agentId: { type: string }
  * /admin/activity/devices:
  *   get:
  *     summary: Admin Web Push subscriptions without credentials
@@ -37,7 +65,34 @@ adminActivityRouter.use(...requirePrincipalAuthAndFreshActiveAccount, requireRol
  *       - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100 } }
  *       - { in: query, name: search, schema: { type: string, format: uuid } }
  *     responses:
- *       200: { description: "Page of subscriptions (data.items, total, page, pageSize)" }
+ *       200:
+ *         description: Web Push subscriptions
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, data]
+ *               properties:
+ *                 success: { type: boolean, enum: [true] }
+ *                 requestId: { type: string }
+ *                 data:
+ *                   type: object
+ *                   required: [items, total, page, pageSize]
+ *                   properties:
+ *                     total: { type: integer, minimum: 0 }
+ *                     page: { type: integer, minimum: 1 }
+ *                     pageSize: { type: integer, minimum: 1, maximum: 100 }
+ *                     items:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         required: [id, label, status, revision, ownerId]
+ *                         properties:
+ *                           id: { type: string }
+ *                           label: { type: string }
+ *                           status: { type: string, enum: [subscribed] }
+ *                           revision: { type: string, format: date-time }
+ *                           ownerId: { type: string }
  * /admin/activity/devices/{installationId}/revoke:
  *   post:
  *     summary: Admin revoke the last observed subscription and cancel queued deliveries

@@ -114,6 +114,19 @@ export const agentCatalogSchemas = {
       "hasClientToken",
     ],
     properties: {
+      capabilityScope: {
+        type: "string",
+        enum: ["local", "remote", "offline"],
+        description:
+          "Detail only. Only a local registration supplies capability evidence. Remote presence is an observation on another replica, where capabilities remain unknown here.",
+      },
+      sourceDiscovery: {
+        type: "integer",
+        enum: [1, null],
+        nullable: true,
+        description:
+          "Local detail only. Discovery v1 negotiated, or null when unsupported. Omitted for remote and offline observations.",
+      },
       sourceSchema: {
         type: "integer",
         enum: [1],

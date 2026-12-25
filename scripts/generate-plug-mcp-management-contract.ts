@@ -57,8 +57,14 @@ const executionHash = (file: string): string | null =>
   existsSync(file) ? createHash("sha256").update(readFileSync(file)).digest("hex") : null;
 
 const buildContract = (): JsonRecord => {
-  const built = buildSwaggerSpec();
-  const spec = built.spec as { openapi?: string; info?: { version?: string }; paths?: JsonRecord };
+  const spec = { ...buildSwaggerSpec().spec } as {
+    openapi?: string;
+    info?: { version?: string };
+    paths?: JsonRecord;
+    "x-build-revision"?: string;
+  };
+  // Deployments at different revisions can expose the exact same OpenAPI contract.
+  delete spec["x-build-revision"];
   const operations = Object.entries(spec.paths ?? {}).flatMap(([path, item]) =>
     METHODS.filter((method) => method in asRecord(item)).map((method) => ({
       method: method.toUpperCase(),
@@ -109,7 +115,7 @@ const buildContract = (): JsonRecord => {
       prefix: "/api/v1",
       pathCount: Object.keys(spec.paths ?? {}).length,
       operationCount: operations.length,
-      specSha256: createHash("sha256").update(built.json).digest("hex"),
+      specSha256: createHash("sha256").update(JSON.stringify(spec)).digest("hex"),
       operations,
     },
     rpc: {

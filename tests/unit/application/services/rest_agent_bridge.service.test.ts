@@ -105,7 +105,12 @@ describe("RestAgentBridgeService", () => {
     agents[0]!.capabilities.extensions = { sqlOperations: { enabled: false, version: 1 } };
     expect(service.sqlOperationCapabilities("agent-1")).toBeNull();
     for (const version of [1, 2, null]) {
-      agents[0]!.capabilities.extensions = { sourceSchema: version, sourceConstraints: version };
+      agents[0]!.capabilities.extensions = {
+        sourceSchema: version,
+        sourceConstraints: version,
+        sourceDiscovery: version,
+      };
+      expect(service.sourceDiscoveryCapability("agent-1")).toBe(version === 1 ? 1 : null);
       expect(service.sourceSchemaCapability("agent-1")).toBe(version === 1 ? 1 : null);
       expect(service.sourceConstraintsCapability("agent-1")).toBe(version === 1 ? 1 : null);
     }

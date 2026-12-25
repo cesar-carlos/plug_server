@@ -32,6 +32,10 @@ export class RestAgentBridgeService {
     return limits ? { version: 1 as const, ...limits } : null;
   }
 
+  sourceDiscoveryCapability(agentId: string): 1 | null {
+    return this.sourceCapability(agentId, "sourceDiscovery");
+  }
+
   sourceIdentityCapability(agentId: string): 1 | null {
     return this.sourceCapability(agentId, "sourceIdentity");
   }
@@ -46,7 +50,7 @@ export class RestAgentBridgeService {
 
   private sourceCapability(
     agentId: string,
-    name: "sourceIdentity" | "sourceSchema" | "sourceConstraints",
+    name: "sourceDiscovery" | "sourceIdentity" | "sourceSchema" | "sourceConstraints",
   ): 1 | null {
     const caps = this.connectedAgentsRegistry.findById(agentId)?.capabilities;
     return caps && isRecord(caps.extensions) && caps.extensions[name] === 1 ? 1 : null;

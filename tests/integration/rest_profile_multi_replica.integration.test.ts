@@ -71,6 +71,7 @@ const registerAgentAndWaitReady = async (socket: ClientSocket, agentId: string):
     encodePayloadFrame({
       agentId,
       capabilities: {
+        extensions: { sourceDiscovery: 1, sourceIdentity: 1, sourceSchema: 1 },
         protocols: ["jsonrpc-v2"],
         encodings: ["json"],
         compressions: ["none"],
@@ -266,6 +267,22 @@ describe("REST profiles with two Prisma/Redis replicas", () => {
       .set("Authorization", `Bearer ${fixture.clientAccessToken}`);
     expect(detail.status).toBe(200);
     expect(detail.body.agent.isHubConnected).toBe(true);
+    expect(detail.body.agent).toMatchObject({
+      capabilityScope: "remote",
+      sourceIdentity: null,
+      sourceSchema: null,
+    });
+    expect(detail.body.agent).not.toHaveProperty("sourceDiscovery");
+    const localDetail = await request(serverB.baseUrl)
+      .get(`/api/v1/client/me/agents/${fixture.agentId}`)
+      .set("Authorization", `Bearer ${fixture.clientAccessToken}`)
+      .expect(200);
+    expect(localDetail.body.agent).toMatchObject({
+      capabilityScope: "local",
+      sourceDiscovery: 1,
+      sourceIdentity: 1,
+      sourceSchema: 1,
+    });
     agent.disconnect();
     await expect
       .poll(

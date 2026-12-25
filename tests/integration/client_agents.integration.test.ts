@@ -244,6 +244,8 @@ describe("Client agent access API", () => {
     expect(okResponse.body.agent.tradeName).toBe("Single Trade");
     expect(okResponse.body.agent.status).toBe("inactive");
     expect(okResponse.body.agent.isHubConnected).toBe(false);
+    expect(okResponse.body.agent.capabilityScope).toBe("offline");
+    expect(okResponse.body.agent).not.toHaveProperty("sourceDiscovery");
 
     const forbiddenResponse = await request(app)
       .get(`/api/v1/client/me/agents/${unapproved.agentId}`)

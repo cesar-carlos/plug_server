@@ -124,11 +124,23 @@ agentsRouter.post(
  *             schema:
  *               type: object
  *               required: [agents, count]
+ *               description: Supplying page or pageSize returns all three pagination fields. Unpaged requests omit all three.
+ *               oneOf:
+ *                 - required: [page, pageSize, total]
+ *                 - not:
+ *                     anyOf:
+ *                       - required: [page]
+ *                       - required: [pageSize]
+ *                       - required: [total]
  *               properties:
+ *                 page: {type: integer, minimum: 1}
+ *                 pageSize: {type: integer, minimum: 1, maximum: 100}
+ *                 total: {type: integer, minimum: 0}
  *                 agents:
  *                   type: array
  *                   items:
  *                     type: object
+ *                     required: [agentId]
  *                     properties:
  *                       agentId:
  *                         type: string

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { buildSwaggerSpec } from "../src/presentation/docs/swagger";
+import { REST_CONTRACT_VERSION } from "../src/shared/constants/rest_contract";
 
 type JsonRecord = Record<string, unknown>;
 type OpenApi = {
@@ -32,7 +33,9 @@ if (!Number.isInteger(CONTRACT_MAJOR) || CONTRACT_MAJOR < 1)
   throw new Error("--major must be a positive integer");
 const CONTRACT_VERSION =
   process.env.PLUG_MCP_CONTRACT_VERSION ??
-  `${CONTRACT_MAJOR}.${CONTRACT_MAJOR === 1 ? 15 : CONTRACT_MAJOR === 2 ? 3 : 0}.0`;
+  (CONTRACT_MAJOR === 2
+    ? REST_CONTRACT_VERSION
+    : `${CONTRACT_MAJOR}.${CONTRACT_MAJOR === 1 ? 15 : 0}.0`);
 const target = resolve(process.cwd(), "contracts", `plug-mcp-rest-v${CONTRACT_MAJOR}.json`);
 const baselineTarget = resolve(
   process.cwd(),

@@ -436,7 +436,23 @@ Com `SWAGGER_ENABLED=true`, use `GET /docs/` para navegar pelas rotas.
 
 ### Contrato versionado do plug_mcp
 
-O [contrato REST 2.3.0](../../contracts/plug-mcp-rest-v2.json) inclui
+O [contrato REST 2.4.0](../../contracts/plug-mcp-rest-v2.json) informa a versão em
+`x-rest-contract-version` no OpenAPI. `info.version` identifica o pacote da API.
+Para identificar um build, defina `BUILD_REVISION` com o SHA Git de 40 caracteres
+hexadecimais minúsculos. O campo público `x-build-revision` é omitido sem valor válido.
+
+Em `GET /client/me/agents/{agentId}`, o campo `agent.capabilityScope` distingue
+`local` (conexão observada nesta réplica), `remote` (presença no cluster sem registro
+local) e `offline` (sem presença observada). Só uma conexão local informa
+`sourceDiscovery` como 1 ou nulo. Quando a presença for remota, confirme a afinidade
+da requisição com a réplica do agente antes de diagnosticar falta de suporte.
+O detalhe não autoriza reenviar comandos com resultado incerto.
+
+Para `GET /me/agents`, `GET /users/{userId}/agents` e `GET /agents`, envie
+`page` e `pageSize` para obter os dois valores e `total` junto de `agents` e
+`count`. Sem parâmetros de paginação, o formato legado continua válido.
+
+O contrato mantém as extensões introduzidas em 2.3.0, incluindo
 `agent.action.listAvailable` e variantes protegidas de ações e lotes na união de comandos. A versão anterior
 [1.15.0](../../contracts/plug-mcp-rest-v1.json) permanece disponível.
 Os números 1.x nas seções de persona-v2 indicam quando cada extensão foi
