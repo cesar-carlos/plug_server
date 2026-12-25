@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- O Docker e a CI usam Node.js 26.15.1. A atualização inclui correções de segurança do Nodemailer e do CodeQL, além de novas versões do driver PostgreSQL, da validação de telefones, do OpenTelemetry e das ferramentas de desenvolvimento e teste.
+
 - O [contrato REST 2.4.0](docs/api/api_rest_bridge.md#contrato-versionado-do-plug_mcp) distingue presença local, remota e offline no detalhe do agente. O OpenAPI identifica a versão REST e, se configurada, a revisão pública do build.
 - O OpenAPI documenta as duas formas das listas de agentes, com e sem paginação, e os formatos de resposta da auditoria e dos dispositivos.
 

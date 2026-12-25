@@ -8,8 +8,8 @@ partes, verifica o acesso e encaminha as mensagens JSON-RPC.
 
 ## Executar localmente
 
-Use Node.js **26.15.0** com npm e um PostgreSQL de desenvolvimento. Na raiz do
-projeto, confira se `node --version` corresponde a [`.nvmrc`](.nvmrc). Se você
+Use a versão do Node.js indicada em [`.nvmrc`](.nvmrc), com npm e um PostgreSQL
+de desenvolvimento. Confira a versão ativa com `node --version`. Se você
 já usava outra versão, siga o [guia de atualização do Node](docs/configuration.md#atualizar-o-node-do-servidor).
 
 1. Copie [`.env.example`](.env.example) para `.env` se o arquivo ainda não existir.
