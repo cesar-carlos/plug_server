@@ -33,7 +33,14 @@ export class PrismaPendingClientAgentAccessWriter implements IPendingClientAgent
     }
     const ordered = [...items].sort(byPairThenId);
     await prismaClient.$transaction(async (tx) => {
-      for (const { request, token, attempt, notificationIntent, delegated } of ordered) {
+      for (const {
+        request,
+        token,
+        attempt,
+        notificationIntent,
+        delegated,
+        expectedOwnerId,
+      } of ordered) {
         // MANAGEMENT_LOCK_ORDER: client → agent_identity → access_request → grant (delegated only) → attempt → intent
         await tx.$queryRaw`SELECT 1 FROM clients WHERE id = ${request.clientId} FOR UPDATE`;
         await tx.$queryRaw`
@@ -45,6 +52,19 @@ export class PrismaPendingClientAgentAccessWriter implements IPendingClientAgent
           FOR UPDATE
         `;
 
+        // A transfer must also invalidate a request prepared before the lock was acquired.
+        if (
+          expectedOwnerId &&
+          !(await tx.agentIdentity.findFirst({
+            where: {
+              agentId: request.agentId,
+              userId: expectedOwnerId,
+              agent: { status: "active" },
+            },
+            select: { agentId: true },
+          }))
+        )
+          throw conflict("Access request unavailable");
         if (delegated) {
           const { clientId, agentId } = request;
           await tx.$queryRaw`SELECT 1 FROM management_grants WHERE id=${delegated.grantId} FOR UPDATE`;

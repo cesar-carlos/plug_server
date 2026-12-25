@@ -65,6 +65,7 @@ verificação realizada e a pendência. Mantenha evidências datadas fora do ín
 
 ## Gestão MCP
 
+- **Diretório global, proprietários, transferência, reativação, auditoria, aparelhos** · [Uso](api/admin_directory.md) · [Diretório](../src/presentation/http/routes/admin_directory.routes.ts) · [Atividade](../src/presentation/http/routes/admin_activity.routes.ts) · [Teste](../tests/integration/admin_directory.integration.test.ts)
 - **Contrato de gestão, projeção V01** · [Versões](api/management_mcp.md#versões-e-prefixos) · [gerador](../scripts/generate-plug-mcp-management-contract.ts) · `contract:management:check` e [cobertura](../tests/contract/management_openapi_coverage.contract.test.ts)
 - **H03, management-grants, MCP_MANAGEMENT_ENABLED** · [Emissão e revogação](api/management_grants.md#gestão-humana) · [rotas](../src/presentation/http/routes/management.routes.ts) e [concessões](../src/application/services/management_grant.service.ts) · [teste](../tests/unit/application/services/management_grant.service.test.ts)
 - **H03, /management/agents, /management/access-requests** · [Leitura](api/management_grants.md#leitura-delegada) e [pedidos](api/management_grants.md#pedidos-delegados) · [serviço](../src/application/services/management_surface.service.ts) · [HTTP](../tests/integration/management_surface.integration.test.ts)

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createApp } from "../../src/app";
 import { resetGestaoF09BlockOrigins } from "../../src/application/services/gestao_f09_status_origin";
+import { Client } from "../../src/domain/entities/client.entity";
 import { User } from "../../src/domain/entities/user.entity";
 import { getTestRepositoryAccess } from "../../src/shared/di/container";
 import { approveRegistrationByToken } from "./helpers/approve_registration";
@@ -36,11 +37,11 @@ describe("F09 hub HTTP (H025 H026 H027 H073)", () => {
     const otherId = otherReg.body.user.id as string;
     const owned = await seedAgent({
       name: `F09 Owned ${Date.now()}`,
-      cnpjCpf: `f09-owned-${Date.now()}`,
+      cnpjCpf: `1${Date.now()}`,
     });
     const logged = await seedAgent({
       name: `F09 Login ${Date.now()}`,
-      cnpjCpf: `f09-login-${Date.now()}`,
+      cnpjCpf: `2${Date.now()}`,
     });
     await seedAgentBinding(ownerId, owned.agentId);
     await seedAgentBinding(otherId, logged.agentId);
@@ -68,9 +69,20 @@ describe("F09 hub HTTP (H025 H026 H027 H073)", () => {
     await approveRegistrationByToken(app, ownerReg.body.approvalToken as string);
     const ownerId = ownerReg.body.user.id as string;
     const clientId = randomUUID();
+    await repositories.client.save(
+      Client.create({
+        id: clientId,
+        userId: ownerId,
+        email: clientId + "@example.test",
+        name: "Test",
+        lastName: "Client",
+        status: "active",
+        passwordHash: "fixture",
+      }),
+    );
     const agent = await seedAgent({
       name: `F09 Deact ${Date.now()}`,
-      cnpjCpf: `f09-deact-${Date.now()}`,
+      cnpjCpf: `3${Date.now()}`,
     });
     await seedAgentBinding(ownerId, agent.agentId);
     await repositories.clientAgentAccess.addAccess(clientId, agent.agentId);
@@ -80,9 +92,11 @@ describe("F09 hub HTTP (H025 H026 H027 H073)", () => {
       .set("Authorization", "Bearer " + admin.accessToken)
       .set("X-MCP-Expected-Version", "stale")
       .expect(409);
+    const persisted = await repositories.agent.findById(agent.agentId);
+    if (!persisted) throw new Error("Missing seeded installation");
     const deleted = await request(app)
       .delete(`/api/v1/agents/catalog/${agent.agentId}`)
-      .set("X-MCP-Expected-Version", agent.updatedAt.toISOString())
+      .set("X-MCP-Expected-Version", persisted.updatedAt.toISOString())
       .set("Authorization", `Bearer ${admin.accessToken}`);
     expect(deleted.status).toBe(200);
     expect(deleted.body.agent.status).toBe("inactive");

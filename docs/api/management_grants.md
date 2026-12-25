@@ -1,6 +1,6 @@
 # Concessões HTTP de gestão H03
 
-As nove operações opcionais usam o prefixo `/api/v1`. A implantação padrão mantém as rotas ausentes. Ative no hub apenas depois das migrações do PostgreSQL e do cadastro das origens do backend MCP.
+As doze operações opcionais usam o prefixo `/api/v1`. A implantação padrão mantém as rotas ausentes. Ative no hub apenas depois das migrações do PostgreSQL e do cadastro das origens do backend MCP.
 
 ```dotenv
 MCP_MANAGEMENT_ENABLED=true

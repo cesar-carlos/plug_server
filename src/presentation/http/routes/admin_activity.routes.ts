@@ -1,0 +1,81 @@
+import { Router } from "express";
+import { z } from "zod";
+import {
+  requirePrincipalAuthAndFreshActiveAccount,
+  requireRole,
+} from "../middlewares/auth.middleware";
+import { adminUserStatusRateLimit } from "../middlewares/rate_limit.middleware";
+import { validateRequest } from "../middlewares/validate.middleware";
+import { asyncHandler } from "../middlewares/async_handler";
+import { listActivity, revokeDevice } from "../controllers/admin_activity.controller";
+import { pwaInstallationParams } from "../validators/pwa.validator";
+
+export const adminActivityRouter = Router();
+const paging = {
+  page: z.coerce.number().int().min(1).max(10000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+};
+adminActivityRouter.use(...requirePrincipalAuthAndFreshActiveAccount, requireRole("admin"));
+/**
+ * @openapi
+ * /admin/activity/audit:
+ *   get:
+ *     summary: Admin audit metadata without event payloads
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: page, schema: { type: integer, minimum: 1, maximum: 10000 } }
+ *       - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100 } }
+ *       - { in: query, name: search, schema: { type: string, maxLength: 120 } }
+ *     responses:
+ *       200: { description: "Page of audit events (data.items, total, page, pageSize)" }
+ * /admin/activity/devices:
+ *   get:
+ *     summary: Admin Web Push subscriptions without credentials
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: page, schema: { type: integer, minimum: 1, maximum: 10000 } }
+ *       - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100 } }
+ *       - { in: query, name: search, schema: { type: string, format: uuid } }
+ *     responses:
+ *       200: { description: "Page of subscriptions (data.items, total, page, pageSize)" }
+ * /admin/activity/devices/{installationId}/revoke:
+ *   post:
+ *     summary: Admin revoke the last observed subscription and cancel queued deliveries
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: installationId, required: true, schema: { type: string, format: uuid } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [clientId, revision]
+ *             properties:
+ *               clientId: { type: string, format: uuid }
+ *               revision: { type: string, format: date-time }
+ *     responses:
+ *       204: { description: Revoked }
+ *       409: { description: Subscription changed }
+ */
+adminActivityRouter.get(
+  "/audit",
+  validateRequest({
+    query: z.strictObject({ ...paging, search: z.string().trim().min(1).max(120).optional() }),
+  }),
+  asyncHandler(listActivity("audit")),
+);
+adminActivityRouter.get(
+  "/devices",
+  validateRequest({ query: z.strictObject({ ...paging, search: z.uuid().optional() }) }),
+  asyncHandler(listActivity("devices")),
+);
+adminActivityRouter.post(
+  "/devices/:installationId/revoke",
+  adminUserStatusRateLimit,
+  validateRequest({
+    params: pwaInstallationParams,
+    body: z.strictObject({ clientId: z.uuid(), revision: z.iso.datetime({ precision: 3 }) }),
+  }),
+  asyncHandler(revokeDevice),
+);

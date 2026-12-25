@@ -294,6 +294,7 @@ export class ClientAgentAccessRequestService {
     await delegated?.revalidate();
     await this.pendingAccessWriter.writePendingRequests(
       pendingRows.map((row) => ({
+        expectedOwnerId: row.owner.id,
         request: row.request,
         token: row.token,
         attempt: row.attempt,

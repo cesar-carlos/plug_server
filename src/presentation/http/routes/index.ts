@@ -15,6 +15,8 @@ import { healthQuerySchema } from "../validators/health.validator";
 import { agentsRouter } from "./agents.routes";
 import { authRouter } from "./auth.routes";
 import { agentCatalogRouter } from "./agent_catalog.routes";
+import { adminActivityRouter } from "./admin_activity.routes";
+import { adminDirectoryRouter } from "./admin_directory.routes";
 import { adminUsersRouter } from "./admin_users.routes";
 import { userAgentsRouter } from "./user_agents.routes";
 import { clientAuthRouter } from "./client_auth.routes";
@@ -25,6 +27,8 @@ import { userClientsRouter } from "./user_clients.routes";
 export const httpRouter = Router();
 if (env.managementOrigins.size > 0) httpRouter.use(createManagementRouter());
 
+httpRouter.use("/admin/activity", adminActivityRouter);
+httpRouter.use("/admin", adminDirectoryRouter);
 httpRouter.use("/client/me/pwa", pwaRouter);
 
 httpRouter.use("/auth", authRouter);

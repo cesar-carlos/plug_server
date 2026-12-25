@@ -31,8 +31,19 @@ it("management projection lists every OpenAPI operation and does not replace the
   const projected = contract.api.operations.map((row) => `${row.method} ${row.path}`);
   expect(contract.doesNotReplaceExecutionContract).toBe(true);
   expect(contract.reviewedCommit).toBeNull();
-  expect(contract.api.operationCount).toBe(77);
-  expect(contract.api.pathCount).toBe(69);
+  expect(contract.api.operationCount).toBe(84);
+  expect(contract.api.pathCount).toBe(76);
+  expect(projected).toEqual(
+    expect.arrayContaining([
+      "GET /admin/directory",
+      "POST /admin/registrations/{userId}/decision",
+      "POST /admin/agents/{agentId}/transfer",
+      "POST /admin/agents/{agentId}/reactivate",
+      "GET /admin/activity/audit",
+      "GET /admin/activity/devices",
+      "POST /admin/activity/devices/{installationId}/revoke",
+    ]),
+  );
   expect(projected.sort()).toEqual(documented.sort());
   expect(contract.rpc.methods).toEqual([...supportedAgentRpcMethods]);
   expect(contract.proposed.status).toBe("not-mounted");

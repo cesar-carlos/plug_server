@@ -4,6 +4,7 @@ import type { ManagementNotificationIntent } from "../entities/management_grant.
 import type { ClientAgentAccessApprovalToken } from "../repositories/client_agent_access_approval_token.repository.interface";
 
 export type PendingClientAgentAccessWriteItem = {
+  readonly expectedOwnerId?: string;
   readonly delegated?: {
     readonly prior: ClientAgentAccessRequest | null;
     readonly grantId: string;

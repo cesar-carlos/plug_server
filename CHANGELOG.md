@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- O [diretório administrativo](docs/api/admin_directory.md) permite consultar contas, decidir registros de proprietários, transferir e reativar agentes, consultar eventos e cancelar inscrições Web Push. O contrato de gestão cobre 84 operações HTTP.
+
 - H03 separa a consulta de cadastros do proprietário da consulta de vínculos de agentes selecionados. A confirmação humana de uma proposta do MCP pode exigir a versão observada do cadastro ou da aprovação. Não há mudança de esquema.
 
 - Durante a troca de versão, o Hub encaminha comandos REST sem streaming ao processo que mantém o agente conectado. Uma resposta perdida não dispara novo envio a outras réplicas. Operações SQL e ações com resultado incerto preservam as indicações de reconciliação na resposta HTTP. O operador pode conferir as conexões da porta anterior com `deploy/nginx/check-hub-drain.sh`.
