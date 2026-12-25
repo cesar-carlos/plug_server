@@ -2431,8 +2431,25 @@ de negócio. O contrato gerado e o baseline aditivo incluem esse controle.
 
 ## Persistent persona chain fixture
 
+The MCP runner launches the [hub companion](../../tests/fixtures/homologation/persona_chain_hub.cts)
+from a private temporary session with `NODE_ENV=test` and an explicit
+`PERSONA_CHAIN_MANIFEST`. Use the runner's isolated environment, never an
+operational `.env`. The controller waits for `hub-ready.json` and writes
+`hub-stop` to end the session. The default watchdog is 15 minutes. Manual
+training requires an explicit expiry within two hours.
+
+Run `npx vitest run tests/integration/persona_chain_hub.integration.test.ts`
+in the hub to verify startup, authenticated approval, client login and the
+three-agent catalog in memory. This check does not exercise SQL engines or
+certify persistent restart.
+
+The MCP contract check also verifies the reviewed hub revision. Use its
+matching checkout for the full chain. A successful local companion test
+does not change the reviewed revision.
+
 The MCP isolated chain runner now defaults to PostgreSQL/Prisma for the hub,
-using a dedicated loopback database separate from MCP control and business data.
+using the dedicated loopback database `persona_chain_hub_test`, separate from
+MCP control and business data.
 Fixture ClientAgentAccess uses HTTP request and authenticated owner approval,
 not direct repository grants. MCP and hub run as independent HTTP processes;
 the runner restarts MCP, hub and the agent companion and verifies prior sources,

@@ -390,10 +390,10 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ### Added — homologação persona-v2 isolada
 
-- Companion explícito `tool/homologation/persona_chain_hub.cts` para o runner MCP
-  dos quatro motores. Usa rotas HTTP/JWT/Socket.IO reais e repositórios privados
-  em memória; não abre banco operacional, não envia e-mail e não libera deploy.
-  Bootstrap Prisma, Redis distribuído e demais gates exigem evidência própria.
+- O [auxiliar do Hub](tests/fixtures/homologation/persona_chain_hub.cts) atende
+  o runner do MCP em memória ou com PostgreSQL isolado. O teste HTTP em memória
+  verifica os acessos aprovados para três agentes. O teste histórico do agente
+  1.8.6 agora fica no plug_node. A publicação continua bloqueada.
 
 ### Changed — TypeScript 7
 

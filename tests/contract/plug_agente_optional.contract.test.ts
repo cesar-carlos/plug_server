@@ -299,6 +299,67 @@ contractDescribe("plug_agente contract (OpenRPC + JSON Schema vs hub Zod)", () =
     }
   });
 
+  it("should keep protected plans exclusive to capable batch methods across agent catalogs", () => {
+    const ajv = createPlugAgenteAjv(schemasDir);
+    const catalog = JSON.parse(readFileSync(openRpcPath, "utf8")) as {
+      methods: { name: string }[];
+    };
+    const base = "https://plugagente.dev/schemas/";
+    const hasExecute = catalog.methods.some(({ name }) => name === "sql.operation.execute");
+    const batchVersion = ajv.getSchema(
+      base +
+        "agent.capabilities.v1.json#/properties/capabilities/properties/extensions/properties/sqlOperations/properties/protectedBatch",
+    );
+    const plan = {
+      contractVersion: 1,
+      operationId: "11111111-1111-4111-8111-111111111111",
+      fingerprint: "a".repeat(64),
+      sourcePhysicalId: "b".repeat(64),
+      database: "fixture",
+      maxAffectedRows: 1,
+      timeoutMs: 1000,
+      steps: [
+        {
+          id: "write",
+          effect: "insert",
+          sql: "INSERT INTO fixture(id) VALUES (1)",
+          params: {},
+          outputs: {},
+          affectedRows: { min: 1, max: 1 },
+        },
+      ],
+    };
+    const guarded = {
+      ...plan,
+      expectedSource: { version: 1, dialect: "mssql", identityHash: "c".repeat(64) },
+    };
+    const protectedPlan = { ...guarded, protectedOperation: 1 };
+    const execute = { jsonrpc: "2.0", id: "contract-plan", method: "sql.operation.execute" };
+    assertZodAcceptsCommand({ ...execute, params: plan });
+    assertZodAcceptsCommand({ ...execute, params: guarded });
+    const mixed = { ...execute, params: protectedPlan };
+    expect(bridgeCommandSchema.safeParse(mixed).success).toBe(false);
+    expect(agentCommandBodySchema.safeParse({ agentId: "agent", command: mixed }).success).toBe(
+      false,
+    );
+    if (hasExecute) {
+      const schema = base + "rpc.params.sql-operation-execute.schema.json";
+      expect(ajv.validate(schema, plan)).toBe(true);
+      expect(ajv.validate(schema, guarded)).toBe(true);
+      expect(ajv.validate(schema, protectedPlan)).toBe(false);
+    }
+    // Older catalogs still accept their original commands and rows, but never a protected plan.
+    for (const [method, file] of [
+      ["sql.executeBatch", "rpc.params.sql-execute-batch.v1.json"],
+      ["sql.bulkInsert", "rpc.params.sql-bulk-insert.v1.json"],
+    ] as const) {
+      assertZodAcceptsCommand({ ...execute, method, params: protectedPlan });
+      expect(ajv.validate(base + file, protectedPlan)).toBe(batchVersion?.(1) ?? false);
+      expect(ajv.validate(base + file, { ...plan, protectedOperation: 1 })).toBe(false);
+      expect(ajv.validate(base + file, { ...guarded, protectedOperation: 2 })).toBe(false);
+    }
+  });
+
   it("compiles JSON Schemas and accepts representative payloads; Zod accepts the same commands", () => {
     const ajv = createPlugAgenteAjv(schemasDir);
 

@@ -56,6 +56,7 @@ verificação realizada e a pendência. Mantenha evidências datadas fora do ín
 
 ## SQL e persona-v2
 
+- **Homologação MCP, persona_chain_hub** · [Sessão isolada](api/api_rest_bridge.md#persistent-persona-chain-fixture) · [auxiliar](../tests/fixtures/homologation/persona_chain_hub.cts) · [teste HTTP em memória](../tests/integration/persona_chain_hub.integration.test.ts)
 - **Delegação Client, persona-delegations** · [Limites](api/client_agent_business_rules.md#delegação-de-identidade-client-para-persona-v2) · [serviço](../src/application/services/client_delegation.service.ts) · [integração](../tests/integration/client_delegation.integration.test.ts)
 - **sql.execute, sql.executeBatch, batch JSON-RPC F08** · [SQL](api/api_rest_bridge.md#sqlexecute) e [lotes](api/api_rest_bridge.md#batch-json-rpc-nativo-array-em-command) · [comando](../src/shared/validators/agent_command.ts) · `test:gestao-f08`
 - **F07/F08, expected_definition_hash, protectedOperation, protectedBatch** · [Proteções de ações e lotes](api/api_rest_bridge.md#proteções-de-ações-e-lotes-na-versão-230) · [guarda](../src/application/agent_commands/command_transport_guard.ts) · `test:gestao-f07` e `test:gestao-f08`

@@ -42,17 +42,17 @@ o perfil OpenRPC 2.11.2 ou o artefato REST v1 preservado.
 
 ## Critérios de compatibilidade
 
-| Área | Critério de conclusão |
-| --- | --- |
-| Superfície | run, validateRun, sendInput, closeInput, getInputStatus, readIo, findExecution, getExecution e cancel acessíveis pelo nó |
-| Autenticação | Bearer do hub separado da credencial local Client; identidade estável e aprovação preservadas |
-| Bytes | Entrada/saída base64 e binário n8n sem conversão, newline ou interpretação de negócio |
-| Entrega | IDs e sequências preservados; written não significa consumo; mensagens incertas consultadas sem replay |
-| Recuperação | Cursor e offsets persistidos pelo workflow; reconectar não reinicia processo nem fecha stdin |
-| Erros | Código RPC e código de domínio, fase, origem, diagnóstico, estado de entrega, efeitos e recuperação disponíveis sem segredos |
-| Limites | Validar antes de cópias/alocações; páginas e filas limitadas; evitar agregar toda a execução em memória |
-| Concorrência | Espera longa não bloqueia input, fechamento ou cancelamento; controlar leituras por execução/identidade |
-| SQL novo | Negociação e contratos próprios; nunca fallback para execução legada nem replay após possível efeito |
+| Área         | Critério de conclusão                                                                                                        |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| Superfície   | run, validateRun, sendInput, closeInput, getInputStatus, readIo, findExecution, getExecution e cancel acessíveis pelo nó     |
+| Autenticação | Bearer do hub separado da credencial local Client; identidade estável e aprovação preservadas                                |
+| Bytes        | Entrada/saída base64 e binário n8n sem conversão, newline ou interpretação de negócio                                        |
+| Entrega      | IDs e sequências preservados; written não significa consumo; mensagens incertas consultadas sem replay                       |
+| Recuperação  | Cursor e offsets persistidos pelo workflow; reconectar não reinicia processo nem fecha stdin                                 |
+| Erros        | Código RPC e código de domínio, fase, origem, diagnóstico, estado de entrega, efeitos e recuperação disponíveis sem segredos |
+| Limites      | Validar antes de cópias/alocações; páginas e filas limitadas; evitar agregar toda a execução em memória                      |
+| Concorrência | Espera longa não bloqueia input, fechamento ou cancelamento; controlar leituras por execução/identidade                      |
+| SQL novo     | Negociação e contratos próprios; nunca fallback para execução legada nem replay após possível efeito                         |
 
 ## Validação e desempenho
 
@@ -106,12 +106,12 @@ O cliente **compilado** do plug_node enviou chamadas ao hub autenticado em loopb
 por REST, `agents:command` e relay. Cada linha abaixo foi exercitada nos três
 transportes. A contagem de encaminhamentos se refere à chamada sob teste.
 
-| Condição | Chamadas por transporte | Resposta observada no cliente | Encaminhamentos ao agente por chamada |
-|---|---|---|---:|
-| Agente v1.8.6 autenticado e pronto | I/O fiel e operação SQL | `CAPABILITY_UNAVAILABLE`, `not_advertised` | 0 |
-| Agente atual, I/O desativado no registro e SQL não anunciado | I/O fiel e operação SQL | `CAPABILITY_UNAVAILABLE`, `not_advertised` | 0 |
-| Agente atual, handler I/O desativado após negociação | Operação de I/O | `CAPABILITY_UNAVAILABLE`, `disabled`, `origin: agent` | 1 |
-| Agente atual, método removido do registro da fixture | `getExecution` | JSON-RPC `-32601`, `method_not_found` | 1 |
+| Condição                                                     | Chamadas por transporte | Resposta observada no cliente                         | Encaminhamentos ao agente por chamada |
+| ------------------------------------------------------------ | ----------------------- | ----------------------------------------------------- | ------------------------------------: |
+| Agente v1.8.6 autenticado e pronto                           | I/O fiel e operação SQL | `CAPABILITY_UNAVAILABLE`, `not_advertised`            |                                     0 |
+| Agente atual, I/O desativado no registro e SQL não anunciado | I/O fiel e operação SQL | `CAPABILITY_UNAVAILABLE`, `not_advertised`            |                                     0 |
+| Agente atual, handler I/O desativado após negociação         | Operação de I/O         | `CAPABILITY_UNAVAILABLE`, `disabled`, `origin: agent` |                                     1 |
+| Agente atual, método removido do registro da fixture         | `getExecution`          | JSON-RPC `-32601`, `method_not_found`                 |                                     1 |
 
 Os 18 casos registraram um envio por chamada, com `retryable`, `effects_possible`
 e `outcome_unknown` falsos. O contador de processos na fixture atual permaneceu
@@ -130,15 +130,20 @@ v1.8.6. Agora a recusa correlacionada encerra a espera, e o ACK envia um argumen
 execução. [Contrato dos erros](../api/api_rest_bridge.md#mensagem-para-recurso-indisponível).
 
 Para reproduzir, extraia a tag em um diretório de teste separado, confira o commit
-e execute `flutter pub get --offline` nessa cópia. Com o plug_node compilado,
+e resolva as dependências de cada agente com o respectivo SDK. A matriz passou
+com Flutter 3.50.3 no agente atual e 3.47.5 na tag v1.8.6. As dependências de
+teste da tag são incompatíveis com o Flutter 3.50.3. Com o plug_node compilado,
 execute no diretório do plug_node, em sequência:
 
 ```powershell
 node scripts/verify-native-availability.mjs ../plug_agente ../plug_server $dart
-node scripts/verify-native-availability.mjs ../plug_agente ../plug_server $dart --historical-root ../plug_server/tmp/agent-v1.8.6
+node scripts/verify-native-availability.mjs ../plug_agente ../plug_server $dartHistorico --historical-root ../plug_server/tmp/agent-v1.8.6
 ```
 
-`$dart` é o caminho absoluto do executável Dart do Flutter.
+`$dart` e `$dartHistorico` são os caminhos absolutos do Dart dos respectivos SDKs.
+O próprio plug_node fornece o teste histórico em
+`tests/fixtures/homologation/agent_1_8_6_availability_test.dart`.
+O parâmetro `--historical-root` aponta para a cópia da tag do agente.
 Os resultados por chamada ficam no plug_node em
 `tmp/native-node-availability/availability-report.json` e
 `tmp/native-node-availability-historical/availability-report.json`.
