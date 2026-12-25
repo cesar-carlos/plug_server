@@ -42,15 +42,13 @@ export class AdminDirectoryService {
     // DB authorization is already revoked. Notify all consumers even if one replica fails.
     for (let i = 0; i < revoked.length; i += SOCKET_REVOCATION_BATCH) {
       const outcomes = await Promise.allSettled(
-        revoked
-          .slice(i, i + SOCKET_REVOCATION_BATCH)
-          .map((clientId) =>
-            revokeConsumerClientAccessSockets({
-              agentId: input.agentId,
-              clientId,
-              reason: "client_access_revoked",
-            }),
-          ),
+        revoked.slice(i, i + SOCKET_REVOCATION_BATCH).map((clientId) =>
+          revokeConsumerClientAccessSockets({
+            agentId: input.agentId,
+            clientId,
+            reason: "client_access_revoked",
+          }),
+        ),
       );
       if (outcomes.some((outcome) => outcome.status === "rejected"))
         logger.warn("admin_transfer_consumer_notification_failed", { requestId: actor.requestId });

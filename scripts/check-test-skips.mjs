@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 
 // Every optional suite has an owning execution stage; new skips require an explicit decision.
 const owners = {
+  "tests/integration/admin_activity.integration.test.ts": "PostgreSQL global administration",
+  "tests/integration/admin_directory.integration.test.ts": "PostgreSQL global administration",
   "tests/contract/agent_communication_docs.contract.test.ts": "Dart contract matrix (main)",
   "tests/contract/columnar_agent.contract.test.ts": "Dart contract matrix",
   "tests/contract/plug_agente_optional.contract.test.ts": "Dart contract matrix",

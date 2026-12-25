@@ -206,6 +206,21 @@ jobs:
           path: tmp/test-results.json
           if-no-files-found: error
 
+      - name: PostgreSQL global administration
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/admin_directory_test
+          PGPASSWORD: ci
+          CONTAINER_PERSISTENCE_MODE: prisma
+          CONTAINER_EMAIL_SENDER_MODE: noop
+          SOCKET_IO_REDIS_ADAPTER_URL: ""
+          REST_SOCKET_EVENT_IDEMPOTENCY_REDIS_URL: ""
+          SOCKET_RATE_LIMIT_REDIS_URL: ""
+        run: |
+          createdb -h 127.0.0.1 -U ci admin_directory_test
+          npm run db:migrate:deploy
+          npx vitest run --maxWorkers=1 tests/integration/admin_directory.integration.test.ts tests/integration/admin_activity.integration.test.ts
+          node scripts/check-test-skips.mjs tmp/test-results.json --require-all
+
       - name: PostgreSQL agent recovery and provisional cleanup
         env:
           CONTAINER_PERSISTENCE_MODE: prisma
