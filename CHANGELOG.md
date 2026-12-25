@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- O [benchmark REST](docs/performance/e2e_benchmark_hub_agent.md#comparação-do-detalhe-de-agente-entre-rest-230-e-240) valida a presença local e a descoberta de origem nos dois cenários de atualização de perfil. A comparação com a referência 2.3.0 preserva os limites de desempenho.
+
 - O Docker e a CI usam Node.js 26.15.1. A atualização inclui correções de segurança do Nodemailer e do CodeQL, além de novas versões do driver PostgreSQL, da validação de telefones, do OpenTelemetry e das ferramentas de desenvolvimento e teste.
 
 - O [contrato REST 2.4.0](docs/api/api_rest_bridge.md#contrato-versionado-do-plug_mcp) distingue presença local, remota e offline no detalhe do agente. O OpenAPI identifica a versão REST e, se configurada, a revisão pública do build.

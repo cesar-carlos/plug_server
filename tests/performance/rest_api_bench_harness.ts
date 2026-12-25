@@ -1,3 +1,4 @@
+import { restBenchResponseShape } from "./rest_api_bench_response";
 import { clientBenchProfiles, selectRestBenchGroup } from "./rest_api_bench_groups";
 import { createServer } from "node:http";
 import { randomUUID, createHash } from "node:crypto";
@@ -134,6 +135,13 @@ export const runRestApiBench = async (): Promise<{
     scenarioProfiles,
   };
   const requireModule = createRequire(__filename);
+  const contract: unknown = requireModule("../../contracts/plug-mcp-rest-v2.json");
+  if (!isRecord(contract) || typeof contract.contractVersion !== "string")
+    throw new Error("Missing REST contract version");
+  const comparisonBaseVersion =
+    process.env.REST_BENCH_COORDINATOR_LABEL === "base" && process.env.REST_BENCH_COORDINATOR_URL
+      ? contract.contractVersion
+      : undefined;
   const pg = requireModule("pg") as {
     Client: { prototype: { query: (...args: unknown[]) => unknown } };
   };
@@ -505,7 +513,9 @@ export const runRestApiBench = async (): Promise<{
           const responses = Array.isArray(response) ? response : [response];
           for (const entry of responses)
             if (!isRecord(entry) || entry.status !== scenario.expectedStatus) errors++;
-          responseShape = normalize(responses);
+          responseShape = normalize(
+            restBenchResponseShape(scenario.name, responses, comparisonBaseVersion),
+          );
           for (const entry of responses)
             if (
               isRecord(entry) &&
@@ -577,7 +587,7 @@ export const runRestApiBench = async (): Promise<{
     // Neither worker may disconnect shared services while its peer is still timed.
     await waitForTurn("complete");
     return {
-      harnessVersion: 14,
+      harnessVersion: 15,
       versions,
       config,
       configFingerprint: createHash("sha256").update(JSON.stringify(config)).digest("hex"),

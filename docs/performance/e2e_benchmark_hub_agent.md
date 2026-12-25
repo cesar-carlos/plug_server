@@ -126,6 +126,25 @@ com a referência do próprio grupo. As máquinas podem ter velocidades diferent
 Sem `REST_BENCH_GROUP`, a execução local continua usando todos os cenários
 ou a seleção explícita em `REST_BENCH_SCENARIOS`.
 
+### Comparação do detalhe de agente entre REST 2.3.0 e 2.4.0
+
+Os cenários `refresh_mixed` e `refresh_saturated` consultam uma lista e,
+respectivamente, um ou oito detalhes de agentes locais sem extensões
+negociadas. A [comparação de respostas](../../tests/performance/rest_api_bench_response.ts)
+do executor 15 exige conexão ativa, `capabilityScope` igual a `local` e
+`sourceDiscovery` igual a `null` em cada detalhe da candidata.
+
+Somente o processo de referência coordenado com contrato REST 2.3.0 deve
+omitir os dois campos. Para calcular o digest, o executor atribui à referência
+os valores previstos pelo cenário. A lista e os demais campos continuam
+participando da comparação. A exceção pode ser removida quando todas as
+referências suportadas usarem REST 2.4.0 ou posterior.
+
+O [teste de regressão](../../tests/unit/performance/rest_api_bench_response.test.ts)
+cobre as duas respostas, inclusive a ausência ou divergência de cada campo.
+A comparação exige o mesmo executor nas duas revisões. Gere os relatórios de
+ambas com a versão 15 e preserve os limites de desempenho.
+
 ### Diagnóstico do REST bench (2026-11-23)
 
 A CI `45187700859` reprovou em duas tentativas ao comparar `66b7985` com
