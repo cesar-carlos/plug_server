@@ -4,10 +4,27 @@ import {
   buildHttpErrorResponseBody,
   type HttpErrorResponseBody,
 } from "../../src/presentation/http/helpers/http_error_response";
+import { AgentResponseInterruptedError } from "../../src/shared/errors/agent_disconnected_before_dispatch.error";
 import { normalizeZodIssues } from "../../src/presentation/http/middlewares/validate.middleware";
 import { clientAgentIdsBodySchema } from "../../src/presentation/http/validators/client_agents.validator";
 
 describe("HTTP error envelope contract", () => {
+  it("exposes only the trusted dispatch flags in a production 503", () => {
+    const interrupted = new AgentResponseInterruptedError();
+    const { message, code, details } = interrupted;
+    const body = buildHttpErrorResponseBody({ message, code, details, exposeDetails: false });
+    expect(body.error.details).toEqual({ commandDispatched: true, outcomeUnknown: true });
+    expect(body.details).toEqual(body.error.details);
+    expect(
+      buildHttpErrorResponseBody({
+        message,
+        code,
+        details: { private: "internal" },
+        exposeDetails: false,
+      }).error,
+    ).not.toHaveProperty("details");
+  });
+
   it("preserves element errors alongside the size error for oversized agent lists", () => {
     const result = clientAgentIdsBodySchema.safeParse({
       agentIds: ["not-a-uuid", ...Array<string>(100).fill("123e4567-e89b-42d3-a456-426614174000")],

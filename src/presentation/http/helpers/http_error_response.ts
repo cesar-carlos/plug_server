@@ -1,4 +1,7 @@
-import { sqlOutcomeUnknown } from "../../../shared/errors/uncertain_delivery";
+import {
+  commandOutcomeUnknown,
+  sqlOutcomeUnknown,
+} from "../../../shared/errors/uncertain_delivery";
 import { actionIoErrorDetails } from "../../../shared/utils/action_io_error_details";
 
 export interface HttpErrorResponseBody {
@@ -16,6 +19,8 @@ export interface HttpErrorResponseBody {
 }
 
 const publicDetails = (code: string, details: unknown, expose: boolean): unknown => {
+  if (code === "SERVICE_UNAVAILABLE" && details === commandOutcomeUnknown)
+    return commandOutcomeUnknown;
   if (code === "SQL_OPERATION_OUTCOME_UNKNOWN") return sqlOutcomeUnknown;
   if (
     code.startsWith("ACTION_") ||

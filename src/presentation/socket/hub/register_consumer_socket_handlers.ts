@@ -3,16 +3,12 @@ import type { Server, Socket } from "socket.io";
 import type { ConsumerPreparationCoordinator } from "./scheduling/consumer_preparation_coordinator";
 import type { ConsumerClientSessionIndex } from "./registries/consumer_client_session_index";
 
-import {
-  handleAgentsCommand,
-  extractAgentsCommandRequestId,
-} from "../consumers/agents_command.handler";
+import { handleAgentsCommand, rejectOverloadedCommand } from "../consumers/agents_command.handler";
 import { handleAgentsStreamPull } from "../consumers/agents_stream_pull.handler";
 import {
   buildAgentsStreamPullResponseForWire,
   extractAgentsStreamPullRequestId,
 } from "../consumers/agents_stream_pull_wire";
-import { buildAgentsCommandResponseForWire } from "../consumers/agents_command_wire";
 import { abortPendingConsumerCommands } from "../consumers/consumer_command_abort_registry";
 import { handleCustomSocketEventPublish } from "../consumers/custom_socket_event_publish.handler";
 import {
@@ -314,18 +310,12 @@ export const registerConsumerSocketConnectionHandlers = ({
         const blocked = resolveConsumerOutboundBlock(socket);
         observeRelayOverloadCheck(performance.now() - tOverload);
         if (blocked) {
-          const requestId = extractAgentsCommandRequestId(rawPayload);
-          const wire = await buildAgentsCommandResponseForWire(
-            {
-              success: false,
-              ...(requestId !== undefined ? { requestId } : {}),
-              error: buildConsumerOverloadError(blocked.retryAfterMs, blocked.reason),
-            },
-            { ...(requestId !== undefined ? { requestId } : {}) },
+          await rejectOverloadedCommand(
+            socket,
+            rawPayload,
+            state.consumerPreparation,
+            buildConsumerOverloadError(blocked.retryAfterMs, blocked.reason),
           );
-          if (socket.connected) {
-            socket.emit(socketEvents.agentsCommandResponse, wire);
-          }
           return;
         }
         // Idle touch runs inside the handler after structural validation succeeds.

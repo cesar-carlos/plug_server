@@ -1,4 +1,5 @@
 import type { AgentCommandBody } from "../validators/agent_command";
+import { commandOutcomeUnknown } from "./uncertain_delivery";
 import { AppError } from "./app_error";
 
 /** Local routing miss before any send. A peer's 404 is never this error. */
@@ -14,6 +15,7 @@ export class AgentResponseInterruptedError extends AppError {
     super("Agent disconnected while waiting for response", {
       statusCode: 503,
       code: "SERVICE_UNAVAILABLE",
+      details: commandOutcomeUnknown,
     });
   }
 }

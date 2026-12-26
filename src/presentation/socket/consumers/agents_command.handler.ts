@@ -19,7 +19,7 @@ import { dispatchRpcCommandToAgent } from "../hub/relay/rpc_bridge";
 import { buildAgentOfflineNormalizedResponse } from "../../http/serializers/agent_offline_bridge_response";
 import { normalizeAgentRpcResponse } from "../../http/serializers/agent_rpc_response.serializer";
 import { env } from "../../../shared/config/env";
-import { agentCommandBodySchema } from "../../../shared/validators/agent_command";
+import { commandOutcomeUnknown } from "../../../shared/errors/uncertain_delivery";
 import { buildLegacySocketAppErrorPayload } from "../../../shared/constants/socket_app_error";
 import { socketEvents } from "../../../shared/constants/socket_events";
 import { isRecord, toRequestId } from "../../../shared/utils/rpc_types";
@@ -49,8 +49,11 @@ import {
   buildAgentsCommandStreamEventForWire,
   decodeAgentsCommandInboundPayload,
   type AgentsCommandResponsePayload,
+  socketCommandBodySchema,
+  validClientCorrelation,
+  type AgentsCommandWireEncodeOptions,
 } from "./agents_command_wire";
-import type { PayloadFrameCompressionPreference } from "../../../shared/utils/payload_frame";
+
 import { touchConsumerRegistryOnSocketActivity } from "../hub/scheduling/consumer_idle_touch_events";
 
 /**
@@ -82,9 +85,7 @@ export const extractAgentsCommandRequestId = (rawPayload: unknown): string | und
 const emitCommandResponse = async (
   socket: Socket,
   payload: AgentsCommandResponsePayload,
-  options?: {
-    readonly payloadFrameCompression?: PayloadFrameCompressionPreference;
-  },
+  options?: AgentsCommandWireEncodeOptions,
 ): Promise<void> => {
   if (!socket.connected) {
     return;
@@ -92,15 +93,35 @@ const emitCommandResponse = async (
   const requestId = "requestId" in payload ? payload.requestId : undefined;
   const wire = await buildAgentsCommandResponseForWire(payload, {
     ...(requestId !== undefined ? { requestId } : {}),
-    ...(options?.payloadFrameCompression !== undefined
-      ? { payloadFrameCompression: options.payloadFrameCompression }
-      : {}),
+    ...options,
   });
   // Re-read after await: encode can race a disconnect; Socket.IO narrows `connected` to `true`.
   if (!socket.connected) {
     return;
   }
   socket.emit(socketEvents.agentsCommandResponse, wire);
+};
+
+/** Preserve correlation even when the consumer is blocked before command validation. */
+export const rejectOverloadedCommand = async (
+  socket: Socket,
+  raw: unknown,
+  preparation: ConsumerPreparationCoordinator,
+  error: Extract<AgentsCommandResponsePayload, { success: false }>["error"],
+): Promise<void> => {
+  if (!socket.connected) return;
+  const prepared = await preparation.run(socket.id, raw, () =>
+    decodeAgentsCommandInboundPayload(raw),
+  );
+  if (prepared.cancelled || !socket.connected) return;
+  const body = prepared.value.ok ? prepared.value.data : undefined;
+  const requestId = extractAgentsCommandRequestId(body);
+  await emitCommandResponse(socket, {
+    success: false,
+    ...validClientCorrelation(body),
+    ...(requestId !== undefined ? { requestId } : {}),
+    error,
+  });
 };
 
 const emitAppError = (socket: Socket, message: string, code = "SOCKET_PROTOCOL_ERROR"): void => {
@@ -120,12 +141,12 @@ const runAgentsCommand = async (
 ): Promise<void> => {
   const prepare = async (): Promise<{
     decodedInbound: Awaited<ReturnType<typeof decodeAgentsCommandInboundPayload>>;
-    parsed: ReturnType<typeof agentCommandBodySchema.safeParse> | null;
+    parsed: ReturnType<typeof socketCommandBodySchema.safeParse> | null;
   }> => {
     const decodedInbound = await decodeAgentsCommandInboundPayload(rawPayload);
     return {
       decodedInbound,
-      parsed: decodedInbound.ok ? agentCommandBodySchema.safeParse(decodedInbound.data) : null,
+      parsed: decodedInbound.ok ? socketCommandBodySchema.safeParse(decodedInbound.data) : null,
     };
   };
   const prepared = preparation
@@ -148,6 +169,7 @@ const runAgentsCommand = async (
     await emitCommandResponse(socket, {
       success: false,
       ...(requestIdFallback !== undefined ? { requestId: requestIdFallback } : {}),
+      ...validClientCorrelation(decodedInbound.data),
       error: { code: "VALIDATION_ERROR", message },
     });
     return;
@@ -159,10 +181,12 @@ const runAgentsCommand = async (
   const userSub = typeof socket.data.user?.sub === "string" ? socket.data.user.sub : undefined;
   const body = parsed.data;
   const correlationRequestId = toCorrelationIds(body.command)[0];
-  const responseWireOptions =
-    body.payloadFrameCompression !== undefined
+  const responseWireOptions = {
+    ...(body.clientRequestId !== undefined ? { clientRequestId: body.clientRequestId } : {}),
+    ...(body.payloadFrameCompression !== undefined
       ? { payloadFrameCompression: body.payloadFrameCompression }
-      : undefined;
+      : {}),
+  };
   if (!tryAcquireSocketInflightSlot(socket, env.socketConsumerMaxInflightPerSocket)) {
     await emitCommandResponse(
       socket,
@@ -388,9 +412,13 @@ const runAgentsCommand = async (
       const appError = err instanceof AppError ? err : undefined;
       const code = appError?.code ?? "COMMAND_FAILED";
       const details =
-        code.startsWith("ACTION_") || code === "OUTPUT_EXPIRED" || code === "CAPABILITY_UNAVAILABLE"
-          ? actionIoErrorDetails(appError?.details)
-          : {};
+        code === "SERVICE_UNAVAILABLE" && appError?.details === commandOutcomeUnknown
+          ? commandOutcomeUnknown
+          : code.startsWith("ACTION_") ||
+              code === "OUTPUT_EXPIRED" ||
+              code === "CAPABILITY_UNAVAILABLE"
+            ? actionIoErrorDetails(appError?.details)
+            : {};
       const message = appError?.message ?? "Command execution failed";
       const statusCode = appError?.statusCode;
       const retryAfterMs = resolveAppErrorRetryAfterMs(err);

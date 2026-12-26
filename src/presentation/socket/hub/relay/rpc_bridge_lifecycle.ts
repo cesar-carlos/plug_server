@@ -117,7 +117,11 @@ export const cleanupPendingRequestsForAgentSocket = (agentSocketId: string): num
       removeActiveStreamRoute(existingStream);
     }
     registerAgentFailure(pending.agentId, "rest");
-    pending.reject(new AgentResponseInterruptedError());
+    pending.reject(
+      pending.dispatched
+        ? new AgentResponseInterruptedError()
+        : serviceUnavailable("Agent disconnected before dispatch"),
+    );
     // ACK is transport receipt, never proof of process completion or permission to replay.
     logger.warn("agent_pending_request_disconnected", {
       rpcRef: commandLogRef("rpc", pending.primaryRequestId),

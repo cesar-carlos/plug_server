@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { bridgeSingleCommandSchema } from "../../../../../src/shared/validators/agent_command";
 import type {
   BridgeCommand,
   BridgeSingleCommand,
@@ -25,6 +26,29 @@ const isSqlExecuteCommand = (command: BridgeSingleCommand): command is SqlExecut
   command.method === "sql.execute";
 
 describe("rpc_bridge_command_helpers", () => {
+  it.each(["client_token", "clientToken", "auth"])(
+    "preserves the sql.cancel %s credential on bridge and relay",
+    (carrier) => {
+      const context = {
+        requestId: "hub",
+        rpcBodyId: "rpc",
+        agentId: "agent",
+        traceId: "trace",
+        timestamp: new Date().toISOString(),
+      };
+      for (const key of ["execution_id", "request_id"]) {
+        const params = { [carrier]: "synthetic", [key]: "target" };
+        const command = bridgeSingleCommandSchema.parse({
+          method: "sql.cancel",
+          id: "cancel",
+          params,
+        });
+        expect(withBridgeMeta(command, context)).toMatchObject({ params });
+        expect(applyRelayOutboundCommandFields({ ...command }, context)).toMatchObject({ params });
+      }
+    },
+  );
+
   it("pickResponseIds collects ids from batch and single responses", () => {
     expect(pickResponseIds({ id: "a" })).toEqual(["a"]);
     expect(pickResponseIds([{ id: "1" }, { id: 2 }, { foo: 1 }])).toEqual(["1", "2"]);

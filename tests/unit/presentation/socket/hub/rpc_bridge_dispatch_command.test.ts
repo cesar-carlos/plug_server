@@ -1,3 +1,4 @@
+import { actionIoReadCapacity } from "../../../../../src/shared/di/action_io_read_capacity";
 import { buildHubServerCapabilities } from "../../../../../src/shared/constants/agent_transport_contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -535,6 +536,42 @@ describe("rpc_bridge_dispatch_command", () => {
     await expect(pendingPromise).resolves.toMatchObject({ requestId: "read-disconnect" });
   });
 
+  it("never emits a command that timed out while waiting for a slot", async () => {
+    vi.useFakeTimers();
+    registerReadyAgent("queued", "queue-socket");
+    const emit = vi.fn();
+    const release = vi.fn();
+    let openGate!: (releaseSlot: () => void) => void;
+    const gate = new Promise<() => void>((resolve) => {
+      openGate = resolve;
+    });
+    const acquire = vi.spyOn(actionIoReadCapacity, "acquire").mockReturnValueOnce(gate);
+    try {
+      const dispatch = createDispatchRpcCommandToAgent({
+        hasRegisteredAgentSocketBridge: () => true,
+        findAgentSocketById: () => ({ emit }),
+      });
+      const response = dispatch({
+        agentId: "queued",
+        command: {
+          jsonrpc: "2.0",
+          method: "sql.execute",
+          params: { sql: "SELECT 1" },
+          id: "queue-expired",
+        },
+        timeoutMs: 5,
+      });
+      await vi.advanceTimersByTimeAsync(5);
+      expect(acquire).toHaveBeenCalledOnce();
+      openGate(release);
+      await expect(response).rejects.toMatchObject({ statusCode: 503, details: undefined });
+      expect(emit).not.toHaveBeenCalled();
+      expect(release).toHaveBeenCalledOnce();
+    } finally {
+      acquire.mockRestore();
+    }
+  });
+
   it("does not retry after the request timeout removes the pending request", async () => {
     vi.useFakeTimers();
     enableFastAckRetry();
@@ -566,6 +603,11 @@ describe("rpc_bridge_dispatch_command", () => {
     );
     await vi.advanceTimersByTimeAsync(5);
     await rejection;
+    await expect(pendingPromise).rejects.toMatchObject({
+      statusCode: 503,
+      code: "SERVICE_UNAVAILABLE",
+      details: { commandDispatched: true, outcomeUnknown: true },
+    });
 
     await vi.advanceTimersByTimeAsync(env.socketAgentAckTimeoutMs);
     expect(emit).toHaveBeenCalledTimes(1);

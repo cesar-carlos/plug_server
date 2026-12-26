@@ -37,4 +37,5 @@ export type BridgeForwardReplyPayload =
       readonly message: string;
       readonly statusCode?: number | undefined;
       readonly code?: string | undefined;
+      readonly commandDispatched?: true;
     };

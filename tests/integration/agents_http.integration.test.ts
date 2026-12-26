@@ -576,6 +576,18 @@ describe("Agents HTTP bridge", () => {
     }
   });
 
+  it("rejects malformed trace metadata on REST before attempting a route", async () => {
+    const response = await request(baseUrl)
+      .post("/api/v1/agents/commands")
+      .set("Authorization", `Bearer ${accessToken}`)
+      .send({
+        agentId: "missing",
+        command: { method: "rpc.discover", id: "trace-invalid", meta: { tracestate: "invalid" } },
+      });
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe("VALIDATION_ERROR");
+  });
+
   it("should validate command payload on POST /api/v1/agents/commands", async () => {
     const response = await request(baseUrl)
       .post("/api/v1/agents/commands")
@@ -1827,6 +1839,7 @@ describe("Agents HTTP bridge", () => {
 
     expect(response.status).toBe(503);
     expect(response.body.code).toBe("SERVICE_UNAVAILABLE");
+    expect(response.body.error.details).toEqual({ commandDispatched: true, outcomeUnknown: true });
     expect(String(response.body.message)).toContain("Failed to decode agent rpc:response frame");
     expect(elapsedMs).toBeLessThan(5_000);
   });

@@ -1,3 +1,4 @@
+import { bridgeSchemas } from "./swagger/bridge_schemas";
 import { actionIoBridgeSchemas } from "./swagger/action_io_schemas";
 import { agentCatalogSchemas } from "./swagger/agent_catalog_schemas";
 import { sqlOperationBridgeSchemas } from "./swagger/sql_operation_schemas";
@@ -276,32 +277,8 @@ const swaggerDefinition = {
           },
         },
       },
-      JsonRpcId: {
-        description:
-          "JSON-RPC request id. Omit: hub assigns a UUID before forwarding (await response). null: JSON-RPC notification (no response). String or number: forwarded as-is.",
-        nullable: true,
-        oneOf: [{ type: "string", minLength: 1 }, { type: "number" }],
-      },
-      RpcMeta: {
-        type: "object",
-        description:
-          "Bridge input metadata. The hub forwards only the published plug_agente fields (`trace_id`, `traceparent`, `tracestate`, `request_id`, `agent_id`, `timestamp`) to the agent; compatibility-only fields like `outbound_compression` are accepted on input but stripped before forwarding.",
-        properties: {
-          trace_id: { type: "string" },
-          traceparent: { type: "string" },
-          tracestate: { type: "string" },
-          request_id: { type: "string" },
-          agent_id: { type: "string" },
-          timestamp: { type: "string", format: "date-time" },
-          outbound_compression: {
-            type: "string",
-            enum: ["none", "gzip", "auto"],
-            description:
-              "Compatibility-only input accepted by the hub for older clients. It is not forwarded to plug_agente because the published transport contract does not support per-request compression overrides.",
-          },
-        },
-        additionalProperties: true,
-      },
+      JsonRpcId: bridgeSchemas.JsonRpcId,
+      RpcMeta: bridgeSchemas.RpcMeta,
       SqlExecuteOptions: {
         type: "object",
         description: `Numeric limits match Zod validation: timeout_ms max ${AGENT_TIMEOUT_MS_LIMIT}, max_rows max ${AGENT_MAX_ROWS_LIMIT}, page_size max ${AGENT_PAGE_SIZE_LIMIT}.`,

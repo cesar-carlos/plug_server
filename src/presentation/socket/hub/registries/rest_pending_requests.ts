@@ -51,6 +51,8 @@ export interface PendingRequest {
    */
   readonly onStreamMaterializeStarted?: () => void;
   readonly latencyTrace?: BridgeLatencyTraceSession;
+  /** A pending entry can exist while waiting for dispatch capacity. */
+  dispatched?: boolean;
   acked: boolean;
   ackRetryTimer?: NodeJS.Timeout | undefined;
   ackRetriesAttempted?: number | undefined;

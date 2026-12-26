@@ -7,6 +7,7 @@ import {
   actionCatalogParamsSchema,
   actionIoFindExecutionParamsSchema,
 } from "./action_io";
+import { traceParentSchema, traceStateSchema } from "./rpc_trace_context";
 import { legacyArray } from "./legacy_array";
 /**
  * Transport-agnostic schemas for agent RPC commands.
@@ -27,15 +28,17 @@ import { env } from "../config/env";
 import { HUB_MAX_BATCH_SIZE, HUB_MAX_ROWS } from "../constants/agent_transport_contract";
 import { nonEmptyStringSchema } from "./schemas";
 
-const jsonRpcIdSchema = z.union([z.string().min(1), z.number().finite(), z.null()]);
+// Keep non-blank ids opaque. Blank strings otherwise collapse to notifications at dispatch.
+const jsonRpcIdSchema = z.union([z.string().min(1).regex(/\S/), z.number().finite(), z.null()]);
 const rpcTimestampSchema = z.string().datetime({ offset: true });
+const rpcEnvelopeText = z.string().trim().min(1);
 const rpcMetaSchema = z
   .object({
-    trace_id: nonEmptyStringSchema.optional(),
-    traceparent: nonEmptyStringSchema.optional(),
-    tracestate: nonEmptyStringSchema.optional(),
-    request_id: nonEmptyStringSchema.optional(),
-    agent_id: nonEmptyStringSchema.optional(),
+    trace_id: rpcEnvelopeText.optional(),
+    traceparent: traceParentSchema.optional(),
+    tracestate: traceStateSchema.optional(),
+    request_id: rpcEnvelopeText.optional(),
+    agent_id: rpcEnvelopeText.optional(),
     timestamp: rpcTimestampSchema.optional(),
     /**
      * Accepted on bridge ingress for backward compatibility, but stripped before
@@ -49,7 +52,7 @@ const rpcMetaSchema = z
   })
   .passthrough();
 const rpcEnvelopeExtensionsSchema = z.object({
-  api_version: nonEmptyStringSchema.optional(),
+  api_version: rpcEnvelopeText.optional(),
   meta: rpcMetaSchema.optional(),
 });
 

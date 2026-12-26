@@ -266,6 +266,10 @@ agentsRouter.patch(
  *   post:
  *     summary: Proxy JSON-RPC command(s) to a connected agent
  *     description: >
+ *       Explicit string ids and api_version must contain a non-whitespace character.
+ *       After dispatch a 503 SERVICE_UNAVAILABLE can include error.details.commandDispatched and
+ *       error.details.outcomeUnknown set to true. Reconcile before any new execution. Older hubs
+ *       may omit these fields even after dispatch.
  *       Authenticated HTTP bridge mode. The client sends `agentId` plus either a single JSON-RPC command
  *       object or a JSON-RPC batch array (max 32 items). The API forwards the payload to the connected
  *       agent over Socket.IO (/agents), waits for response when at least one command has non-null `id`,

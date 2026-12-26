@@ -62,18 +62,26 @@ export const bridgeSchemas = {
     description:
       "JSON-RPC request id. Omit: hub assigns a UUID before forwarding (await response). null: JSON-RPC notification (no response). String or number: forwarded as-is.",
     nullable: true,
-    oneOf: [{ type: "string", minLength: 1 }, { type: "number" }],
+    oneOf: [{ type: "string", minLength: 1, pattern: "\\S" }, { type: "number" }],
   },
   RpcMeta: {
     type: "object",
     description:
       "Bridge input metadata. The hub forwards only the published plug_agente fields (`trace_id`, `traceparent`, `tracestate`, `request_id`, `agent_id`, `timestamp`) to the agent; compatibility-only fields like `outbound_compression` are accepted on input but stripped before forwarding.",
     properties: {
-      trace_id: { type: "string" },
-      traceparent: { type: "string" },
-      tracestate: { type: "string" },
-      request_id: { type: "string" },
-      agent_id: { type: "string" },
+      trace_id: { type: "string", pattern: "\\S" },
+      traceparent: {
+        type: "string",
+        description:
+          "After trimming, hexadecimal groups of lengths 2-32-16-2, separated by hyphens.",
+      },
+      tracestate: {
+        type: "string",
+        description:
+          "After trimming, at most 512 characters and 32 key=value members. Each value allows 1 to 256 printable ASCII characters excluding commas.",
+      },
+      request_id: { type: "string", pattern: "\\S" },
+      agent_id: { type: "string", pattern: "\\S" },
       timestamp: { type: "string", format: "date-time" },
       outbound_compression: {
         type: "string",

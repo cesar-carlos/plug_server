@@ -10,7 +10,11 @@ import {
 } from "../../shared/errors/agent_disconnected_before_dispatch.error";
 import { AppError } from "../../shared/errors/app_error";
 import { notFound, serviceUnavailable } from "../../shared/errors/http_errors";
-import { actionOutcomeUnknown, sqlOutcomeUnknown } from "../../shared/errors/uncertain_delivery";
+import {
+  actionOutcomeUnknown,
+  commandOutcomeUnknown,
+  sqlOutcomeUnknown,
+} from "../../shared/errors/uncertain_delivery";
 import { env } from "../../shared/config/env";
 import { logger } from "../../shared/utils/logger";
 import type { BridgeCommand, PayloadFrameCompression } from "../../shared/validators/agent_command";
@@ -82,6 +86,7 @@ const parseReplyPayload = (raw: string): BridgeForwardReplyPayload | null => {
       return {
         kind: "error",
         message: payload.message,
+        ...(payload.commandDispatched === true ? { commandDispatched: true } : {}),
         ...(typeof payload.statusCode === "number" ? { statusCode: payload.statusCode } : {}),
         ...(typeof payload.code === "string" ? { code: payload.code } : {}),
       };
@@ -105,6 +110,11 @@ const mapReplyToError = (reply: BridgeForwardReplyPayload, command: BridgeComman
     return new AppError(reply.message, {
       statusCode: reply.statusCode ?? 503,
       code: reply.code ?? "BRIDGE_FORWARD_ERROR",
+      ...(reply.commandDispatched &&
+      reply.code === "SERVICE_UNAVAILABLE" &&
+      reply.statusCode === 503
+        ? { details: commandOutcomeUnknown }
+        : {}),
       ...(reply.code === "SQL_OPERATION_OUTCOME_UNKNOWN" ? { details: sqlOutcomeUnknown } : {}),
       ...(reply.code === "ACTION_OUTCOME_UNKNOWN" ? { details: actionOutcomeUnknown } : {}),
     });
@@ -127,6 +137,7 @@ const mapDispatchErrorToReply = (
       message: error.message,
       statusCode: error.statusCode,
       code: error.code,
+      ...(error.details === commandOutcomeUnknown ? { commandDispatched: true } : {}),
     };
   }
   if (error instanceof Error && error.message.includes("not found") && !hasKnownAgentId(agentId)) {
@@ -276,14 +287,16 @@ export const createDispatchOrForwardRpcCommand = (
 
     noteBridgeForwardRequest();
     let sent = false;
+    let published = false;
     let answered = false;
     try {
       const rawReply = await deps.waitForReply(
         correlationId,
         forwardTimeoutMs,
-        () => {
+        async () => {
           sent = true;
-          return deps.publishCommand(route.hubInstanceId, JSON.stringify(envelope));
+          published = await deps.publishCommand(route.hubInstanceId, JSON.stringify(envelope));
+          return published;
         },
         input.signal,
       );
@@ -308,6 +321,10 @@ export const createDispatchOrForwardRpcCommand = (
       ) {
         noteBridgeForwardError();
       }
+      const failureMessage =
+        error instanceof Error && error.message.includes("timed out")
+          ? "Bridge forward reply timed out"
+          : "Bridge forward unavailable";
       if (sent && !answered) {
         const commands = Array.isArray(input.command) ? input.command : [input.command];
         const sql = commands.some(
@@ -320,16 +337,19 @@ export const createDispatchOrForwardRpcCommand = (
             details: sql ? sqlOutcomeUnknown : actionOutcomeUnknown,
           });
         }
+        if (published) {
+          throw new AppError(error instanceof AppError ? error.message : failureMessage, {
+            statusCode: 503,
+            code: "SERVICE_UNAVAILABLE",
+            details: commandOutcomeUnknown,
+          });
+        }
       }
       if (
         !(error instanceof AppError) &&
         !(error instanceof AgentDisconnectedBeforeDispatchError)
       ) {
-        throw serviceUnavailable(
-          error instanceof Error && error.message.includes("timed out")
-            ? "Bridge forward reply timed out"
-            : "Bridge forward unavailable",
-        );
+        throw serviceUnavailable(failureMessage);
       }
       throw error;
     }

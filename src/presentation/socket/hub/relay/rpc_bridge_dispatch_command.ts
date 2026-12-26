@@ -42,6 +42,7 @@ import {
 } from "../../../../shared/errors/agent_disconnected_before_dispatch.error";
 import {
   actionOutcomeUnknown,
+  commandOutcomeUnknown,
   sqlOutcomeUnknown,
 } from "../../../../shared/errors/uncertain_delivery";
 import { AppError } from "../../../../shared/errors/app_error";
@@ -148,6 +149,7 @@ export const createDispatchRpcCommandToAgent = (
     let metricOutcome: BridgeRpcMethodMetricOutcome = "error";
     let operationEmitted = false;
     let actionEmitted = false;
+    let commandEmitted = false;
 
     try {
       if (input.signal?.aborted) {
@@ -344,6 +346,7 @@ export const createDispatchRpcCommandToAgent = (
             }
             assertCommandTransport(command, agentRegistry.getCapabilitiesByAgentId(input.agentId));
           }
+          commandEmitted = true;
           agentSocket.emit(socketEvents.rpcRequest, wire);
           const emitEnded = performance.now();
           input.latencyTrace?.addPhaseMs("emit_to_socket_ms", emitEnded - tEmit);
@@ -629,6 +632,10 @@ export const createDispatchRpcCommandToAgent = (
       input.latencyTrace?.addPhaseMs("queue_wait_ms", performance.now() - tQueuePending);
 
       try {
+        if (pendingSettled) {
+          await responsePromise;
+          throw serviceUnavailable("Request already settled before dispatch");
+        }
         let wireFrame: PayloadFrameEnvelope;
         try {
           const clockBudget = await probeActionIoClock(
@@ -665,6 +672,11 @@ export const createDispatchRpcCommandToAgent = (
           throw error instanceof Error ? error : serviceUnavailable("Failed to encode rpc:request");
         }
 
+        // Both capacity acquisition and encoding can outlive the pending entry.
+        if (pendingSettled) {
+          await responsePromise;
+          throw serviceUnavailable("Request already settled before dispatch");
+        }
         if (input.signal?.aborted) {
           clearPendingRegistration();
           const abortError = serviceUnavailable("HTTP request aborted by client");
@@ -695,6 +707,8 @@ export const createDispatchRpcCommandToAgent = (
 
           readCancellation.markDispatched();
           markRegistrationFrame(input.command, wireFrame);
+          pendingRequest.dispatched = true;
+          commandEmitted = true;
           agentSocket.emit(socketEvents.rpcRequest, wireFrame);
           const emitEndedPending = performance.now();
           input.latencyTrace?.markEmitComplete(emitEndedPending - tEmitPending, emitEndedPending);
@@ -759,6 +773,19 @@ export const createDispatchRpcCommandToAgent = (
             ...actionOutcomeUnknown,
             hint: "Reconcile input using agent.action.getInputStatus; reconcile execution using agent.action.getExecution or agent.action.findExecution. Do not resend automatically.",
           },
+        });
+      }
+      if (
+        commandEmitted &&
+        error instanceof AppError &&
+        error.statusCode === 503 &&
+        error.code === "SERVICE_UNAVAILABLE" &&
+        error.details !== commandOutcomeUnknown
+      ) {
+        throw new AppError(error.message, {
+          statusCode: 503,
+          code: error.code,
+          details: commandOutcomeUnknown,
         });
       }
       throw error;

@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { agentCommandBodySchema } from "../../../shared/validators/agent_command";
 import type { ServerTimingsEnvelope } from "../../../application/services/server_timings_envelope";
 import { env } from "../../../shared/config/env";
 import type { PayloadFrameCompressionPreference } from "../../../shared/utils/payload_frame";
@@ -37,9 +39,44 @@ export const warnIfAgentsCommandLegacyCompatExpired = (
   });
 };
 
+// Opaque client correlation only. Never use this id to route or authorize an RPC.
+const clientRequestIdLimit = 128;
+const clientRequestIdSchema = z
+  .string()
+  .min(1)
+  .max(clientRequestIdLimit)
+  .refine((value) => value.trim().length > 0);
+export const socketCommandBodySchema = z.preprocess(
+  (raw) => {
+    // Older Node copies a long RPC id into both envelope ids. Remove this adapter
+    // once those clients stop duplicating ids beyond the optional echo limit.
+    if (
+      isRecord(raw) &&
+      typeof raw.clientRequestId === "string" &&
+      raw.clientRequestId.length > clientRequestIdLimit &&
+      raw.requestId === raw.clientRequestId &&
+      isRecord(raw.command) &&
+      raw.command.id === raw.clientRequestId
+    ) {
+      return { ...raw, clientRequestId: undefined };
+    }
+    return raw;
+  },
+  agentCommandBodySchema.safeExtend({
+    clientRequestId: clientRequestIdSchema.optional(),
+  }),
+);
+
+export const validClientCorrelation = (body: unknown): { readonly clientRequestId?: string } => {
+  if (!isRecord(body) || body.clientRequestId === undefined) return {};
+  const parsed = clientRequestIdSchema.safeParse(body.clientRequestId);
+  return parsed.success ? { clientRequestId: parsed.data } : {};
+};
+
 export type AgentsCommandResponsePayload =
   | {
       success: true;
+      clientRequestId?: string;
       requestId: string;
       response: unknown;
       streamId?: string;
@@ -53,6 +90,7 @@ export type AgentsCommandResponsePayload =
     }
   | {
       success: false;
+      clientRequestId?: string;
       requestId?: string;
       error: {
         code: string;
@@ -94,7 +132,8 @@ export const decodeAgentsCommandInboundPayload = async (
   return { ok: false, message: "agents:command payload must be an object or PayloadFrame" };
 };
 
-type AgentsCommandWireEncodeOptions = {
+export type AgentsCommandWireEncodeOptions = {
+  readonly clientRequestId?: string;
   readonly requestId?: string;
   readonly payloadFrameCompression?: PayloadFrameCompressionPreference;
 };
@@ -119,6 +158,8 @@ export const buildAgentsCommandResponseForWire = async (
   payload: AgentsCommandResponsePayload,
   options?: AgentsCommandWireEncodeOptions,
 ): Promise<AgentsCommandResponsePayload | PayloadFrameEnvelope> => {
+  if (options?.clientRequestId !== undefined)
+    payload = { ...payload, clientRequestId: options.clientRequestId };
   if (env.socketAgentsCommandCompatMode === "raw_json") {
     return payload;
   }

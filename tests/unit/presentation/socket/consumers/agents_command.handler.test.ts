@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AgentDisconnectedBeforeDispatchError } from "../../../../../src/shared/errors/agent_disconnected_before_dispatch.error";
+import {
+  AgentResponseInterruptedError,
+  AgentDisconnectedBeforeDispatchError,
+} from "../../../../../src/shared/errors/agent_disconnected_before_dispatch.error";
 import { AppError } from "../../../../../src/shared/errors/app_error";
 import { buildLegacySocketAppErrorPayload } from "../../../../../src/shared/constants/socket_app_error";
 import { socketEvents } from "../../../../../src/shared/constants/socket_events";
@@ -48,7 +51,10 @@ import {
   createBridgeLatencyTraceForRequest,
   createBridgeLatencyTraceIfSampled,
 } from "../../../../../src/application/services/bridge_latency_trace_builder";
-import { handleAgentsCommand } from "../../../../../src/presentation/socket/consumers/agents_command.handler";
+import {
+  handleAgentsCommand,
+  rejectOverloadedCommand,
+} from "../../../../../src/presentation/socket/consumers/agents_command.handler";
 import { ConsumerPreparationCoordinator } from "../../../../../src/presentation/socket/hub/scheduling/consumer_preparation_coordinator";
 import { allowAgentsCommandSocketAsync } from "../../../../../src/presentation/socket/hub/rate_limits/agents_command_socket_rate_limiter";
 import { assertConsumerSocketAgentAccess } from "../../../../../src/presentation/socket/consumers/consumer_socket_guard";
@@ -213,6 +219,150 @@ describe("handleAgentsCommand", () => {
     } as never;
     mockedCreateBridgeLatencyTraceIfSampled.mockReturnValue(traceStub);
     mockedCreateBridgeLatencyTraceForRequest.mockReturnValue(traceStub);
+  });
+
+  it.each([
+    { command: { method: "rpc.discover", id: null }, notification: true },
+    {
+      command: [validPayload.command, { ...validPayload.command, id: "second" }],
+      notification: false,
+    },
+  ])(
+    "echoes the external id independently of the generated requestId for $command",
+    async ({ command, notification }) => {
+      const socket = buildSocket();
+      const clientRequestId = "c".repeat(128);
+      mockedExecuteAuthorizedAgentCommand.mockResolvedValue(
+        notification
+          ? { notification: true, requestId: "generated", acceptedCommands: 1 }
+          : ({
+              requestId: "generated",
+              response: { type: "batch", success: true, items: [] },
+            } as never),
+      );
+      await handleAgentsCommand(
+        socket as never,
+        encodePayloadFrame({
+          ...validPayload,
+          requestId: "untrusted",
+          clientRequestId,
+          command,
+        }),
+      );
+      expectAgentsCommandResponse(socket.emit, {
+        success: true,
+        requestId: "generated",
+        clientRequestId,
+      });
+      expect(mockedExecuteAuthorizedAgentCommand.mock.calls[0]?.[0]).not.toHaveProperty(
+        "clientRequestId",
+      );
+    },
+  );
+
+  it.each(["", "   ", 12, null, "x".repeat(129)])(
+    "rejects invalid clientRequestId %s without echo or dispatch",
+    async (clientRequestId) => {
+      const socket = buildSocket();
+      await handleAgentsCommand(socket as never, { ...validPayload, clientRequestId });
+      expectAgentsCommandResponse(socket.emit, {
+        success: false,
+        error: { code: "VALIDATION_ERROR" },
+      });
+      const frame = decodePayloadFrame(socket.emit.mock.calls[0]?.[1]);
+      expect(frame.ok && frame.value.data).not.toHaveProperty("clientRequestId");
+      expect(mockedExecuteAuthorizedAgentCommand).not.toHaveBeenCalled();
+    },
+  );
+
+  it("correlates invalid metadata before authorization and dispatch", async () => {
+    const socket = buildSocket();
+    await handleAgentsCommand(socket as never, {
+      ...validPayload,
+      clientRequestId: "outer",
+      command: { ...validPayload.command, meta: { traceparent: "invalid" } },
+    });
+    expectAgentsCommandResponse(socket.emit, {
+      success: false,
+      clientRequestId: "outer",
+      requestId: "req-1",
+      error: { code: "VALIDATION_ERROR" },
+    });
+    expect(mockedExecuteAuthorizedAgentCommand).not.toHaveBeenCalled();
+  });
+
+  it("marks interrupted requests as dispatched without exposing private details", async () => {
+    const socket = buildSocket();
+    mockedExecuteAuthorizedAgentCommand.mockRejectedValue(new AgentResponseInterruptedError());
+    await handleAgentsCommand(socket as never, { ...validPayload, clientRequestId: "outer" });
+    expectAgentsCommandResponse(socket.emit, {
+      success: false,
+      requestId: "req-1",
+      clientRequestId: "outer",
+      error: {
+        statusCode: 503,
+        code: "SERVICE_UNAVAILABLE",
+        details: { commandDispatched: true, outcomeUnknown: true },
+      },
+    });
+  });
+
+  it("preserves legacy responses without an external id or a false dispatch marker", async () => {
+    const socket = buildSocket();
+    mockedExecuteAuthorizedAgentCommand.mockRejectedValue(
+      new AppError("Not ready", {
+        statusCode: 503,
+        code: "SERVICE_UNAVAILABLE",
+        details: { private: "internal" },
+      }),
+    );
+    await handleAgentsCommand(socket as never, validPayload);
+    const frame = decodePayloadFrame(socket.emit.mock.calls[0]?.[1]);
+    expect(frame.ok && frame.value.data).toEqual({
+      success: false,
+      requestId: "req-1",
+      error: { statusCode: 503, code: "SERVICE_UNAVAILABLE", message: "Not ready" },
+    });
+  });
+
+  it.each([true, false])(
+    "echoes correlation under overload (framed=%s) without dispatch",
+    async (framed) => {
+      const socket = buildSocket();
+      const body = { ...validPayload, clientRequestId: "client-1" };
+      const preparation = new ConsumerPreparationCoordinator({ perHub: 1, perSocket: 1 });
+      await rejectOverloadedCommand(
+        socket as never,
+        framed ? encodePayloadFrame(body) : body,
+        preparation,
+        { code: "SERVICE_UNAVAILABLE", statusCode: 503, message: "Busy", retryAfterMs: 100 },
+      );
+      expectAgentsCommandResponse(socket.emit, {
+        success: false,
+        clientRequestId: "client-1",
+        requestId: "req-1",
+        error: { code: "SERVICE_UNAVAILABLE" },
+      });
+      expect(mockedExecuteAuthorizedAgentCommand).not.toHaveBeenCalled();
+    },
+  );
+
+  it("preserves an older Node command with a long RPC id copied into both outer ids", async () => {
+    const socket = buildSocket();
+    const id = "x".repeat(129);
+    mockedExecuteAuthorizedAgentCommand.mockResolvedValue({
+      requestId: id,
+      response: { type: "single", success: true, item: { id, result: { ok: true } } },
+    } as never);
+    await handleAgentsCommand(socket as never, {
+      ...validPayload,
+      command: { ...validPayload.command, id },
+      requestId: id,
+      clientRequestId: id,
+    });
+    expectAgentsCommandResponse(socket.emit, { success: true, requestId: id });
+    const frame = decodePayloadFrame(socket.emit.mock.calls[0]?.[1]);
+    expect(frame.ok && frame.value.data).not.toHaveProperty("clientRequestId");
   });
 
   it("emits protocol error when payload is not an object or PayloadFrame", async () => {

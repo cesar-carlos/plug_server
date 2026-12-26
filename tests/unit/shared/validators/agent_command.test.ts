@@ -12,6 +12,34 @@ import {
 } from "../../../../src/shared/validators/agent_command";
 
 describe("agentCommandBodySchema", () => {
+  it("rejects a blank JSON-RPC id instead of treating the request as a notification", () => {
+    const body = (id: string | null): unknown => ({
+      agentId: "agent",
+      command: { id, method: "rpc.discover" },
+    });
+    expect(agentCommandBodySchema.safeParse(body(" \t ")).success).toBe(false);
+    expect(agentCommandBodySchema.parse(body("  significant  ")).command).toMatchObject({
+      id: "  significant  ",
+    });
+    expect(agentCommandBodySchema.parse(body(null)).command).toMatchObject({ id: null });
+  });
+
+  it("rejects explicit blank api_version and keeps numeric/omitted ids", () => {
+    const command = { method: "rpc.discover" };
+    const body = { agentId: "agent", command };
+    expect(
+      agentCommandBodySchema.safeParse({ ...body, command: { ...command, api_version: "  " } })
+        .success,
+    ).toBe(false);
+    expect(
+      agentCommandBodySchema.safeParse({ ...body, command: { ...command, id: "\n" } }).success,
+    ).toBe(false);
+    expect(agentCommandBodySchema.parse(body).command).not.toHaveProperty("id");
+    expect(
+      agentCommandBodySchema.parse({ ...body, command: { ...command, id: 0 } }).command,
+    ).toMatchObject({ id: 0 });
+  });
+
   it("should accept optional payloadFrameCompression", () => {
     for (const payloadFrameCompression of ["default", "none", "always"] as const) {
       const parsed = agentCommandBodySchema.safeParse({

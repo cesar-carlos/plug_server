@@ -556,6 +556,21 @@ chegam em `agents:command_stream_chunk` e o encerramento em
 `agents:command_stream_complete`. Para controle de fluxo (backpressure), o
 consumer envia `agents:stream_pull` e recebe `agents:stream_pull_response`.
 
+No evento `agents:command`, use `clientRequestId` opcional no corpo lógico para
+correlacionar a resposta, inclusive em notificações (`id: null`) e arrays JSON-RPC.
+Envie uma string não vazia de até 128 unidades UTF-16, única entre os pedidos em voo.
+O hub ecoa o valor exato em `agents:command_response`, inclusive em erros com corpo
+decodificável e identificador válido. O `requestId` continua sendo o do hub.
+Só o identificador interno participa do roteamento. Os IDs dos itens do lote e
+os eventos de stream mantêm o contrato anterior. Um frame ilegível não fornece
+correlação confiável.
+
+Clientes que omitem o campo mantêm o formato anterior. Para versões do Node que
+copiavam o mesmo ID longo em `command.id`, `requestId` e `clientRequestId`, o hub
+ignora apenas o eco externo acima do limite. Outros identificadores externos
+inválidos geram erro de validação. Para conversar com hubs sem eco, prefira uma
+sondagem `rpc.discover` com ID próprio não nulo e confira a correlação da resposta.
+
 Para modo chat-like com conversa isolada (`relay:*`) e `PayloadFrame` tambem no
 namespace `/consumers`, consulte `docs/socket/socket_relay_protocol.md`.
 
@@ -746,8 +761,14 @@ O **relay** (`relay:rpc.request`) continua com modelo proprio: o frame usa `id` 
 pelo servidor; o `id` do cliente vira `meta.client_request_id` para idempotencia (ver
 `docs/socket/socket_relay_protocol.md` / `socket_client_sdk.md`).
 
-O `meta` enviado pelo cliente (ex.: `traceparent`, `tracestate`) e preservado
-via merge; o bridge adiciona `request_id`, `agent_id`, `timestamp` e `trace_id`.
+Quando presentes, `api_version` e IDs de texto devem conter algum caractere além de espaços. O hub preserva o valor do ID JSON-RPC válido. Um ID composto só de espaços é inválido e nunca equivale a `null`.
+
+O hub valida `meta` antes de despachar por REST, `agents:command` ou relay.
+Após remover espaços nas extremidades, `traceparent` segue o formato hexadecimal
+2-32-16-2 do agente e `tracestate` admite até 512 caracteres, 32 membros e
+256 caracteres ASCII imprimíveis por valor. Os campos opcionais `request_id`,
+`agent_id` e `trace_id` não podem conter apenas espaços. O hub preserva o contexto
+válido e define os próprios identificadores e `timestamp`.
 
 ---
 
@@ -1706,14 +1727,23 @@ O HTTP retorna 200 porque o proxy funcionou. O erro e indicado dentro de
 
 ### Erros HTTP (proxy)
 
-| Status | Condição | Como interpretar |
-| ------ | -------- | ---------------- |
-| 400 | Corpo inválido | Falha de validação em `agentCommandBodySchema`. |
-| 401 | Token ausente ou inválido | Falha de autenticação. |
-| 403 | Agente inativo ou acesso negado | O hub verifica a autorização a cada comando. |
-| 404 | Cadastro inexistente | `AGENT_NOT_FOUND`. Um 404 vindo de outra réplica mantém seu significado original. |
-| 200 | Erro JSON-RPC normalizado | Sem rota antes do envio, um agente ativo e autorizado retorna `response.success: false`, código `-32000`, mensagem `agent_offline` e motivo `agent_disconnected_at_dispatch`. |
-| 503 | Sem resposta correlacionável ou indisponibilidade | Inclui notificações com todos os IDs nulos para agente offline, sobrecarga e desconexão enquanto o hub aguarda resposta. |
+Em REST e `agents:command_response`, um `503 SERVICE_UNAVAILABLE` com
+`error.details.commandDispatched: true` e `error.details.outcomeUnknown: true`
+indica que o comando pode ter produzido efeitos. Isso inclui desconexão ou
+timeout após envio e perda de resposta após publicação confirmada para outra
+réplica. O hub não marca como enviado um pedido expirado na fila. Hubs anteriores
+podem omitir os campos mesmo após o envio. A ausência das flags ou de ACK não
+autoriza repetir SQL. Reconcilie o resultado antes de decidir sobre outra execução.
+Operações protegidas e ações mantêm seus códigos específicos.
+
+| Status | Condição                                          | Como interpretar                                                                                                                                                              |
+| ------ | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | Corpo inválido                                    | Falha de validação em `agentCommandBodySchema`.                                                                                                                               |
+| 401    | Token ausente ou inválido                         | Falha de autenticação.                                                                                                                                                        |
+| 403    | Agente inativo ou acesso negado                   | O hub verifica a autorização a cada comando.                                                                                                                                  |
+| 404    | Cadastro inexistente                              | `AGENT_NOT_FOUND`. Um 404 vindo de outra réplica mantém seu significado original.                                                                                             |
+| 200    | Erro JSON-RPC normalizado                         | Sem rota antes do envio, um agente ativo e autorizado retorna `response.success: false`, código `-32000`, mensagem `agent_offline` e motivo `agent_disconnected_at_dispatch`. |
+| 503    | Sem resposta correlacionável ou indisponibilidade | Inclui notificações com todos os IDs nulos para agente offline, sobrecarga e desconexão enquanto o hub aguarda resposta.                                                      |
 
 Antes, a ausência de registro local desde a inicialização podia gerar 404 mesmo
 com cadastro ativo no PostgreSQL. Agora o REST e o Socket `agents:command` usam

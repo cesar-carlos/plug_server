@@ -133,6 +133,15 @@ describe("agents_command_wire", () => {
       error: { code: "VALIDATION_ERROR", message: "bad" },
     });
     expect(isPayloadFrameEnvelope(response)).toBe(false);
+    const correlated = await mod.buildAgentsCommandResponseForWire(
+      {
+        success: true,
+        requestId: "hub",
+        response: { type: "notification" },
+      },
+      { clientRequestId: "consumer" },
+    );
+    expect(correlated).toMatchObject({ clientRequestId: "consumer", requestId: "hub" });
 
     const stream = mod.buildAgentsCommandStreamEventForWire({
       stream_id: "s1",

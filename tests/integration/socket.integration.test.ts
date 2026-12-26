@@ -1150,6 +1150,110 @@ describe("Socket namespaces", () => {
       }
     });
 
+    it("should correlate a JSON-RPC array independently of item ids and response order", async () => {
+      const consumer = await connectConsumer(baseUrl, accessToken);
+      const agent = await connectAgent(baseUrl, agentAccessToken);
+      try {
+        await registerAgentAndWaitReady(agent, {
+          protocols: ["jsonrpc-v2"],
+          encodings: ["json"],
+          compressions: ["none"],
+        });
+        const ids = ["first-array", "second-array"];
+        const received: unknown[] = [];
+        agent.on("rpc:request", (wire: unknown) => {
+          const decoded = decodePayloadFrame(wire);
+          if (!decoded.ok || !Array.isArray(decoded.value.data)) return;
+          received.push(decoded.value.data);
+          agent.emit(
+            "rpc:response",
+            encodePayloadFrame(
+              [...ids].reverse().map((id) => ({ id, jsonrpc: "2.0", result: { ok: true } })),
+            ),
+          );
+        });
+        const reply = waitForAgentsCommandResponse<{ requestId: string; clientRequestId?: string }>(
+          consumer,
+        );
+        consumer.emit(
+          "agents:command",
+          encodePayloadFrame({
+            agentId: testAgentId,
+            clientRequestId: "array-request",
+            command: ids.map((id) => ({ jsonrpc: "2.0", id, method: "rpc.discover" })),
+          }),
+        );
+        const response = await reply;
+        expect(response).toMatchObject({
+          success: true,
+          clientRequestId: "array-request",
+          response: { type: "batch" },
+        });
+        expect([...ids, "array-request"]).not.toContain(response.requestId);
+        expect(received).toHaveLength(1);
+      } finally {
+        agent.disconnect();
+        consumer.disconnect();
+      }
+    });
+
+    it("should correlate discovery and report an uncertain 503 after agent disconnect", async () => {
+      const consumer = await connectConsumer(baseUrl, accessToken);
+      const agent = await connectAgent(baseUrl, agentAccessToken);
+      try {
+        await registerAgentAndWaitReady(agent, {
+          protocols: ["jsonrpc-v2"],
+          encodings: ["json"],
+          compressions: ["none"],
+        });
+        const probe = waitForAgentsCommandResponse(consumer);
+        consumer.emit("agents:command", {
+          agentId: testAgentId,
+          clientRequestId: "probe",
+          command: { method: "rpc.discover", id: null },
+        });
+        const accepted = await probe;
+        const received = new Promise<void>((resolve) => {
+          agent.on("rpc:request", (wire: unknown) => {
+            const decoded = decodePayloadFrame(wire);
+            if (
+              decoded.ok &&
+              isRecord(decoded.value.data) &&
+              decoded.value.data.id === "interrupted"
+            )
+              resolve();
+          });
+        });
+        const interrupted = waitForAgentsCommandResponse(consumer);
+        consumer.emit("agents:command", {
+          agentId: testAgentId,
+          clientRequestId: "external",
+          command: { method: "sql.execute", id: "interrupted", params: { sql: "SELECT 1" } },
+        });
+        await received;
+        agent.disconnect();
+        expect(await interrupted).toMatchObject({
+          success: false,
+          clientRequestId: "external",
+          requestId: "interrupted",
+          error: {
+            code: "SERVICE_UNAVAILABLE",
+            statusCode: 503,
+            details: { commandDispatched: true, outcomeUnknown: true },
+          },
+        });
+        expect(accepted).toMatchObject({
+          success: true,
+          clientRequestId: "probe",
+          requestId: expect.any(String),
+          response: { type: "notification" },
+        });
+      } finally {
+        agent.disconnect();
+        consumer.disconnect();
+      }
+    });
+
     it("should clear pending agents:command work when the consumer disconnects before agent response", async () => {
       const consumerSocket = await connectConsumer(baseUrl, accessToken);
       const agentSocket = await connectAgent(baseUrl, agentAccessToken);

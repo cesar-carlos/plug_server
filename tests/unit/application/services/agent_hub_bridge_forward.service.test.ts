@@ -15,7 +15,10 @@ import {
   installBridgeCommandSubscriber,
   type AgentHubBridgeForwardDeps,
 } from "../../../../src/application/services/agent_hub_bridge_forward.service";
-import { AgentDisconnectedBeforeDispatchError } from "../../../../src/shared/errors/agent_disconnected_before_dispatch.error";
+import {
+  AgentResponseInterruptedError,
+  AgentDisconnectedBeforeDispatchError,
+} from "../../../../src/shared/errors/agent_disconnected_before_dispatch.error";
 import { notFound } from "../../../../src/shared/errors/http_errors";
 import { logger } from "../../../../src/shared/utils/logger";
 
@@ -51,6 +54,35 @@ const buildDeps = (
 });
 
 describe("installBridgeCommandSubscriber", () => {
+  it("preserves only public dispatch uncertainty across the owner reply", async () => {
+    const subscribe = vi.fn<(handler: (message: string) => void) => void>();
+    const owner = buildDeps({
+      onBridgeCommand: subscribe,
+      localDispatch: vi.fn().mockRejectedValue(new AgentResponseInterruptedError()),
+    });
+    installBridgeCommandSubscriber(owner);
+    const deps = buildDeps({
+      waitForReply: async (_id, _timeout, publish) => {
+        await publish();
+        const [receive] = subscribe.mock.calls[0]!;
+        receive(vi.mocked(deps.publishCommand).mock.calls[0]![1]);
+        await vi.waitFor(() => expect(owner.publishReply).toHaveBeenCalledOnce());
+        return vi.mocked(owner.publishReply).mock.calls[0]![1];
+      },
+    });
+    await expect(
+      createDispatchOrForwardRpcCommand(deps)({
+        agentId: "agent-1",
+        command: { jsonrpc: "2.0", method: "sql.execute", id: "1", params: { sql: "SELECT 1" } },
+      }),
+    ).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+      statusCode: 503,
+      details: { commandDispatched: true, outcomeUnknown: true },
+    });
+    expect(owner.localDispatch).toHaveBeenCalledOnce();
+  });
+
   it("reports a failed owner reply without an unhandled rejection or a second dispatch", async () => {
     const subscribe = vi.fn<(handler: (message: string) => void) => void>();
     const deps = buildDeps({
@@ -185,6 +217,29 @@ describe("createDispatchOrForwardRpcCommand", () => {
     expect(deps.publishCommand).toHaveBeenCalledWith("hub-remote", expect.any(String));
     expect(result).toEqual({ requestId: "fwd-1", response: { forwarded: true } });
   });
+
+  it.each([true, false])(
+    "marks uncertain forwarding only after publication (published=%s)",
+    async (published) => {
+      const deps = buildDeps({
+        publishCommand: vi.fn().mockResolvedValue(published),
+        waitForReply: async (_id, _timeout, publish) => {
+          await publish();
+          throw new Error("Bridge forward reply timed out");
+        },
+      });
+      const response = createDispatchOrForwardRpcCommand(deps)({
+        agentId: "a",
+        command: { method: "rpc.discover", jsonrpc: "2.0", id: "1" },
+      });
+      await expect(response).rejects.toMatchObject({
+        code: "SERVICE_UNAVAILABLE",
+        statusCode: 503,
+        details: published ? { commandDispatched: true, outcomeUnknown: true } : undefined,
+      });
+      expect(deps.publishCommand).toHaveBeenCalledOnce();
+    },
+  );
 
   it("does not resend a command to peers after an ambiguous timeout", async () => {
     mockEnv.agentHubClusterInstanceIds = ["hub-local", "hub-remote", "hub-next"];
