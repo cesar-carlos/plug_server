@@ -4,7 +4,10 @@ import type {
   AgentHubPresencePort,
   AgentHubPresenceRoute,
 } from "../../domain/ports/agent_hub_presence.port";
-import { AgentDisconnectedBeforeDispatchError } from "../../shared/errors/agent_disconnected_before_dispatch.error";
+import {
+  AgentDisconnectedBeforeDispatchError,
+  AgentRouteMissingError,
+} from "../../shared/errors/agent_disconnected_before_dispatch.error";
 import { AppError } from "../../shared/errors/app_error";
 import { notFound, serviceUnavailable } from "../../shared/errors/http_errors";
 import { actionOutcomeUnknown, sqlOutcomeUnknown } from "../../shared/errors/uncertain_delivery";
@@ -201,7 +204,7 @@ function throwNoRouteForAgent(
   if (deps.hasKnownAgentId(input.agentId)) {
     throw new AgentDisconnectedBeforeDispatchError(input.agentId, input.command);
   }
-  throw notFound(`Agent ${input.agentId}`);
+  throw new AgentRouteMissingError(input.agentId);
 }
 
 const sleepMs = (ms: number): Promise<void> =>
@@ -209,13 +212,24 @@ const sleepMs = (ms: number): Promise<void> =>
     setTimeout(resolve, ms);
   });
 
+const resolveDispatchRoute = async (
+  presence: AgentHubPresencePort,
+  agentId: string,
+): Promise<AgentHubPresenceRoute | null> => {
+  try {
+    return await presence.resolveRoute(agentId, "dispatch");
+  } catch {
+    throw serviceUnavailable("Agent presence unavailable");
+  }
+};
+
 const resolveRouteWithBriefRetry = async (
   presence: AgentHubPresencePort,
   agentId: string,
 ): Promise<AgentHubPresenceRoute | null> => {
   const attempts = 3;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const route = await presence.resolveRoute(agentId);
+    const route = await resolveDispatchRoute(presence, agentId);
     if (route !== null) {
       return route;
     }
@@ -352,7 +366,7 @@ export const createDispatchOrForwardRpcCommand = (
     input: DispatchRpcCommandInput,
     localHubId: string,
   ): Promise<DispatchRpcCommandResult> => {
-    let route = await deps.presence.resolveRoute(input.agentId);
+    let route = await resolveDispatchRoute(deps.presence, input.agentId);
 
     if (route !== null && localHubId !== "" && route.hubInstanceId === localHubId) {
       await deps.presence.removeIfHubInstanceMatches(input.agentId, localHubId);
@@ -395,6 +409,13 @@ export const createDispatchOrForwardRpcCommand = (
     }
 
     if (input.streamHandlers !== undefined) {
+      // Consumer sockets bind callbacks even for unary commands. Never send them to peers.
+      if (peerHubInstanceIds(env.hubInstanceId.trim()).length === 0) {
+        const route = await resolveDispatchRoute(deps.presence, input.agentId);
+        if (input.signal?.aborted) throw serviceUnavailable("Request aborted before dispatch");
+        if (deps.isAgentRegisteredLocally(input.agentId)) return deps.localDispatch(input);
+        if (route === null) throwNoRouteForAgent(deps, input);
+      }
       throw serviceUnavailable(
         `Agent ${input.agentId} is connected on another hub instance; live streaming commands require sticky session affinity to that hub`,
       );

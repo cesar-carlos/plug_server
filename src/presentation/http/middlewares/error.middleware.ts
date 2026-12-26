@@ -78,7 +78,8 @@ export const errorMiddleware = (
       }
     }
 
-    if (error.statusCode >= 500) {
+    // Command handlers already emitted a safe event. Do not repeat raw messages or details.
+    if (error.statusCode >= 500 && response.locals.agentCommandFailureLogged !== true) {
       logger.error(error.message, { requestId, code: error.code, details: error.details });
     }
 
@@ -121,12 +122,14 @@ export const errorMiddleware = (
   }
 
   const err = error instanceof Error ? error : new Error(String(error));
-  logger.error("Unhandled application error", {
-    requestId,
-    message: err.message,
-    stack: err.stack,
-    name: err.name,
-  });
+  if (response.locals.agentCommandFailureLogged !== true) {
+    logger.error("Unhandled application error", {
+      requestId,
+      message: err.message,
+      stack: err.stack,
+      name: err.name,
+    });
+  }
 
   if (shouldReturnHtmlForApprovalError(request) && !response.headersSent) {
     const built = buildApprovalInternalErrorHtml(request, requestId);

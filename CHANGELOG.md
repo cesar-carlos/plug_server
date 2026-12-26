@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- O REST e o Socket passam a informar `agent_offline` para um agente ativo e autorizado sem rota mesmo antes da primeira conexão local. Clientes que tratavam apenas o 404 devem conferir [o resultado JSON-RPC](docs/api/api_rest_bridge.md#erros-http-proxy). Os [logs de comandos](docs/observability/observability.md#falhas-em-comandos-rest-e-socket) distinguem fechamento pelo cliente, perda de conexão do agente e entrega incerta.
+
 - O [benchmark REST](docs/performance/e2e_benchmark_hub_agent.md#comparação-do-detalhe-de-agente-entre-rest-230-e-240) valida a presença local e a descoberta de origem nos dois cenários de atualização de perfil. A comparação com a referência 2.3.0 preserva os limites de desempenho.
 
 - O Docker e a CI usam Node.js 26.15.1. A atualização inclui correções de segurança do Nodemailer e do CodeQL, além de novas versões do driver PostgreSQL, da validação de telefones, do OpenTelemetry e das ferramentas de desenvolvimento e teste.

@@ -1,4 +1,6 @@
 import { serviceUnavailable } from "../../../../shared/errors/http_errors";
+import { AgentResponseInterruptedError } from "../../../../shared/errors/agent_disconnected_before_dispatch.error";
+import { commandLogRef } from "../../../../shared/utils/agent_command_diagnostics";
 import { logger } from "../../../../shared/utils/logger";
 import type {
   ConversationCloseReason,
@@ -115,12 +117,12 @@ export const cleanupPendingRequestsForAgentSocket = (agentSocketId: string): num
       removeActiveStreamRoute(existingStream);
     }
     registerAgentFailure(pending.agentId, "rest");
-    pending.reject(serviceUnavailable("Agent disconnected while waiting for response"));
+    pending.reject(new AgentResponseInterruptedError());
     // ACK is transport receipt, never proof of process completion or permission to replay.
     logger.warn("agent_pending_request_disconnected", {
-      requestId: pending.primaryRequestId,
-      agentId: pending.agentId,
-      socketId: agentSocketId,
+      rpcRef: commandLogRef("rpc", pending.primaryRequestId),
+      agentRef: commandLogRef("agent", pending.agentId),
+      socketRef: commandLogRef("socket", agentSocketId),
       method: pending.jsonRpcMethod ?? "unknown",
       acked: pending.acked,
     });

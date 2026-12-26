@@ -1,4 +1,22 @@
 import type { AgentCommandBody } from "../validators/agent_command";
+import { AppError } from "./app_error";
+
+/** Local routing miss before any send. A peer's 404 is never this error. */
+export class AgentRouteMissingError extends AppError {
+  constructor(public readonly agentId: string) {
+    super(`Agent ${agentId} not found`, { statusCode: 404, code: "NOT_FOUND" });
+  }
+}
+
+/** A pending request lost its agent socket. This is not a pre-dispatch routing miss. */
+export class AgentResponseInterruptedError extends AppError {
+  constructor() {
+    super("Agent disconnected while waiting for response", {
+      statusCode: 503,
+      code: "SERVICE_UNAVAILABLE",
+    });
+  }
+}
 
 /**
  * Thrown by {@link dispatchRpcCommandToAgent} when the catalog agent exists
@@ -14,6 +32,7 @@ export class AgentDisconnectedBeforeDispatchError extends Error {
   constructor(
     public readonly agentId: string,
     public readonly command: AgentCommandBody["command"],
+    public readonly reason: "no_route" | "disconnected" = "disconnected",
   ) {
     super(`Agent ${agentId} is not connected`);
   }

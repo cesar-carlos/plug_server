@@ -251,6 +251,58 @@ describe("createDispatchOrForwardRpcCommand", () => {
     expect(deps.publishCommand).toHaveBeenCalledOnce();
   });
 
+  it("should distinguish an absent route from a remote stream needing affinity", async () => {
+    const deps = buildDeps();
+    vi.mocked(deps.presence.resolveRoute).mockResolvedValue(null);
+    const dispatch = createDispatchOrForwardRpcCommand(deps);
+    await expect(
+      dispatch({
+        agentId: "agent-1",
+        command: { jsonrpc: "2.0", method: "rpc.discover", id: "1" },
+        streamHandlers: {},
+      }),
+    ).rejects.toBeInstanceOf(AgentDisconnectedBeforeDispatchError);
+    expect(deps.publishCommand).not.toHaveBeenCalled();
+    expect(deps.localDispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("fails closed on a presence read failure (stream=%s)", async (stream) => {
+    const deps = buildDeps();
+    vi.mocked(deps.presence.resolveRoute).mockRejectedValue(new Error("private topology"));
+    await expect(
+      createDispatchOrForwardRpcCommand(deps)({
+        agentId: "agent-1",
+        command: { jsonrpc: "2.0", method: "rpc.discover", id: "1" },
+        ...(stream ? { streamHandlers: {} } : {}),
+      }),
+    ).rejects.toMatchObject({ statusCode: 503, message: "Agent presence unavailable" });
+    expect(deps.publishCommand).not.toHaveBeenCalled();
+    expect(deps.localDispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    "rechecks cancellation before local dispatch after a presence read (abort=%s)",
+    async (abort) => {
+      const deps = buildDeps();
+      const controller = new AbortController();
+      vi.mocked(deps.presence.resolveRoute).mockImplementationOnce(async () => {
+        vi.mocked(deps.isAgentRegisteredLocally).mockReturnValue(true);
+        if (abort) controller.abort();
+        return null;
+      });
+      const result = createDispatchOrForwardRpcCommand(deps)({
+        agentId: "agent-1",
+        command: { jsonrpc: "2.0", method: "rpc.discover", id: "1" },
+        streamHandlers: {},
+        signal: controller.signal,
+      });
+      if (abort) await expect(result).rejects.toMatchObject({ statusCode: 503 });
+      else await expect(result).resolves.toMatchObject({ requestId: "req-1" });
+      expect(deps.publishCommand).not.toHaveBeenCalled();
+      expect(deps.localDispatch).toHaveBeenCalledTimes(abort ? 0 : 1);
+    },
+  );
+
   it("refuses remote forward when streamHandlers are bound (live streaming needs sticky)", async () => {
     const deps = buildDeps();
     const dispatch = createDispatchOrForwardRpcCommand(deps);

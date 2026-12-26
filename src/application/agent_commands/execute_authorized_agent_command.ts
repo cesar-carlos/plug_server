@@ -6,6 +6,10 @@
 
 import type { AgentAccessPrincipal, AgentAccessService } from "../services/agent_access.service";
 import type { AgentCommandBody } from "../../shared/validators/agent_command";
+import {
+  AgentDisconnectedBeforeDispatchError,
+  AgentRouteMissingError,
+} from "../../shared/errors/agent_disconnected_before_dispatch.error";
 import type { BridgeLatencyTraceSession } from "../services/bridge_latency_trace_builder";
 import {
   executeAgentCommand,
@@ -27,7 +31,7 @@ export interface ExecuteAuthorizedAgentCommandInput {
 
 export const executeAuthorizedAgentCommand = async (
   input: ExecuteAuthorizedAgentCommandInput,
-  agentAccessService: AgentAccessService,
+  agentAccessService: Pick<AgentAccessService, "assertPrincipalAccess">,
   dispatch: AgentCommandDispatcher,
   normalize: RpcResponseNormalizer,
 ): Promise<ExecuteAgentCommandResult> => {
@@ -51,7 +55,21 @@ export const executeAuthorizedAgentCommand = async (
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.latencyTrace ? { latencyTrace: input.latencyTrace } : {}),
     },
-    dispatch,
+    async (prepared) => {
+      try {
+        return await dispatch(prepared);
+      } catch (error) {
+        // Only this call has fresh catalog authorization. Keep peer and post-send errors intact.
+        if (error instanceof AgentRouteMissingError && error.agentId === prepared.agentId) {
+          throw new AgentDisconnectedBeforeDispatchError(
+            prepared.agentId,
+            prepared.command,
+            "no_route",
+          );
+        }
+        throw error;
+      }
+    },
     normalize,
   );
 };

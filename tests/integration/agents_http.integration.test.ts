@@ -376,6 +376,62 @@ describe("Agents HTTP bridge", () => {
     }
   });
 
+  it("should return agent_offline before first registration and deny the next request after revocation", async () => {
+    const client = await registerApprovedClient(baseUrl, email);
+    const { agentId } = await seedAgent({ name: "Offline before first registration" });
+    await seedAgentBinding(mainUserId, agentId);
+    await repositories.clientAgentAccess.addAccess(client.clientId, agentId);
+    const send = (command: unknown): request.Test =>
+      request(baseUrl)
+        .post("/api/v1/agents/commands")
+        .set("Authorization", `Bearer ${client.accessToken}`)
+        .send({ agentId, command });
+    const health = { method: "agent.getHealth", id: "first-offline" };
+    const first = await send(health);
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({
+      requestId: health.id,
+      response: {
+        success: false,
+        item: { id: health.id, error: { code: -32000, message: "agent_offline" } },
+      },
+    });
+    const batch = await send([health, { method: "rpc.discover", id: 42 }]);
+    expect(batch.status).toBe(200);
+    expect(batch.body.response).toMatchObject({
+      type: "batch",
+      success: false,
+      items: [health.id, 42].map((id) => ({ id, error: { code: -32000 } })),
+    });
+    const notification = await send({ ...health, id: null });
+    expect(notification.status).toBe(503);
+    expect(notification.body.code).toBe("SERVICE_UNAVAILABLE");
+    await repositories.clientAgentAccess.removeAccess(client.clientId, agentId);
+    const revoked = await send(health);
+    expect(revoked.status).toBe(403);
+    expect(revoked.body.code).toBe("AGENT_ACCESS_DENIED");
+  });
+
+  it("should keep catalog and authorization errors separate from agent_offline", async () => {
+    const inactive = await seedAgent({ name: "Inactive", status: "inactive" });
+    await seedAgentBinding(mainUserId, inactive.agentId);
+    for (const [agentId, status, code] of [
+      [randomUUID(), 404, "AGENT_NOT_FOUND"],
+      [inactive.agentId, 403, "AGENT_INACTIVE"],
+    ] as const) {
+      const res = await request(baseUrl)
+        .post("/api/v1/agents/commands")
+        .set("Authorization", `Bearer ${accessToken}`)
+        .send({
+          agentId,
+          command: { method: "agent.getHealth", id: "offline", catalogVerified: true },
+        });
+      expect(res.status).toBe(status);
+      expect(res.body.code).toBe(code);
+      expect(res.body).not.toHaveProperty("response");
+    }
+  });
+
   it("should return HTTP 200 with JSON-RPC agent_offline when hub has no live /agents socket", async () => {
     if (!agentSocket) {
       throw new Error("Agent socket not initialized");

@@ -39,6 +39,7 @@ import {
 import type { AgentAccessPrincipal } from "../../../application/services/agent_access.service";
 import { toAgentCatalogDto } from "../serializers/agent_catalog.serializer";
 import { logger } from "../../../shared/utils/logger";
+import { logAgentCommandFailure } from "../../../shared/utils/agent_command_diagnostics";
 
 const resolveAgentAccessPrincipal = (
   sub: string,
@@ -268,6 +269,7 @@ export const proxyCommandToAgent = async (
       normalizeAgentRpcResponse,
     );
 
+    if (abortController.signal.aborted) throw abortController.signal.reason;
     if ("notification" in result && result.notification) {
       incrementRestBridgeRequestSuccess();
       observeRestBridgeLatency(Date.now() - startMs);
@@ -311,6 +313,33 @@ export const proxyCommandToAgent = async (
     latencyTrace?.addPhaseMs("response_write_ms", performance.now() - tWriteOk);
     latencyTrace?.finalizeOnce({ outcome: "success", httpStatus: 200 });
   } catch (error: unknown) {
+    const aborted = abortController.signal.aborted;
+    logAgentCommandFailure({
+      channel: "rest",
+      actorId: authUser.sub,
+      agentId: body.agentId,
+      command: body.command,
+      httpRequestId: response.locals.requestId as string | undefined,
+      elapsedMs: Date.now() - startMs,
+      error,
+      aborted,
+    });
+    if (aborted) {
+      // A closed HTTP connection cannot receive an error. Never retry a possibly emitted RPC.
+      incrementRestBridgeRequestFailed();
+      observeRestBridgeLatency(Date.now() - startMs);
+      latencyTrace?.finalizeOnce({
+        outcome: "abort",
+        errorCode:
+          error instanceof AppError &&
+          (error.code === "SQL_OPERATION_OUTCOME_UNKNOWN" ||
+            error.code === "ACTION_OUTCOME_UNKNOWN")
+            ? error.code
+            : "CLIENT_ABORTED",
+      });
+      return;
+    }
+    response.locals.agentCommandFailureLogged = true;
     if (error instanceof AgentDisconnectedBeforeDispatchError) {
       if (toCorrelationIds(error.command).length === 0) {
         incrementRestBridgeRequestFailed();
@@ -343,7 +372,7 @@ export const proxyCommandToAgent = async (
           : {}),
       });
       latencyTrace?.addPhaseMs("response_write_ms", performance.now() - tWriteOffline);
-      latencyTrace?.finalizeOnce({ outcome: "success", httpStatus: 200 });
+      latencyTrace?.finalizeOnce({ outcome: "error", httpStatus: 200, errorCode: "AGENT_OFFLINE" });
       return;
     }
 

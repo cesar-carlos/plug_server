@@ -23,6 +23,7 @@ import { agentCommandBodySchema } from "../../../shared/validators/agent_command
 import { buildLegacySocketAppErrorPayload } from "../../../shared/constants/socket_app_error";
 import { socketEvents } from "../../../shared/constants/socket_events";
 import { isRecord, toRequestId } from "../../../shared/utils/rpc_types";
+import { logAgentCommandFailure } from "../../../shared/utils/agent_command_diagnostics";
 import { AgentDisconnectedBeforeDispatchError } from "../../../shared/errors/agent_disconnected_before_dispatch.error";
 import { AppError } from "../../../shared/errors/app_error";
 import { actionIoErrorDetails } from "../../../shared/utils/action_io_error_details";
@@ -193,6 +194,7 @@ const runAgentsCommand = async (
   const includeServerTimings = body.requestServerTimings === true && latencyTrace !== null;
   const rateLimitCost = estimateAgentsCommandRateLimitCost(body.command);
   const abortController = new AbortController();
+  const startMs = Date.now();
   const unregisterAbortController = registerConsumerCommandAbortController(
     socket.id,
     abortController,
@@ -321,6 +323,15 @@ const runAgentsCommand = async (
       latencyTrace?.addPhaseMs("response_write_ms", performance.now() - tWrite);
       latencyTrace?.finalizeOnce({ outcome: "success" });
     } catch (err: unknown) {
+      logAgentCommandFailure({
+        channel: "consumer_socket",
+        actorId: userSub,
+        agentId: body.agentId,
+        command: body.command,
+        elapsedMs: Date.now() - startMs,
+        error: err,
+        aborted: abortController.signal.aborted,
+      });
       if (err instanceof AgentDisconnectedBeforeDispatchError) {
         if (toCorrelationIds(err.command).length === 0) {
           if (latencyTrace && !latencyTrace.isFinalized()) {
@@ -366,7 +377,11 @@ const runAgentsCommand = async (
           responseWireOptions,
         );
         latencyTrace?.addPhaseMs("response_write_ms", performance.now() - tWriteOffline);
-        latencyTrace?.finalizeOnce({ outcome: "success", httpStatus: 200 });
+        latencyTrace?.finalizeOnce({
+          outcome: "error",
+          httpStatus: 200,
+          errorCode: "AGENT_OFFLINE",
+        });
         return;
       }
 

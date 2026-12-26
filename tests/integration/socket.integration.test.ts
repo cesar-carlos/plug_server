@@ -1384,6 +1384,29 @@ describe("Socket namespaces", () => {
       }
     });
 
+    it("should return agent_offline before first registration over plain and framed agents:command", async () => {
+      const { agentId } = await seedAgent({ name: "Offline socket target" });
+      await seedAgentBinding(ownerUserId, agentId);
+      const socket = await connectConsumer(baseUrl, accessToken);
+      try {
+        const body = { agentId, command: { method: "rpc.discover", id: "offline-first" } };
+        for (const payload of [body, encodePayloadFrame(body)]) {
+          const response = waitForAgentsCommandResponse(socket);
+          socket.emit("agents:command", payload);
+          expect(await response).toMatchObject({
+            success: true,
+            requestId: body.command.id,
+            response: {
+              success: false,
+              item: { id: body.command.id, error: { code: -32000, message: "agent_offline" } },
+            },
+          });
+        }
+      } finally {
+        socket.disconnect();
+      }
+    });
+
     it("should respond to agents:command with agent not found for non-existent agent", async () => {
       const socket = await connectConsumer(baseUrl, accessToken);
 

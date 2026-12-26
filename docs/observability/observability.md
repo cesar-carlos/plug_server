@@ -984,6 +984,29 @@ Semantica de autorizacao, revogacao e conta ativa no relay:
 - O bridge preserva `traceparent` / `tracestate` no `meta` JSON-RPC quando o cliente envia.
 - Spans opcionais do bridge: `BRIDGE_LATENCY_TRACE_OTEL_ENABLED` (ver acima). Para tracing geral da app, ver `docs/studies/scaling_and_roadmap.md`.
 
+### Falhas em comandos REST e Socket
+
+Procure `agent_command_failure` para falhas após a validação de
+`POST /api/v1/agents/commands` ou `agents:command`. Agrupe por `channel`,
+`reason` e `agentRef`. Confira `elapsedMs`, `method` (ou `batch`), `count`
+e `status` quando disponível. No Socket o status é a classificação equivalente
+do hub. O evento não cobre erros de negócio devolvidos pelo próprio agente.
+
+| Motivo | Diagnóstico |
+| ------ | ----------- |
+| `catalog_missing`, `agent_inactive`, `access_denied` | Confira o cadastro e a autorização vigente. |
+| `no_route`, `disconnected` | Ausência de rota ou agente conhecido sem conexão antes do envio. Veja o [contrato de agente offline](../api/api_rest_bridge.md#erros-http-proxy). |
+| `client_aborted` | O hub observou o fechamento antecipado. Compare horário e duração com os 499 do Nginx. O hub omite o status e não consegue distinguir o usuário de um intermediário que fechou a conexão. |
+| `agent_disconnected_in_flight` | O socket do agente caiu durante a espera. Consulte `agent_pending_request_disconnected` e `acked` na réplica responsável. |
+| `delivery_uncertain` | A operação pode ter produzido efeitos, inclusive com `aborted: true`. Reconcilie o resultado. Nunca repita por falta de ACK. |
+| `service_unavailable`, `command_failed` | Verifique a disponibilidade do hub, a presença distribuída e os demais sinais no mesmo horário. |
+
+Os eventos usam referências HMAC truncadas por tipo de identificador, com
+chave aleatória por processo. `actorRef`, `agentRef`, `httpRef`, `socketRef`
+e `rpcRef` só são comparáveis no mesmo processo até o reinício, quando presentes.
+O primeiro ID correlacionável representa o lote. Esses eventos omitem SQL,
+parâmetros, tokens, identificadores originais e mensagens brutas de exceção.
+
 ## Adendo: sinais da degradacao controlada e deduplicacao
 
 Esta rodada acrescentou sinais operacionais especificos para o endurecimento do

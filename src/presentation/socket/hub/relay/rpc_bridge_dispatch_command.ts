@@ -36,7 +36,10 @@ import {
   rememberCompletedBridgeCommand,
 } from "../../../../application/agent_commands/bridge_command_replay_guard";
 import { env } from "../../../../shared/config/env";
-import { AgentDisconnectedBeforeDispatchError } from "../../../../shared/errors/agent_disconnected_before_dispatch.error";
+import {
+  AgentDisconnectedBeforeDispatchError,
+  AgentRouteMissingError,
+} from "../../../../shared/errors/agent_disconnected_before_dispatch.error";
 import {
   actionOutcomeUnknown,
   sqlOutcomeUnknown,
@@ -44,7 +47,6 @@ import {
 import { AppError } from "../../../../shared/errors/app_error";
 import {
   badRequest,
-  notFound,
   serviceUnavailable,
   serviceUnavailableWithRetry,
 } from "../../../../shared/errors/http_errors";
@@ -174,7 +176,7 @@ export const createDispatchRpcCommandToAgent = (
           );
         }
 
-        throw notFound(`Agent ${input.agentId}`);
+        throw new AgentRouteMissingError(input.agentId);
       }
 
       const agentSocket = findAgentSocketById(registeredAgentSocketId);

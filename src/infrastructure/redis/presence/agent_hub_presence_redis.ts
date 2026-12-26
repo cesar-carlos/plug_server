@@ -172,12 +172,13 @@ class AgentHubPresenceRedis implements AgentHubPresencePort {
     );
   }
 
-  async resolveRoute(agentId: string): Promise<{ readonly hubInstanceId: string } | null> {
-    if (!this.isEnabled) {
-      return null;
-    }
-    const client = getDataClient();
+  async resolveRoute(
+    agentId: string,
+    mode?: "dispatch",
+  ): Promise<{ readonly hubInstanceId: string } | null> {
+    const client = this.isEnabled ? getDataClient() : undefined;
     if (client === undefined) {
+      if (mode === "dispatch") throw new Error("Presence store unavailable");
       return null;
     }
     const raw = await recordCommandLatency(() => client.get(agentHubPresenceKey(agentId)));
@@ -186,6 +187,7 @@ class AgentHubPresenceRedis implements AgentHubPresencePort {
     }
     const record = parsePresenceRecord(raw);
     if (record === null) {
+      if (mode === "dispatch") throw new Error("Invalid presence record");
       return null;
     }
     return { hubInstanceId: record.hubInstanceId };

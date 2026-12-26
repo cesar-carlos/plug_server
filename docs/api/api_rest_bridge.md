@@ -1706,13 +1706,23 @@ O HTTP retorna 200 porque o proxy funcionou. O erro e indicado dentro de
 
 ### Erros HTTP (proxy)
 
-| Status | Causa                                                                                         | Descricao                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------ | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | Body invalido / validacao Zod                                                                 | `validateRequest` com `agentCommandBodySchema`; detalhe do schema na resposta                                                                                                                                                                                                                                                                                                                                  |
-| 401    | Token ausente ou invalido                                                                     | `requireAuth` rejeitou a autenticacao                                                                                                                                                                                                                                                                                                                                                                          |
-| 404    | Agente nunca registrado                                                                       | `agentId` desconhecido                                                                                                                                                                                                                                                                                                                                                                                         |
-| 200    | Corpo `response` com erro JSON-RPC normalizado                                                | Inclui `error.code: -32000` / `agent_offline` quando o `agentId` e **conhecido pelo hub em memoria** (tipicamente apos pelo menos um `agent:register` neste processo) mas **nao** ha socket ativo em `/agents`, e o pedido tem pelo menos um JSON-RPC `id` correlacionavel (REST alinhado ao Socket `agents:command`). `agentId` apenas no catalogo PostgreSQL sem registo previo no processo continua **404** |
-| 503    | Timeout / overload / hub ou agente indisponivel (nao catalogado como offline correlacionavel) | Inclui pedidos **notification-only** (`id: null` em todos os itens) contra agente catalogado offline; tambem desconexao no meio de request pendente, fila saturada, etc.                                                                                                                                                                                                                                       |
+| Status | Condição | Como interpretar |
+| ------ | -------- | ---------------- |
+| 400 | Corpo inválido | Falha de validação em `agentCommandBodySchema`. |
+| 401 | Token ausente ou inválido | Falha de autenticação. |
+| 403 | Agente inativo ou acesso negado | O hub verifica a autorização a cada comando. |
+| 404 | Cadastro inexistente | `AGENT_NOT_FOUND`. Um 404 vindo de outra réplica mantém seu significado original. |
+| 200 | Erro JSON-RPC normalizado | Sem rota antes do envio, um agente ativo e autorizado retorna `response.success: false`, código `-32000`, mensagem `agent_offline` e motivo `agent_disconnected_at_dispatch`. |
+| 503 | Sem resposta correlacionável ou indisponibilidade | Inclui notificações com todos os IDs nulos para agente offline, sobrecarga e desconexão enquanto o hub aguarda resposta. |
+
+Antes, a ausência de registro local desde a inicialização podia gerar 404 mesmo
+com cadastro ativo no PostgreSQL. Agora o REST e o Socket `agents:command` usam
+o mesmo erro de agente offline também nesse caso. Confira `response.success`
+e o erro de cada item, mesmo em HTTP 200 ou com sucesso no envelope do Socket.
+O hub conserva os IDs informados, gera IDs omitidos e trata `id: null` como
+notificação. Aguarde a presença voltar antes de iniciar novas consultas.
+Em caso de interrupção após possível envio, reconcilie o resultado antes de
+qualquer nova execução. Um ACK isolado não comprova conclusão.
 
 Quando o `503` for causado por overload (fila cheia ou espera em fila expirada),
 o servidor inclui:

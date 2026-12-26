@@ -19,7 +19,8 @@ export interface AgentHubPresencePort {
   removeIfSocketMatches(agentId: string, socketId: string): Promise<void>;
   /** Clears presence when it still names this hub but the socket is gone (stale route). */
   removeIfHubInstanceMatches(agentId: string, hubInstanceId: string): Promise<void>;
-  resolveRoute(agentId: string): Promise<AgentHubPresenceRoute | null>;
+  /** Dispatch must distinguish an absent key from a failed lookup or corrupt record. */
+  resolveRoute(agentId: string, mode?: "dispatch"): Promise<AgentHubPresenceRoute | null>;
   /** Strict refresh admission; infrastructure errors propagate to the caller. */
   resolveRoutesStrict?(
     agentIds: readonly string[],

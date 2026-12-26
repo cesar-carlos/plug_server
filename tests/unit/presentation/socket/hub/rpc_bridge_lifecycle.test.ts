@@ -120,16 +120,13 @@ describe("rpc_bridge_lifecycle", () => {
     cleanupAgentStreamSubscriptions("agent-socket-1");
 
     expect(cleaned).toBe(1);
-    expect(warn).toHaveBeenCalledWith(
-      "agent_pending_request_disconnected",
-      expect.objectContaining({
-        requestId: "req-agent",
-        agentId: "agent-1",
-        socketId: "agent-socket-1",
-        method: "agent.action.readIo",
-        acked: false,
-      }),
-    );
+    expect(warn).toHaveBeenCalledWith("agent_pending_request_disconnected", {
+      rpcRef: expect.stringMatching(/^[a-f0-9]{24}$/),
+      agentRef: expect.stringMatching(/^[a-f0-9]{24}$/),
+      socketRef: expect.stringMatching(/^[a-f0-9]{24}$/),
+      method: "agent.action.readIo",
+      acked: false,
+    });
     expect(reject).toHaveBeenCalledOnce();
     expect(getRestPendingRequestCount()).toBe(0);
     expect(getActiveStreamRouteByRequestId("req-agent")).toBeUndefined();

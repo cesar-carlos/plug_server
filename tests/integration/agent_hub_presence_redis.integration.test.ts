@@ -58,6 +58,22 @@ describe("agent hub presence redis (integration)", () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
+  it("distinguishes an absent key from an unavailable store for dispatch", async (ctx) => {
+    assertInfrastructureOrSkip(ctx, infrastructureProbe);
+    const presence = getAgentHubPresencePort();
+    const id = randomUUID();
+    await expect(presence.resolveRoute(id, "dispatch")).resolves.toBeNull();
+    try {
+      await closeAgentHubPresenceRedis();
+      await expect(presence.resolveRoute(id, "dispatch")).rejects.toThrow(
+        "Presence store unavailable",
+      );
+      await expect(presence.resolveRoute(id)).resolves.toBeNull();
+    } finally {
+      await initAgentHubPresenceRedis();
+    }
+  });
+
   it("upserts, resolves, touches, and removes presence with socket guard", async (ctx) => {
     assertInfrastructureOrSkip(ctx, infrastructureProbe);
     const presence = getAgentHubPresencePort();

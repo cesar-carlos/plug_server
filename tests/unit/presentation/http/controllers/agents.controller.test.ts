@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Response } from "express";
 
@@ -8,6 +8,10 @@ import {
 } from "../../../../../src/presentation/http/controllers/agents.controller";
 import { executeAuthorizedAgentCommand } from "../../../../../src/application/agent_commands/execute_authorized_agent_command";
 import { env } from "../../../../../src/shared/config/env";
+import { logger } from "../../../../../src/shared/utils/logger";
+import { serviceUnavailable } from "../../../../../src/shared/errors/http_errors";
+import { AgentDisconnectedBeforeDispatchError } from "../../../../../src/shared/errors/agent_disconnected_before_dispatch.error";
+import { errorMiddleware } from "../../../../../src/presentation/http/middlewares/error.middleware";
 
 const mockListConnectedAgents = vi.fn();
 const mockGetAgentsNamespaceConnectionCount = vi.fn();
@@ -178,6 +182,97 @@ describe("agents.controller", () => {
   });
 
   describe("proxyCommandToAgent", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("should log an aborted HTTP wait once without sending a 503 or leaking command data", async () => {
+      vi.spyOn(logger, "isLevelEnabled").mockReturnValue(true);
+      const info = vi.spyOn(logger, "info").mockImplementation(() => undefined);
+      const next = vi.fn();
+      const response = {
+        locals: {
+          requestId: "private-http",
+          authUser: { sub: "private-user", role: "user" },
+          validated: {
+            body: {
+              agentId: "private-agent",
+              command: {
+                id: "private-id",
+                method: "sql.execute",
+                params: { sql: "private-sql", client_token: "private-token" },
+              },
+            },
+          },
+        },
+        writableEnded: false,
+        once: vi.fn(),
+        status: vi.fn(),
+        json: vi.fn(),
+      } as unknown as Response;
+      let requestSignal: AbortSignal | undefined;
+      mockedExecuteAuthorizedAgentCommand.mockImplementationOnce(async ({ signal }) => {
+        requestSignal = signal;
+        vi.mocked(response.once).mock.calls[0]![1]();
+        throw serviceUnavailable("private-failure");
+      });
+      await proxyCommandToAgent({} as never, response, next);
+      expect(requestSignal?.aborted).toBe(true);
+      expect(info).toHaveBeenCalledExactlyOnceWith(
+        "agent_command_failure",
+        expect.objectContaining({
+          channel: "rest",
+          reason: "client_aborted",
+          aborted: true,
+          method: "sql.execute",
+          httpRef: expect.any(String),
+          actorRef: expect.any(String),
+          agentRef: expect.any(String),
+          rpcRef: expect.any(String),
+        }),
+      );
+      expect(JSON.stringify(info.mock.calls)).not.toContain("private");
+      expect(response.status).not.toHaveBeenCalled();
+      expect(response.json).not.toHaveBeenCalled();
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it("should preserve the notification error without a second unredacted middleware log", async () => {
+      vi.spyOn(logger, "isLevelEnabled").mockReturnValue(true);
+      const log = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+      const command = { jsonrpc: "2.0", method: "rpc.discover", id: null } as const;
+      const response = {
+        locals: {
+          requestId: "private-request",
+          authUser: { sub: "private-user", role: "user" },
+          validated: { body: { agentId: "private-agent", command } },
+        },
+        once: vi.fn(),
+        status: vi.fn().mockReturnThis(),
+        json: vi.fn(),
+      } as unknown as Response;
+      mockedExecuteAuthorizedAgentCommand.mockRejectedValueOnce(
+        new AgentDisconnectedBeforeDispatchError("private-agent", command, "no_route"),
+      );
+      const next = vi.fn();
+      await proxyCommandToAgent({} as never, response, next);
+      errorMiddleware(
+        next.mock.calls[0]![0],
+        { path: "/api/v1/agents/commands", method: "POST" } as never,
+        response,
+        vi.fn(),
+      );
+      expect(response.status).toHaveBeenCalledWith(503);
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        "agent_command_failure",
+        expect.objectContaining({
+          reason: "no_route",
+          status: 503,
+        }),
+      );
+      expect(JSON.stringify(log.mock.calls)).not.toContain("private");
+    });
+
     it("should delegate dispatch to restAgentBridgeService", async () => {
       const dispatch = vi.fn();
       mockGetDispatchCommand.mockReturnValue(dispatch);

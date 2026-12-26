@@ -173,6 +173,22 @@ describe("REST profiles with two Prisma/Redis replicas", () => {
     const blue = serverA.baseUrl;
     const green = serverB.baseUrl;
     const fixture = await seedRelayAgentFixture(blue, "handover-" + Date.now());
+    // A catalog entry may predate both processes. An offline result must not be cached.
+    for (const url of [blue, green]) {
+      const offline = await request(url)
+        .post("/api/v1/agents/commands")
+        .set("Authorization", "Bearer " + fixture.clientAccessToken)
+        .send({
+          agentId: fixture.agentId,
+          command: { jsonrpc: "2.0", method: "agent.getHealth", params: {} },
+        })
+        .expect(200);
+      expect(offline.body.requestId).toEqual(expect.any(String));
+      expect(offline.body.response).toMatchObject({
+        success: false,
+        item: { id: offline.body.requestId, error: { code: -32000, message: "agent_offline" } },
+      });
+    }
     const agent = await connectAgent(blue, fixture.agentAccessToken);
     sockets.push(agent);
     const socketId = agent.id;
