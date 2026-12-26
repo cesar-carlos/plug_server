@@ -9,12 +9,18 @@ import {
   supportedAgentRpcMethods,
 } from "../../src/shared/validators/agent_command";
 import { validateAgentInboundContract } from "../../src/presentation/socket/hub/handshake/agent_inbound_contract_validation";
+import { validateAndNormalizeRelayCommand } from "../../src/presentation/socket/hub/relay/relay_command_validation";
 import { withBridgeMeta } from "../../src/presentation/socket/hub/relay/rpc_bridge_command_helpers";
 import { HUB_TRANSPORT_EXTENSIONS } from "../../src/shared/constants/agent_transport_contract";
 import { env } from "../../src/shared/config/env";
 import { overrideEnv } from "../helpers/override_env";
 import { socketEvents } from "../../src/shared/constants/socket_events";
 import { resetSocketAgentMetrics } from "../../src/shared/metrics/socket_agent.metrics";
+import {
+  exceededLegacySqlHubLimits,
+  invalidLegacySqlFormats,
+  validLegacySqlBoundaries,
+} from "../fixtures/legacy_sql_commands";
 import {
   createPlugAgenteAjv,
   getPlugAgenteContractPaths,
@@ -122,11 +128,57 @@ describe("public v1.8.6 catalog compatibility regression", () => {
   });
 });
 
+describe("legacy SQL bridge, REST, agents:command and relay", () => {
+  const agentId = "contract-test-agent";
+
+  for (const [reason, commands] of [
+    ["invalid format", invalidLegacySqlFormats],
+    ["exceeded hub limit", exceededLegacySqlHubLimits],
+  ] as const) {
+    it.each(commands)(`should reject $method for ${reason} (case %#)`, (command) => {
+      expect(bridgeCommandSchema.safeParse(command).success).toBe(false);
+      expect(agentCommandBodySchema.safeParse({ agentId, command }).success).toBe(false);
+      expect(() => validateAndNormalizeRelayCommand(command)).toThrow(
+        expect.objectContaining({ statusCode: 400 }),
+      );
+    });
+  }
+
+  it.each(validLegacySqlBoundaries)(
+    "should preserve $method at its limits (case %#)",
+    (command) => {
+      const body = { agentId, command };
+      expect(bridgeCommandSchema.parse(command)).toStrictEqual(command);
+      expect(agentCommandBodySchema.parse(body)).toStrictEqual(body);
+      expect(validateAndNormalizeRelayCommand(command).command).toStrictEqual(command);
+    },
+  );
+});
+
 const isHubToAgentOpenRpcMethod = (method: { summary?: string; "x-direction"?: string }): boolean =>
   method["x-direction"] !== "agent_to_hub" &&
   !(typeof method.summary === "string" && method.summary.includes(PENDING_HUB_WIRING_MARKER));
 
 contractDescribe("plug_agente contract (OpenRPC + JSON Schema vs hub Zod)", () => {
+  it("should distinguish legacy SQL parameter formats from hub admission limits", () => {
+    const ajv = createPlugAgenteAjv(schemasDir);
+    const schemas = {
+      "sql.execute": "sql-execute",
+      "sql.executeBatch": "sql-execute-batch",
+      "sql.bulkInsert": "sql-bulk-insert",
+    };
+    for (const [commands, validFormat] of [
+      [invalidLegacySqlFormats, false],
+      [exceededLegacySqlHubLimits, true],
+      [validLegacySqlBoundaries, true],
+    ] as const) {
+      for (const command of commands) {
+        const schema = `https://plugagente.dev/schemas/rpc.params.${schemas[command.method]}.v1.json`;
+        expect(ajv.validate(schema, command.params), JSON.stringify(command)).toBe(validFormat);
+      }
+    }
+  });
+
   it("exposes expected OpenRPC methods and a parsable semver-like version", () => {
     const raw = readFileSync(openRpcPath, "utf8");
     const doc = JSON.parse(raw) as {
