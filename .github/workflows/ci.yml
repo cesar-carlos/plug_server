@@ -598,6 +598,13 @@ jobs:
           flutter-version: ${{ matrix.flutter_version }}
           cache: true
 
+      - name: Install native build dependencies for the current agent
+        if: steps.checkout_agente.outcome == 'success' && matrix.agent_ref == 'main'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends unixodbc-dev pkg-config libgtk-3-dev libx11-dev libxi-dev
+          pkg-config --exists gtk+-3.0 x11 xi
+
       - name: Dart codec catalog
         if: steps.checkout_agente.outcome == 'success'
         working-directory: plug_agente
