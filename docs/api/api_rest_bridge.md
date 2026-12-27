@@ -408,6 +408,16 @@ ordem seguem o codec do agente. Contagem, vetores e os limites existentes de
 linhas/bytes são verificados antes da expansão. Conteúdo inválido usa o
 encerramento de stream e os erros existentes.
 
+Para manter a precisão nas células SQL, o agente deve enviar inteiros fora de
+`[-9007199254740991, 9007199254740991]` como texto decimal, inclusive nos
+vetores `int64`. O hub preserva essas strings, nulos, datas ISO e binários em
+Base64. Use nomes únicos antes de formar os mapas de linhas. Com agentes
+legados, prefira aliases explícitos e conversão de inteiros grandes em texto
+na projeção. Nomes repetidos podem sobrescrever valores e o processamento
+JSON de números fora da faixa segura pode arredondá-los. O hub não reescreve
+a consulta. A compressão gzip opcional mantém as verificações de assinatura,
+tamanho e razão de descompressão.
+
 Consumidores REST continuam recebendo os mesmos envelopes e `rows`, sem
 `columnar`. O terminal status e os limites agregados de materialização não
 mudam. Bytes recebidos e bytes normalizados são contabilizados separadamente;
@@ -673,7 +683,14 @@ Consumer (HTTP) <- plug_server (REST) <- plug_server (Socket bridge) <-
    `maxStreamPullWindowSize`), depois novo pull apenas quando os creditos chegam a
    zero (cada `rpc:chunk` consome um), reduzindo round-trips sem violar
    backpressure do agente. Acumula `rpc:chunk` ate `rpc:complete` e devolve **uma**
-   resposta JSON-RPC com todas as `rows`. Se o `rpc:complete` vier com
+   resposta JSON-RPC com todas as `rows`. O hub soma as linhas iniciais e as
+   dos blocos, valida `total_rows` e atualiza `row_count` quando numérico.
+   Se ausente ou nulo, o campo permanece assim. O resultado conserva
+   `returned_rows`, `truncated` e `effective_max_rows` do agente. O agente
+   indica o truncamento no resultado inicial. O hub não acrescenta
+   `max_rows` quando o cliente o omite. Lacunas ou repetições de índices
+   e contagens finais divergentes impedem o sucesso. Não repita SQL por
+   falha de entrega ou de confirmação. Se o `rpc:complete` vier com
    `terminal_status` (`aborted` ou `error`), ou se `rpc:chunk` / `rpc:complete`
    chegarem com `PayloadFrame` invalido mas `requestId` identificavel, o bridge
    **falha** a request REST com `503` em vez de materializar stream parcial como

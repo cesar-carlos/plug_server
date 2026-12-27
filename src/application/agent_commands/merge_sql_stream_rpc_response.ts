@@ -123,12 +123,11 @@ const mergeSqlStreamRpcResponseRows = (
             return mergedRows;
           })();
 
-  const mergedResult: Record<string, unknown> = {
-    ...result,
-    rows,
-    total_rows: totalRows,
-  };
-  delete mergedResult.stream_id;
+  const { stream_id: _streamId, ...mergedResult } = result;
+  mergedResult.rows = rows;
+  mergedResult.total_rows = totalRows;
+  // The initial row_count describes only the opening frame. Keep absent/null counts intact.
+  if (typeof result.row_count === "number") mergedResult.row_count = totalRows;
 
   return {
     ...envelope,

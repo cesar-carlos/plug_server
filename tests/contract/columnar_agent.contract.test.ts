@@ -27,6 +27,46 @@ const readSchema = (): StreamChunkSchema =>
   ) as StreamChunkSchema;
 
 (agent ? describe : describe.skip)("Dart-produced columnar contract", () => {
+  it("preserves decimal BIGINT cells and unique aliases in rows and typed vectors", () => {
+    const schema = readSchema();
+    const ajv = createPlugAgenteAjv(agent!.schemasDir);
+    const expected = [
+      { id: Number.MAX_SAFE_INTEGER, id_3: "9007199254740993", id_2: "-9223372036854775808" },
+      { id: null, id_3: "9223372036854775807", id_2: "-9007199254740993" },
+    ];
+    const rows = { ...rowChunk, rows: expected };
+    const vectors = {
+      ...rowChunk,
+      rows: [],
+      columnar: {
+        row_count: 2,
+        columns: [
+          { name: "id", type: "int64", values: [Number.MAX_SAFE_INTEGER, null] },
+          { name: "id_3", type: "int64", values: ["9007199254740993", "9223372036854775807"] },
+          { name: "id_2", type: "int64", values: ["-9223372036854775808", "-9007199254740993"] },
+        ],
+      },
+    };
+    expect(ajv.validate(schema.$id, rows)).toBe(true);
+    if (Object.hasOwn(schema.properties, "columnar")) {
+      expect(ajv.validate(schema.$id, vectors)).toBe(true);
+    }
+    for (const payload of [rows, vectors]) {
+      expect(
+        validateAgentInboundContract({
+          eventName: "rpc:chunk",
+          socketId: "fixture-agent",
+          payload,
+        }).ok,
+      ).toBe(true);
+    }
+    const maxBytes = Buffer.byteLength(JSON.stringify(rows));
+    expect(normalizeColumnarSqlChunk(vectors, { maxRows: 2, maxBytes })?.payload).toEqual(rows);
+    expect(() =>
+      normalizeColumnarSqlChunk(vectors, { maxRows: 2, maxBytes: maxBytes - 1 }),
+    ).toThrow("byte limit");
+  });
+
   it("accepts the row-map wire representation emitted by legacy and current agents", () => {
     const schema = readSchema();
     expect(createPlugAgenteAjv(agent!.schemasDir).validate(schema.$id, rowChunk)).toBe(true);

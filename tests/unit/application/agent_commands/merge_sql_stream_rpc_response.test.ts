@@ -10,6 +10,38 @@ import {
 } from "../../../../src/application/agent_commands/merge_sql_stream_rpc_response";
 
 describe("merge_sql_stream_rpc_response counters", () => {
+  it("replaces the initial zero row_count with the materialized count without changing metadata", () => {
+    const initial = {
+      result: {
+        stream_id: "s",
+        rows: [],
+        row_count: 0,
+        returned_rows: 2,
+        affected_rows: null,
+        truncated: true,
+        effective_max_rows: 2,
+        max_rows_handling: "response_truncation",
+      },
+    };
+    const rows = [{ id: 1 }, { id: 2 }];
+    const complete = { total_rows: 2 };
+    const { stream_id: _stream, ...metadata } = initial.result;
+    const expected = { result: { ...metadata, rows, row_count: 2, total_rows: 2 } };
+    expect(mergeSqlStreamRpcResponse(initial, [{ rows }], complete)).toEqual(expected);
+    expect(mergeSqlStreamRpcResponseWithAppendedRows(initial, rows, complete)).toEqual(expected);
+    expect(mergeSqlStreamRpcResponseWithOwnedRows(initial, rows, complete)).toEqual(expected);
+    expect(initial.result.row_count).toBe(0);
+  });
+
+  it("keeps absent and nullable counts distinct from a numeric stream counter", () => {
+    const rows = [{ id: 1 }];
+    for (const metadata of [{}, { row_count: null, returned_rows: null }]) {
+      expect(
+        mergeSqlStreamRpcResponse({ result: metadata }, [{ rows }], { total_rows: 1 }),
+      ).toStrictEqual({ result: { ...metadata, rows, total_rows: 1 } });
+    }
+  });
+
   it("preserves legacy unindexed rows but rejects mixing them with indexed chunks", () => {
     const initial = { result: { rows: [] } };
     const chunk = { rows: [{ n: 1 }] };

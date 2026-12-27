@@ -1848,8 +1848,16 @@ describe("Agents HTTP bridge", () => {
     const socket = agentSocket;
     if (!socket) throw new Error("Agent socket not initialized");
     const id = randomUUID();
-    const first = { index: 0, rows: [{ n: 1 }], row_count: 1 };
-    const second = { index: 1, rows: [{ other: null }], row_count: 1 };
+    const first = {
+      index: 0,
+      rows: [{ n: 1, id: "9007199254740993", id_2: "合計", binary: "AAH/" }],
+      row_count: 1,
+    };
+    const second = {
+      index: 1,
+      rows: [{ other: null, date: "2026-12-27T00:00:00.000Z" }],
+      row_count: 1,
+    };
     const result = {
       multi_result: true,
       rows: first.rows,
@@ -1943,7 +1951,7 @@ describe("Agents HTTP bridge", () => {
             encodePayloadFrame({
               jsonrpc: "2.0",
               id,
-              result: { stream_id, rows: [{ n: 0 }] },
+              result: { stream_id, rows: [{ n: 0 }], row_count: 1, returned_rows: 3 },
             }),
           );
         },
@@ -1962,6 +1970,8 @@ describe("Agents HTTP bridge", () => {
         expect(response.status).toBe(200);
         expect(response.body.response.item.result).toEqual({
           rows: [{ n: 0 }, { n: 1 }, { n: 2 }],
+          row_count: 3,
+          returned_rows: 3,
           total_rows: 3,
         });
       } else {

@@ -70,6 +70,62 @@ describe("columnar chunks through the inbound bridge", () => {
   );
 
   it("materializes only normalized rows and preserves response/chunk/complete sequencing", async () => {
+    const frame = encodePayloadFrame(fixture.chunk, { requestId: "fixture-request" });
+    const result = await materialize(frame, {});
+    expect(result).toEqual({ rows: fixture.expected_rows, total_rows: 2 });
+  });
+
+  it.each(["rows", "columnar", "columnar gzip"])(
+    "materializes signed %s with exact cells and truncation metadata",
+    async (mode) => {
+      vi.spyOn(env, "socketAgentInboundContractValidation", "get").mockReturnValue("strict");
+      vi.spyOn(env, "payloadSigningKey", "get").mockReturnValue("columnar-test-key");
+      vi.spyOn(env, "payloadSigningKeyId", "get").mockReturnValue("columnar-test-id");
+      vi.spyOn(env, "payloadSignOutbound", "get").mockReturnValue(true);
+      vi.spyOn(env, "payloadFrameCompressMinBytes", "get").mockReturnValue(1);
+      const rows = [
+        { id: "9007199254740993", id_2: 1, date: "2026-12-27T00:00:00.000Z", binary: "AAH/" },
+        { id: "-9223372036854775808", id_2: null, date: null, binary: null },
+      ];
+      const chunk = {
+        stream_id: "fixture-columnar",
+        request_id: "fixture-request",
+        chunk_index: 0,
+        ...(mode === "rows"
+          ? { rows }
+          : {
+              rows: [],
+              columnar: {
+                row_count: 2,
+                columns: [
+                  { name: "id", type: "int64", values: rows.map((row) => row.id) },
+                  { name: "id_2", type: "int32", values: rows.map((row) => row.id_2) },
+                  { name: "date", type: "object", values: rows.map((row) => row.date) },
+                  { name: "binary", type: "object", values: rows.map((row) => row.binary) },
+                ],
+              },
+            }),
+      };
+      const frame = encodePayloadFrame(chunk, {
+        requestId: "fixture-request",
+        compressionThreshold: mode === "columnar gzip" ? 1 : Number.POSITIVE_INFINITY,
+      });
+      expect(frame.cmp).toBe(mode === "columnar gzip" ? "gzip" : "none");
+      expect(frame.signature).toBeDefined();
+      const metadata = {
+        truncated: true,
+        effective_max_rows: 2,
+        max_rows_handling: "response_truncation",
+      };
+      const result = await materialize(frame, { row_count: 0, ...metadata });
+      expect(result).toEqual({ rows, row_count: 2, total_rows: 2, ...metadata });
+    },
+  );
+
+  async function materialize(
+    frame: ReturnType<typeof encodePayloadFrame>,
+    metadata: Record<string, unknown>,
+  ): Promise<unknown> {
     const resolve = vi.fn();
     const reject = vi.fn();
     const timeoutHandle = setTimeout(() => undefined, 10000);
@@ -95,15 +151,12 @@ describe("columnar chunks through the inbound bridge", () => {
         {
           jsonrpc: "2.0",
           id: "fixture-request",
-          result: { stream_id: "fixture-columnar", rows: [] },
+          result: { stream_id: "fixture-columnar", rows: [], ...metadata },
         },
         { requestId: "fixture-request" },
       ),
     );
-    handlers.handleAgentRpcChunk(
-      "columnar-agent",
-      encodePayloadFrame(fixture.chunk, { requestId: "fixture-request" }),
-    );
+    handlers.handleAgentRpcChunk("columnar-agent", frame);
     handlers.handleAgentRpcComplete(
       "columnar-agent",
       encodePayloadFrame(
@@ -113,8 +166,8 @@ describe("columnar chunks through the inbound bridge", () => {
     );
     await vi.waitFor(() => expect(resolve).toHaveBeenCalledOnce());
     expect(reject).not.toHaveBeenCalled();
-    expect(resolve.mock.calls[0]![0].result.rows).toEqual(fixture.expected_rows);
     expect(resolve.mock.calls[0]![0].result).not.toHaveProperty("columnar");
     clearTimeout(timeoutHandle);
-  });
+    return resolve.mock.calls[0]![0].result;
+  }
 });

@@ -230,6 +230,25 @@ describe("rpc_bridge_command_helpers", () => {
     expect(extractStreamIdFromRpcResponse(null)).toBeNull();
   });
 
+  it("keeps an omitted streaming max_rows absent and a smaller explicit cap unchanged", () => {
+    for (const options of [
+      { prefer_db_streaming: true },
+      { prefer_db_streaming: true, max_rows: 2 },
+    ]) {
+      const command = bridgeSingleCommandSchema.parse({
+        jsonrpc: "2.0",
+        id: "stream-cap",
+        method: "sql.execute",
+        params: { sql: "SELECT 1", options },
+      });
+      const result = clampCommandMaxRows(command, 1000);
+      expect(result.adjusted).toBe(false);
+      expect(result.command).toMatchObject({ params: { options } });
+      if (!("max_rows" in options))
+        expect(result.command).not.toHaveProperty("params.options.max_rows");
+    }
+  });
+
   it("clampCommandMaxRows caps sql max_rows for single and batch commands", () => {
     const single: BridgeCommand = {
       jsonrpc: "2.0",
