@@ -2,7 +2,8 @@ import {
   appendSqlStreamChunkRows,
   countSqlExecuteResultRowsInEnvelope,
   countSqlStreamChunkRows,
-  mergeSqlStreamRpcResponse,
+  SqlStreamIntegrityError,
+  SqlStreamSequence,
   mergeSqlStreamRpcResponseWithOwnedRows,
 } from "../../../../application/agent_commands/merge_sql_stream_rpc_response";
 import { env } from "../../../../shared/config/env";
@@ -87,7 +88,7 @@ export const startRestStreamMaterialization = (params: RestStreamMaterializePara
   }
   let aggregatedRowCount = countSqlExecuteResultRowsInEnvelope(initialJson);
   let aggregatedByteCount = 0;
-  let chunkFramesSeen = 0;
+  const sequence = new SqlStreamSequence();
   if (materializeMaxBytes > 0) {
     aggregatedByteCount = decoded.frame.originalSize;
   }
@@ -112,9 +113,16 @@ export const startRestStreamMaterialization = (params: RestStreamMaterializePara
     agentId: pendingRequest.agentId,
   };
 
+  const rejectStream = (message: string): void => {
+    registerAgentFailure(pendingRequest.agentId, "rest");
+    const route = getActiveStreamRouteByRequestId(primaryRequestId);
+    if (route) removeActiveStreamRoute(route, { restMaterialize: "detach" });
+    rejectOnce(serviceUnavailable(message));
+  };
+
   const admitNormalizedChunk = (chunkRows: number, chunkBytes: number): boolean => {
     const limit =
-      materializeMaxChunks > 0 && chunkFramesSeen + 1 > materializeMaxChunks
+      materializeMaxChunks > 0 && sequence.count >= materializeMaxChunks
         ? "chunk"
         : materializeMaxRows > 0 && aggregatedRowCount + chunkRows > materializeMaxRows
           ? "row"
@@ -128,15 +136,15 @@ export const startRestStreamMaterialization = (params: RestStreamMaterializePara
       byte: "restMaterializeByteLimitExceeded",
     } as const;
     relayMetrics[counters[limit]] += 1;
-    registerAgentFailure(pendingRequest.agentId, "rest");
-    const route = getActiveStreamRouteByRequestId(primaryRequestId);
-    if (route) removeActiveStreamRoute(route, { restMaterialize: "detach" });
-    rejectOnce(
-      serviceUnavailable(
-        `REST SQL stream materialization exceeded configured ${limit} limit (use Socket bridge for large streams)`,
-      ),
+    rejectStream(
+      `REST SQL stream materialization exceeded configured ${limit} limit (use Socket bridge for large streams)`,
     );
     return false;
+  };
+
+  const replenishWindow = (): void => {
+    const route = getActiveStreamRouteByRequestId(primaryRequestId);
+    if (route) emitRpcStreamPullForRoute(route, pullWindow);
   };
 
   const streamHandlers: StreamEventHandlers = {
@@ -144,23 +152,23 @@ export const startRestStreamMaterialization = (params: RestStreamMaterializePara
     mode: "legacy",
     admitNormalizedChunk,
     onChunk: (payload, metadata?: StreamChunkMetadata) => {
+      if (restMaterializeState.settled) return;
       const chunkRows = countSqlStreamChunkRows(payload);
       const chunkBytes =
         materializeMaxBytes > 0 ? resolveStreamChunkOriginalSizeBytes(payload, metadata, 0) : 0;
       if (!admitNormalizedChunk(chunkRows, chunkBytes)) return;
-      chunkFramesSeen += 1;
+      if (!sequence.accept(payload)) {
+        rejectStream("Invalid SQL stream chunk sequence");
+        return;
+      }
       if (materializeMaxBytes > 0) aggregatedByteCount += chunkBytes;
 
       aggregatedRowCount += chunkRows;
       appendSqlStreamChunkRows(streamedRows, payload);
-      restSqlStreamMaterializeConsumeChunk(primaryRequestId, pullWindow, () => {
-        const route = getActiveStreamRouteByRequestId(primaryRequestId);
-        if (route) {
-          emitRpcStreamPullForRoute(route, pullWindow);
-        }
-      });
+      restSqlStreamMaterializeConsumeChunk(primaryRequestId, pullWindow, replenishWindow);
     },
     onComplete: (payload) => {
+      if (restMaterializeState.settled) return;
       const active = getActiveStreamRouteByRequestId(primaryRequestId);
       if (active) {
         settleRestMaterializeSuccess(active);
@@ -169,12 +177,17 @@ export const startRestStreamMaterialization = (params: RestStreamMaterializePara
         clearTimeout(timeoutHandle);
       }
       try {
+        if (payload.total_rows === undefined && payload.terminal_status === undefined) {
+          throw new SqlStreamIntegrityError("SQL stream completion missing total_rows");
+        }
         const completedRows = streamedRows;
         streamedRows = [];
-        const merged =
-          completedRows.length > 0
-            ? mergeSqlStreamRpcResponseWithOwnedRows(initialJson, completedRows, payload)
-            : mergeSqlStreamRpcResponse(initialJson, [], payload);
+        const merged = mergeSqlStreamRpcResponseWithOwnedRows(
+          initialJson,
+          completedRows,
+          payload,
+          sequence,
+        );
         relayMetrics.restSqlStreamMaterializeCompleted += 1;
         relayMetrics.restSqlStreamMaterializeRowsMerged +=
           countSqlExecuteResultRowsInEnvelope(merged);
@@ -182,7 +195,7 @@ export const startRestStreamMaterialization = (params: RestStreamMaterializePara
         resolveOnce(merged);
       } catch (err) {
         const mergeError = err instanceof Error ? err : new Error("Failed to merge SQL stream");
-        if (mergeError.message.startsWith("Agent SQL stream ended with terminal_status=")) {
+        if (mergeError instanceof SqlStreamIntegrityError) {
           rejectOnce(serviceUnavailable(mergeError.message));
           return;
         }

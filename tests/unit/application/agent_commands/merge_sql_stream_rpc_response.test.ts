@@ -4,11 +4,47 @@ import {
   appendSqlStreamChunkRows,
   countSqlExecuteResultRowsInEnvelope,
   countSqlStreamChunkRows,
+  mergeSqlStreamRpcResponse,
   mergeSqlStreamRpcResponseWithAppendedRows,
   mergeSqlStreamRpcResponseWithOwnedRows,
 } from "../../../../src/application/agent_commands/merge_sql_stream_rpc_response";
 
 describe("merge_sql_stream_rpc_response counters", () => {
+  it("preserves legacy unindexed rows but rejects mixing them with indexed chunks", () => {
+    const initial = { result: { rows: [] } };
+    const chunk = { rows: [{ n: 1 }] };
+    expect(mergeSqlStreamRpcResponse(initial, [chunk], {})).toEqual({
+      result: { rows: chunk.rows, total_rows: 1 },
+    });
+    expect(() =>
+      mergeSqlStreamRpcResponse(initial, [chunk, { ...chunk, chunk_index: 1 }], { total_rows: 2 }),
+    ).toThrow("sequence");
+  });
+  it.each([1, 3, -1, 2.5, "2", null])(
+    "rejects total_rows=%j when the initial and appended rows add up to two",
+    (total_rows) => {
+      const initial = { result: { rows: [{ id: 0 }], stream_id: "s" } };
+      const rows = [{ id: 1 }];
+      const end = { total_rows };
+      expect(() => mergeSqlStreamRpcResponse(initial, [{ rows }], end)).toThrow("total_rows");
+      expect(() => mergeSqlStreamRpcResponseWithOwnedRows(initial, rows, end)).toThrow(
+        "total_rows",
+      );
+      expect(() => mergeSqlStreamRpcResponseWithAppendedRows(initial, rows, end)).toThrow(
+        "total_rows",
+      );
+    },
+  );
+
+  it("rejects an empty stream claiming a positive row count", () => {
+    expect(() => mergeSqlStreamRpcResponse({ result: {} }, [], { total_rows: 1 })).toThrow(
+      "total_rows",
+    );
+    expect(mergeSqlStreamRpcResponse({ result: {} }, [], { total_rows: 0 })).toEqual({
+      result: { rows: [], total_rows: 0 },
+    });
+  });
+
   it("transfers an owned accumulator without changing the envelope or nullable metadata", () => {
     const initial = {
       jsonrpc: "2.0",
@@ -16,7 +52,7 @@ describe("merge_sql_stream_rpc_response counters", () => {
       result: { rows: [], stream_id: "s", affected_rows: null, metadata: { nullable: null } },
     };
     const rows = [{ id: 1 }, { id: 2 }];
-    const complete = { total_rows: 20 };
+    const complete = { total_rows: 2 };
     const merged = mergeSqlStreamRpcResponseWithOwnedRows(initial, rows, complete) as {
       result: { rows: unknown[] };
     };

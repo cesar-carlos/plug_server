@@ -1844,6 +1844,138 @@ describe("Agents HTTP bridge", () => {
     expect(elapsedMs).toBeLessThan(5_000);
   });
 
+  it("preserves materialized multi_result sets and ordered counts without a stream pull", async () => {
+    const socket = agentSocket;
+    if (!socket) throw new Error("Agent socket not initialized");
+    const id = randomUUID();
+    const first = { index: 0, rows: [{ n: 1 }], row_count: 1 };
+    const second = { index: 1, rows: [{ other: null }], row_count: 1 };
+    const result = {
+      multi_result: true,
+      rows: first.rows,
+      row_count: 1,
+      truncated: true,
+      result_set_count: 2,
+      result_sets: [first, second],
+      item_count: 3,
+      items: [
+        { ...first, type: "result_set", result_set_index: 0 },
+        { type: "row_count", index: 1, affected_rows: 0 },
+        { ...second, type: "result_set", index: 2, result_set_index: 1 },
+      ],
+    };
+    let pulls = 0;
+    const countPull = (): void => {
+      pulls++;
+    };
+    socket.on("rpc:stream.pull", countPull);
+    try {
+      const options = { multi_result: true, prefer_db_streaming: true };
+      const handled = waitForRpcRequestId(socket, id, {
+        label: "materialized multi_result",
+        onMatch: (data) => {
+          expect(data.params).toMatchObject({ options });
+          socket.emit("rpc:response", encodePayloadFrame({ jsonrpc: "2.0", id, result }));
+        },
+      });
+      const [response] = await Promise.all([
+        request(baseUrl)
+          .post("/api/v1/agents/commands")
+          .set("Authorization", `Bearer ${accessToken}`)
+          .send({
+            agentId: testAgentId,
+            command: {
+              jsonrpc: "2.0",
+              id,
+              method: "sql.execute",
+              params: { sql: "SELECT 1; SELECT 2", options },
+            },
+          }),
+        handled,
+      ]);
+      expect(response.status).toBe(200);
+      expect(response.body.response.item.result).toEqual(result);
+      expect(pulls).toBe(0);
+    } finally {
+      socket.off("rpc:stream.pull", countPull);
+    }
+  });
+
+  it.each([
+    { label: "wrong total", indexes: [0], total: 3 },
+    { label: "duplicate index", indexes: [0, 0], total: 3 },
+    { label: "terminal error", indexes: [0], total: 2, terminal_status: "error" },
+    { label: "complete", indexes: [0, 1], total: 3 },
+  ])(
+    "checks REST SQL stream integrity for $label",
+    async ({ label, indexes, total, terminal_status }) => {
+      const socket = agentSocket;
+      if (!socket) throw new Error("Agent socket not initialized");
+      const id = randomUUID();
+      const stream_id = randomUUID();
+      const handled = waitForRpcRequestId(socket, id, {
+        label,
+        onMatch: () => {
+          socket.once("rpc:stream.pull", () => {
+            for (const chunk_index of indexes) {
+              socket.emit(
+                "rpc:chunk",
+                encodePayloadFrame({
+                  stream_id,
+                  request_id: id,
+                  chunk_index,
+                  rows: [{ n: chunk_index + 1 }],
+                }),
+              );
+            }
+            socket.emit(
+              "rpc:complete",
+              encodePayloadFrame({
+                stream_id,
+                request_id: id,
+                total_rows: total,
+                terminal_status,
+              }),
+            );
+          });
+          socket.emit(
+            "rpc:response",
+            encodePayloadFrame({
+              jsonrpc: "2.0",
+              id,
+              result: { stream_id, rows: [{ n: 0 }] },
+            }),
+          );
+        },
+      });
+      const [response] = await Promise.all([
+        request(baseUrl)
+          .post("/api/v1/agents/commands")
+          .set("Authorization", `Bearer ${accessToken}`)
+          .send({
+            agentId: testAgentId,
+            command: { jsonrpc: "2.0", id, method: "sql.execute", params: { sql: "SELECT 1" } },
+          }),
+        handled,
+      ]);
+      if (label === "complete") {
+        expect(response.status).toBe(200);
+        expect(response.body.response.item.result).toEqual({
+          rows: [{ n: 0 }, { n: 1 }, { n: 2 }],
+          total_rows: 3,
+        });
+      } else {
+        expect(response.status).toBe(503);
+        expect(response.body.code).toBe("SERVICE_UNAVAILABLE");
+        expect(response.body.error.details).toEqual({
+          commandDispatched: true,
+          outcomeUnknown: true,
+        });
+        expect(response.body).not.toHaveProperty("response");
+      }
+    },
+  );
+
   it("should return 503 when a materialized REST SQL stream ends abnormally", async () => {
     if (!agentSocket) {
       throw new Error("Agent socket not initialized");

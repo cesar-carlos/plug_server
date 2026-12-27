@@ -27,55 +27,57 @@ export const appendSqlStreamChunkRows = (
   return chunkRows.length;
 };
 
+export class SqlStreamIntegrityError extends Error {}
+
+/** Dart streams start at zero. Legacy unindexed chunks must not mix with indexed ones. */
+export class SqlStreamSequence {
+  private indexed: boolean | undefined;
+  private expectedChunks: number | undefined;
+  private received = 0;
+
+  public accept(chunk: Record<string, unknown>): boolean {
+    const index = chunk.chunk_index;
+    if (this.received === 0) this.indexed = index !== undefined;
+    if (index !== (this.indexed ? this.received : undefined)) return false;
+
+    const total = chunk.total_chunks;
+    if (total !== undefined && total !== this.expectedChunks) {
+      if (
+        this.expectedChunks !== undefined ||
+        typeof total !== "number" ||
+        !Number.isSafeInteger(total)
+      ) {
+        return false;
+      }
+      this.expectedChunks = total;
+    }
+    if (this.expectedChunks !== undefined && this.received >= this.expectedChunks) return false;
+    this.received++;
+    return true;
+  }
+
+  public get count(): number {
+    return this.received;
+  }
+
+  public get complete(): boolean {
+    return this.expectedChunks === undefined || this.received === this.expectedChunks;
+  }
+}
+
 export const mergeSqlStreamRpcResponse = (
   initialRpc: unknown,
   chunks: readonly Record<string, unknown>[],
   complete: Record<string, unknown>,
 ): unknown => {
-  const envelope = isRecord(initialRpc) ? initialRpc : null;
-  if (!envelope) {
-    return initialRpc;
-  }
-
-  const result = isRecord(envelope.result) ? envelope.result : null;
-  if (!result) {
-    return initialRpc;
-  }
-
-  const terminalStatus = complete.terminal_status;
-  if (terminalStatus === "aborted" || terminalStatus === "error") {
-    throw new Error(`Agent SQL stream ended with terminal_status=${terminalStatus}`);
-  }
-
+  const sequence = new SqlStreamSequence();
   const rows: unknown[] = [];
-  const initialRows = result.rows;
-  if (Array.isArray(initialRows)) {
-    appendArrayElements(rows, initialRows);
-  }
-
   for (const chunk of chunks) {
-    const chunkRows = chunk.rows;
-    if (Array.isArray(chunkRows)) {
-      appendArrayElements(rows, chunkRows);
-    }
+    if (!sequence.accept(chunk))
+      throw new SqlStreamIntegrityError("Invalid SQL stream chunk sequence");
+    appendSqlStreamChunkRows(rows, chunk);
   }
-
-  const totalFromComplete =
-    typeof complete.total_rows === "number" && Number.isFinite(complete.total_rows)
-      ? complete.total_rows
-      : rows.length;
-
-  const mergedResult: Record<string, unknown> = {
-    ...result,
-    rows,
-    total_rows: totalFromComplete,
-  };
-  delete mergedResult.stream_id;
-
-  return {
-    ...envelope,
-    result: mergedResult,
-  };
+  return mergeSqlStreamRpcResponseRows(initialRpc, rows, complete, true, sequence);
 };
 
 const mergeSqlStreamRpcResponseRows = (
@@ -83,6 +85,7 @@ const mergeSqlStreamRpcResponseRows = (
   appendedRows: readonly unknown[],
   complete: Record<string, unknown>,
   takeOwnership: boolean,
+  sequence?: SqlStreamSequence,
 ): unknown => {
   const envelope = isRecord(initialRpc) ? initialRpc : null;
   if (!envelope) {
@@ -96,10 +99,19 @@ const mergeSqlStreamRpcResponseRows = (
 
   const terminalStatus = complete.terminal_status;
   if (terminalStatus === "aborted" || terminalStatus === "error") {
-    throw new Error(`Agent SQL stream ended with terminal_status=${terminalStatus}`);
+    throw new SqlStreamIntegrityError(
+      `Agent SQL stream ended with terminal_status=${terminalStatus}`,
+    );
   }
 
   const initialRows = Array.isArray(result.rows) ? result.rows : [];
+  if (terminalStatus !== undefined || sequence?.complete === false) {
+    throw new SqlStreamIntegrityError("Incomplete SQL stream");
+  }
+  const totalRows = initialRows.length + appendedRows.length;
+  if (complete.total_rows !== undefined && complete.total_rows !== totalRows) {
+    throw new SqlStreamIntegrityError("SQL stream total_rows does not match received rows");
+  }
   const rows =
     takeOwnership && initialRows.length === 0
       ? appendedRows
@@ -111,15 +123,10 @@ const mergeSqlStreamRpcResponseRows = (
             return mergedRows;
           })();
 
-  const totalFromComplete =
-    typeof complete.total_rows === "number" && Number.isFinite(complete.total_rows)
-      ? complete.total_rows
-      : rows.length;
-
   const mergedResult: Record<string, unknown> = {
     ...result,
     rows,
-    total_rows: totalFromComplete,
+    total_rows: totalRows,
   };
   delete mergedResult.stream_id;
 
@@ -140,7 +147,8 @@ export const mergeSqlStreamRpcResponseWithOwnedRows = (
   initialRpc: unknown,
   appendedRows: unknown[],
   complete: Record<string, unknown>,
-): unknown => mergeSqlStreamRpcResponseRows(initialRpc, appendedRows, complete, true);
+  sequence?: SqlStreamSequence,
+): unknown => mergeSqlStreamRpcResponseRows(initialRpc, appendedRows, complete, true, sequence);
 
 /** Row count from `result.rows` in the initial `rpc:response` envelope (REST materialization budgeting). */
 export const countSqlExecuteResultRowsInEnvelope = (envelope: unknown): number => {
