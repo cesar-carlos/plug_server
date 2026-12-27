@@ -185,12 +185,4 @@ describe("F09 hub HTTP (H025 H026 H027 H073)", () => {
       .set("Authorization", `Bearer ${login.body.accessToken as string}`);
     expect(denied.status).toBe(403);
   });
-
-  it.skip("Prisma two replicas are not available in this slice", () => {
-    expect.fail("F09 does not assume two Prisma replicas");
-  });
-
-  it.skip("Live F04 sockets and H024 recovery are not assumed", () => {
-    expect.fail("F04 diagnosis and H024 remain isolated");
-  });
 });

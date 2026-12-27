@@ -101,13 +101,7 @@ describe("F04 hub diagnosis H072/H074–H077 and H066 R001/R002/R023 (V16)", () 
     expect(missing.status).toBeGreaterThanOrEqual(400);
   });
 
-  it.skip("V16 live agent socket returning HTTP 200 + JSON-RPC (no agent fixture; skip ≠ pass)", () => {
-    expect(process.env.GESTAO_F04_LIVE_AGENT).toBe("1");
-    expect.fail("live agent socket is not available in this worktree");
-  });
-
-  it.skip("V16 connection observed on another Prisma replica (no two-replica fixture; skip ≠ pass)", () => {
-    expect(process.env.GESTAO_F04_PRISMA_REPLICAS).toBe("2");
-    expect.fail("two Prisma replicas are not available in this worktree");
+  it.skip("V16 authenticated Dart agent diagnosis over live F04", () => {
+    expect.fail("Requires an isolated plug_agente installation");
   });
 });

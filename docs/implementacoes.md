@@ -72,7 +72,7 @@ verificação realizada e a pendência. Mantenha evidências datadas fora do ín
 - **H03, management-grants, MCP_MANAGEMENT_ENABLED** · [Emissão e revogação](api/management_grants.md#gestão-humana) · [rotas](../src/presentation/http/routes/management.routes.ts) e [concessões](../src/application/services/management_grant.service.ts) · [teste](../tests/unit/application/services/management_grant.service.test.ts)
 - **H03, /management/agents, /management/access-requests** · [Leitura](api/management_grants.md#leitura-delegada) e [pedidos](api/management_grants.md#pedidos-delegados) · [serviço](../src/application/services/management_surface.service.ts) · [HTTP](../tests/integration/management_surface.integration.test.ts)
 - **Migrações Prisma, H01–H03, expansão e contração** · [Escolha do procedimento](api/management_migrations.md#escolher-o-caminho) · [migrador](../prisma/management-deploy.mjs) · [pré-requisitos de test:management-expand](api/management_migrations.md#regressão-local)
-- **Ensaios de gestão, Q01, I02, I03** · [Réplicas](gestao-q01-harness.md), [processo isolado](api/gestao-i02-isolated.md) e [cobertura](gestao-i03.md) · [pendências por caso](../scripts/management-skip-evidence.json) · [auditoria](../scripts/check-test-skips.mjs)
+- **Ensaios de gestão, Q01, I02, I03** · [Réplicas](gestao-q01-harness.md), [processo isolado](api/gestao-i02-isolated.md) e [cobertura](gestao-i03.md) · [testes PostgreSQL e Redis](../tests/integration/gestao_replicas.integration.test.ts) · [auditoria de skips e evidências da CI](api/management_mcp.md#evidência-pendente-por-caso) · [manifesto](../scripts/management-skip-evidence.json)
 
 ## Operação e desempenho
 

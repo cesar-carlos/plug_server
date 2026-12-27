@@ -254,9 +254,4 @@ describe("F03 catalog H020–H023 (V26)", () => {
       .set("Authorization", `Bearer ${owner.token}`);
     expect(management.status).toBe(404);
   });
-
-  it.skip("V26 connection observed on another Prisma replica (no two-replica fixture; skip ≠ pass)", () => {
-    expect(process.env.GESTAO_F03_PRISMA_REPLICAS).toBe("2");
-    expect.fail("two Prisma replicas are not available in this worktree");
-  });
 });

@@ -70,7 +70,8 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
     }
   });
 
-  beforeEach(() => {
+  beforeEach((ctx) => {
+    if (!databaseAvailable) return ctx.skip();
     createdUserIds.clear();
     createdClientIds.clear();
     createdAgentIds.clear();
@@ -88,8 +89,7 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
     });
   });
 
-  it("locks delegated requests against concurrent creation and grant revocation", async (ctx) => {
-    if (!databaseAvailable) return ctx.skip();
+  it("locks delegated requests against concurrent creation and grant revocation", async () => {
     const owner = await createUser();
     const client = await createClient(owner.id);
     const { agentId } = await createAgent();
@@ -128,6 +128,25 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
     const write = (): Promise<void> => writer.writePendingRequests([{ request, token, delegated }]);
     const results = await Promise.allSettled([write(), write()]);
     expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(results.find((result) => result.status === "rejected")?.reason).toMatchObject({
+      statusCode: 409,
+    });
+    const fresh = new ClientAgentAccessRequest({
+      ...request,
+      roundId: randomUUID(),
+      publicRef: randomUUID(),
+      revision: request.revision + 1,
+    });
+    const again = { ...token, id: generateOpaqueClientAccessToken(), roundId: fresh.roundId };
+    const data = { request: fresh, token: again, delegated: { ...delegated, prior: request } };
+    await writer.writePendingRequests([data]);
+    const staleToken = { ...again, id: generateOpaqueClientAccessToken() };
+    await expect(
+      writer.writePendingRequests([{ ...data, token: staleToken }]),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(await tokenRepository.findById(staleToken.id)).toBeNull();
+    expect((await tokenRepository.findById(token.id))?.roundId).toEqual(request.roundId);
+    expect((await tokenRepository.findById(again.id))?.roundId).toEqual(fresh.roundId);
     await prismaClient.managementGrant.update({
       where: { id: grant.id },
       data: { revokedAt: new Date() },
@@ -139,10 +158,6 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
     ).rejects.toMatchObject({ statusCode: 403 });
   });
   it("writes request and token in a single transaction", async () => {
-    if (!databaseAvailable) {
-      return;
-    }
-
     const owner = await createUser();
     const client = await createClient(owner.id);
     const agent = await createAgent();
@@ -178,8 +193,7 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
     expect(savedToken?.requestId).toBe(request.id);
   });
 
-  it("preserves approval links from prior rounds when the request id is reused", async (ctx) => {
-    if (!databaseAvailable) return ctx.skip();
+  it("preserves approval links from prior rounds when the request id is reused", async () => {
     const owner = await createUser();
     const client = await createClient(owner.id);
     const agent = await createAgent();
@@ -209,10 +223,6 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
   });
 
   it("persists retryCount correctly when non-zero", async () => {
-    if (!databaseAvailable) {
-      return;
-    }
-
     const owner = await createUser();
     const client = await createClient(owner.id);
     const agent = await createAgent();
@@ -241,10 +251,6 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
   });
 
   it("updates retryCount on upsert when request already exists", async () => {
-    if (!databaseAvailable) {
-      return;
-    }
-
     const owner = await createUser();
     const client = await createClient(owner.id);
     const agent = await createAgent();
@@ -290,9 +296,6 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
   });
 
   it("is a no-op when called with an empty array", async () => {
-    if (!databaseAvailable) {
-      return;
-    }
     await expect(writer.writePendingRequests([])).resolves.toBeUndefined();
   });
 });

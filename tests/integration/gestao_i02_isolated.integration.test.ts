@@ -152,9 +152,5 @@ describe(
         await hub.close();
       }
     });
-
-    it.skip("Prisma/$queryRaw neste isolado — persistência é memória; skip não é V05", () => {
-      return;
-    });
   },
 );

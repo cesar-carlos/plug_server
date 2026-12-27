@@ -4,6 +4,7 @@ export default defineConfig({
   test: {
     reporters: ["default"],
     setupFiles: [
+      "tests/setup/vitest.hub_evidence.ts",
       "tests/setup/vitest.gestao_q01_env.ts",
       "tests/setup/vitest.socket_snapshot_ttl.ts",
       "tests/setup/vitest.rate_limits.ts",
@@ -18,6 +19,7 @@ export default defineConfig({
     include: [
       "tests/integration/gestao_q01_v04.integration.test.ts",
       "tests/integration/gestao_q01_v05.integration.test.ts",
+      "tests/integration/gestao_q01_replicas.integration.test.ts",
       "tests/integration/gestao_q01_v22.integration.test.ts",
     ],
     exclude: ["node_modules", "dist"],

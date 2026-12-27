@@ -10,7 +10,9 @@ exercita o perfil padrão sem as rotas opcionais de gestão.
 
 A rotação HTTP 200 confirma a troca de `installationVersion`. Confira
 `profileVersion`, registro e [retirada do provisório](runbooks/agent_installation_recovery.md#conferir-o-resultado)
-separadamente. Os casos V15 de instalação Windows, reserva em outra réplica
-Prisma e registro em socket real estão marcados como ignorados nesta suíte.
-Veja os [testes de sessão](../tests/integration/agent_session_policy.integration.test.ts)
-para as verificações com PostgreSQL descartável.
+separadamente. O [ensaio distribuído](gestao-q01-harness.md#presença-acesso-e-recuperação)
+exige `session_active` na segunda réplica e bloqueia H024 enquanto houver reserva.
+Após a desconexão, espera a liberação no PostgreSQL, recupera uma vez e rejeita
+o registro pelo socket anterior e a conexão com o JWT antigo em ambas as réplicas.
+O novo par deve conseguir login e registro. O pareamento com instalador Windows
+continua pendente. Veja também os [testes de sessão](../tests/integration/agent_session_policy.integration.test.ts).

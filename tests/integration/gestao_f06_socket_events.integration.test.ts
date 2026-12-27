@@ -231,9 +231,4 @@ describe("F06 H071 REST socket events (V09 / V18 / V25)", () => {
     expect(oversized.status).toBe(413);
     expect(oversized.body.code).toBe("PAYLOAD_TOO_LARGE");
   });
-
-  it.skip("V18 emission across two hub replicas (no two-replica fixture; skip ≠ pass)", () => {
-    expect(process.env.GESTAO_F06_HUB_REPLICAS).toBe("2");
-    expect.fail("two hub replicas are not available in this worktree");
-  });
 });

@@ -10,14 +10,35 @@ it.each([
   ["tests/integration/desktop_bootstrap.integration.test.ts", "todo", 1],
   ["tests/integration/agent_session_policy.integration.test.ts", "skipped", 0],
   ["tests/integration/agent_session_policy.integration.test.ts", "skipped", 1, "--require-all"],
-])("audits %s with status %s", (name, status, expected, mode = "") => {
+])("audits %s with status %s (#%#)", (name, status, expected, mode = "") => {
   const directory = mkdtempSync(join(tmpdir(), "test-skip-audit-"));
   try {
     const file = join(directory, "results.json");
     writeFileSync(
       file,
       JSON.stringify({
-        testResults: [{ name, assertionResults: [{ fullName: "example", status }] }],
+        success: true,
+        numFailedTests: 0,
+        numFailedTestSuites: 0,
+        numTodoTests: 0,
+        numTotalTests: 1,
+        numPassedTests: 0,
+        numPendingTests: 1,
+        testResults: [
+          {
+            name,
+            status: "passed",
+            assertionResults: [
+              {
+                failureMessages: [],
+                fullName: name.includes("desktop_bootstrap")
+                  ? "should cold boot and restart the native AppInitializer, UI, DPAPI and production RPC in a private profile"
+                  : "Agent session policy (reject_active) should retain only the original proof through repeated refresh and reconnect",
+                status,
+              },
+            ],
+          },
+        ],
       }),
     );
     const result = spawnSync(

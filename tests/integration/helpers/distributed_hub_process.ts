@@ -16,6 +16,7 @@ export interface DistributedHubProcess {
 interface SpawnDistributedHubProcessOptions {
   readonly agentHubPresenceRedisUrl?: string;
   readonly hubInstanceId?: string;
+  readonly pwaKeys?: { readonly publicKey: string; readonly privateKey: string };
   readonly restSocketEventBestEffortLocalMaxRecipients?: number;
   readonly restSocketEventDistributedCountFailureOpenMs?: number;
   readonly restSocketEventDistributedCountFailureThreshold?: number;
@@ -90,6 +91,15 @@ export const spawnDistributedHubProcess = async (
     ...process.env,
     NODE_ENV: "test",
     CONTAINER_PERSISTENCE_MODE: "prisma",
+    ...(options?.hubInstanceId ? { HUB_INSTANCE_ID: options.hubInstanceId } : {}),
+    ...(options?.pwaKeys
+      ? {
+          PWA_PUSH_ENABLED: "true",
+          PWA_VAPID_SUBJECT: "mailto:fixture@example.invalid",
+          PWA_VAPID_PUBLIC_KEY: options.pwaKeys.publicKey,
+          PWA_VAPID_PRIVATE_KEY: options.pwaKeys.privateKey,
+        }
+      : {}),
     ...(options?.agentHubPresenceRedisUrl !== undefined
       ? {
           AGENT_HUB_PRESENCE_REDIS_URL: options.agentHubPresenceRedisUrl,

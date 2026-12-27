@@ -193,21 +193,24 @@ jobs:
         env:
           PWA_DATABASE_TEST: "true"
           RUN_AUDIT_PEAK: "951"
-        run: npm run test:coverage:critical
+          HUB_EVIDENCE_STAGE: full
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rm -f tmp/test-results.json tmp/q01-results.json
+          npm run test:coverage:critical
 
-      - name: Audit skipped tests and their execution stages
-        run: node scripts/check-test-skips.mjs
+      - name: Q01 HTTP replicas on PostgreSQL
+        env:
+          CONTAINER_PERSISTENCE_MODE: prisma
+          HUB_EVIDENCE_STAGE: q01
+        run: npm run test:gestao-q01 -- tests/integration/gestao_q01_replicas.integration.test.ts --reporter=default --reporter=json --outputFile=tmp/q01-results.json
 
-      - name: Preserve full suite results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-suite-results
-          path: tmp/test-results.json
-          if-no-files-found: error
+      - name: Audit exact cases and match Q01 evidence from this run
+        run: node scripts/check-test-skips.mjs tmp/test-results.json --verify-management tmp/q01-results.json
 
       - name: PostgreSQL global administration
         env:
+          HUB_EVIDENCE_STAGE: admin
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/admin_directory_test
           PGPASSWORD: ci
           CONTAINER_PERSISTENCE_MODE: prisma
@@ -218,35 +221,48 @@ jobs:
         run: |
           createdb -h 127.0.0.1 -U ci admin_directory_test
           npm run db:migrate:deploy
-          npx vitest run --maxWorkers=1 tests/integration/admin_directory.integration.test.ts tests/integration/admin_activity.integration.test.ts
-          node scripts/check-test-skips.mjs tmp/test-results.json --require-all
+          npx vitest run --maxWorkers=1 tests/integration/admin_directory.integration.test.ts tests/integration/admin_activity.integration.test.ts --outputFile=tmp/stage-admin.json
+          node scripts/check-test-skips.mjs tmp/stage-admin.json --require-all admin
 
       - name: PostgreSQL agent recovery and provisional cleanup
         env:
+          HUB_EVIDENCE_STAGE: recovery
           CONTAINER_PERSISTENCE_MODE: prisma
           SOCKET_IO_REDIS_ADAPTER_URL: ""
           REST_SOCKET_EVENT_IDEMPOTENCY_REDIS_URL: ""
           SOCKET_RATE_LIMIT_REDIS_URL: ""
         run: |
-          npx vitest run --maxWorkers=1 tests/integration/agent_installation.integration.test.ts tests/integration/agent_session_policy.integration.test.ts
-          node scripts/check-test-skips.mjs tmp/test-results.json --require-all
-
-      - name: Q01 HTTP replicas on PostgreSQL
-        env:
-          CONTAINER_PERSISTENCE_MODE: prisma
-        run: npm run test:gestao-q01 -- -t "spawns two HTTP replicas"
+          npx vitest run --maxWorkers=1 tests/integration/agent_installation.integration.test.ts tests/integration/agent_session_policy.integration.test.ts --outputFile=tmp/stage-recovery.json
+          node scripts/check-test-skips.mjs tmp/stage-recovery.json --require-all recovery
 
       - name: PostgreSQL read projections (required infrastructure)
         env:
+          HUB_EVIDENCE_STAGE: projections
           CONTAINER_PERSISTENCE_MODE: prisma
-        run: npx vitest run tests/integration/infrastructure/repositories/rest_read_projections.integration.test.ts
+        run: |
+          npx vitest run tests/integration/infrastructure/repositories/rest_read_projections.integration.test.ts --outputFile=tmp/stage-projections.json
+          node scripts/check-test-skips.mjs tmp/stage-projections.json --require-all projections
 
       # Run after the suite: CLIENT KILL must only affect this job's private Redis.
       - name: Redis disconnect and recovery (isolated broker)
         env:
+          HUB_EVIDENCE_STAGE: chaos
           INTEGRATION_REDIS_CHAOS_TESTS_ENABLED: "true"
           AGENT_EVENT_STREAM_REDIS_URL: redis://127.0.0.1:6379
-        run: npx vitest run tests/integration/redis_chaos.integration.test.ts
+        run: |
+          npx vitest run tests/integration/redis_chaos.integration.test.ts --outputFile=tmp/stage-chaos.json
+          node scripts/check-test-skips.mjs tmp/stage-chaos.json --require-all chaos
+
+      - name: Preserve test and infrastructure reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-suite-results
+          path: |
+            tmp/test-results.json
+            tmp/q01-results.json
+            tmp/stage-*.json
+          if-no-files-found: error
 
       - name: Build
         run: npm run build

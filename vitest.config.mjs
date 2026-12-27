@@ -7,6 +7,7 @@ export default defineConfig({
     reporters: ["default", "json"],
     outputFile: { json: "tmp/test-results.json" },
     setupFiles: [
+      "tests/setup/vitest.hub_evidence.ts",
       "tests/setup/vitest.socket_snapshot_ttl.ts",
       "tests/setup/vitest.rate_limits.ts",
       "tests/setup/vitest.socket_consumer_roles.ts",

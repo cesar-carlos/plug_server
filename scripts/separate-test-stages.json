@@ -1,0 +1,64 @@
+{
+  "tests/contract/agent_communication_docs.contract.test.ts": [
+    "agent communication documentation catalog documents mandatory faithful authorization on methods shared with legacy actions",
+    "agent communication documentation catalog lists every published RPC method in the implemented scope"
+  ],
+  "tests/contract/columnar_agent.contract.test.ts": [
+    "Dart-produced columnar contract accepts the row-map wire representation emitted by legacy and current agents",
+    "Dart-produced columnar contract accepts columnar only when declared by the checked-out agent contract",
+    "Dart-produced columnar contract normalizes the current Dart fixture to the exact legacy row-map payload",
+    "Dart-produced columnar contract continues rejecting missing fields, invalid indices and unknown properties"
+  ],
+  "tests/contract/plug_agente_optional.contract.test.ts": [
+    "plug_agente contract (OpenRPC + JSON Schema vs hub Zod) should distinguish legacy SQL parameter formats from hub admission limits",
+    "plug_agente contract (OpenRPC + JSON Schema vs hub Zod) exposes expected OpenRPC methods and a parsable semver-like version",
+    "plug_agente contract (OpenRPC + JSON Schema vs hub Zod) includes all published schema files under docs/communication/schemas",
+    "plug_agente contract (OpenRPC + JSON Schema vs hub Zod) keeps hub inbound validation aligned with published response and stream schemas",
+    "plug_agente contract (OpenRPC + JSON Schema vs hub Zod) should keep protected plans exclusive to capable batch methods across agent catalogs",
+    "plug_agente contract (OpenRPC + JSON Schema vs hub Zod) compiles JSON Schemas and accepts representative payloads; Zod accepts the same commands",
+    "plug_agente contract (OpenRPC + JSON Schema vs hub Zod) rejects invalid sql.execute options per plug_agente schema (preserve + page)"
+  ],
+  "tests/contract/socket_agent_inbound_fixtures.contract.test.ts": [
+    "socket agent inbound fixtures matches the agent's source JSON Schemas"
+  ],
+  "tests/integration/admin_activity.integration.test.ts": [
+    "projects no credentials and rejects stale subscriptions before atomic revocation"
+  ],
+  "tests/integration/admin_directory.integration.test.ts": [
+    "Admin directory on a dedicated PostgreSQL database paginates the filtered queue and refuses a revision from a replaced email before activation",
+    "Admin directory on a dedicated PostgreSQL database requires human admin authority and consumes a current pending registration once, including a competing email",
+    "Admin directory on a dedicated PostgreSQL database does not grant after expiry and allows a single decision against a concurrent email",
+    "Admin directory on a dedicated PostgreSQL database transfers only an inactive offline agent, retires previous links and installation and requires a fresh reactivation"
+  ],
+  "tests/integration/agent_dart_socket_bridge.integration.test.ts": [
+    "Dart agent ↔ Node Socket.IO bridge preserves signed streams and row maps (production transport: false)"
+  ],
+  "tests/integration/agent_session_policy.integration.test.ts": [
+    "Agent session policy (reject_active) should revoke the proof for an external agent.getProfile even after a registration pull",
+    "Agent session policy (reject_active) should retain only the original proof through repeated refresh and reconnect",
+    "Agent session policy (reject_active) retires only the proven stub after a document conflict, release and original registration"
+  ],
+  "tests/integration/configured_desktop_bootstrap.integration.test.ts": [
+    "should restore a configured native desktop profile and refresh its DPAPI session through the real hub"
+  ],
+  "tests/integration/desktop_bootstrap.integration.test.ts": [
+    "should cold boot and restart the native AppInitializer, UI, DPAPI and production RPC in a private profile"
+  ],
+  "tests/integration/redis_chaos.integration.test.ts": [
+    "redis chaos integration survives broker connection kill and recovers without unhandledRejection"
+  ],
+  "tests/integration/sql_operation_dart_recovery.integration.test.ts": [
+    "should recover synthetic/pre-commit through hub without replaying its durable claim"
+  ],
+  "tests/integration/sql_operation_dart_transport.integration.test.ts": [
+    "Dart production socket negotiates operations and preserves the durable uncertain receipt"
+  ],
+  "tests/integration/infrastructure/repositories/rest_read_projections.integration.test.ts": [
+    "REST Prisma scopes and fresh projections applies the same scope/filter to page and count without reading all linked IDs",
+    "REST Prisma scopes and fresh projections reuses the SQL plan but rechecks authority before serving cached GET, HEAD or 304",
+    "REST Prisma scopes and fresh projections reads fresh authority without the per-request ORM lookup, including after reconnect",
+    "REST Prisma scopes and fresh projections projects token presence with null, empty, nonempty and missing access semantics",
+    "REST Prisma scopes and fresh projections reads client authority directly on every check without loading a client entity",
+    "REST Prisma scopes and fresh projections returns only managed response fields while preserving optional columns and fresh status"
+  ]
+}

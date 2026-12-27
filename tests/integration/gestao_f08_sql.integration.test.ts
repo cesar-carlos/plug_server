@@ -93,13 +93,11 @@ describe("F08 hub SQL H066 R015–R022 (V10 / V16 / V20)", () => {
     expect(missing.status).toBeGreaterThanOrEqual(400);
   });
 
-  it.skip("V16 live F04 agent socket returning HTTP 200 + JSON-RPC (not assumed; skip ≠ pass)", () => {
-    expect(process.env.GESTAO_F08_LIVE_SOCKET).toBe("1");
-    expect.fail("F04 live socket is not assumed in this worktree");
-  });
-
   it.skip("V20 real PostgreSQL/MSSQL/SQL Anywhere engine (no private fixture; skip ≠ pass)", () => {
     expect(process.env.GESTAO_F08_REAL_ENGINE).toBe("1");
     expect.fail("real engines are not available in this worktree");
+  });
+  it.skip("V16 authenticated Dart SQL RPC over live F04", () => {
+    expect.fail("Requires an isolated plug_agente installation");
   });
 });

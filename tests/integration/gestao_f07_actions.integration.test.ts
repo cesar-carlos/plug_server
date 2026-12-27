@@ -240,11 +240,6 @@ describe("F07 hub actions H066 R003–R012 (V09 / V16 / V19)", () => {
     expect(getCommands.status).toBeGreaterThanOrEqual(400);
   });
 
-  it.skip("V19 live agent socket returning HTTP 200 + JSON-RPC (no agent fixture; skip ≠ pass)", () => {
-    expect(process.env.GESTAO_F07_LIVE_AGENT).toBe("1");
-    expect.fail("live agent socket is not available in this worktree");
-  });
-
   it.skip("V19 ENABLE_ACTION_IO_HOMOLOGATION live path (flag stays off; skip ≠ pass)", () => {
     expect(process.env.ENABLE_ACTION_IO_HOMOLOGATION).toBe("true");
     expect.fail("I/O homologation must stay off in test-server and production");
@@ -253,5 +248,8 @@ describe("F07 hub actions H066 R003–R012 (V09 / V16 / V19)", () => {
   it.skip("H066 closed with all RPC lines (I03 only; skip ≠ pass)", () => {
     expect(process.env.GESTAO_I03_H066).toBe("1");
     expect.fail("H066 closes only in I03");
+  });
+  it.skip("V19 authorized live Dart action and confirmed effect", () => {
+    expect.fail("Requires an isolated plug_agente installation");
   });
 });

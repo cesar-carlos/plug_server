@@ -202,14 +202,4 @@ describe("F10 instalação H024 H064 H065 (V15)", () => {
     expect(process.env.GESTAO_F10_PLUG_AGENTE).toBe("ready");
     expect.fail("plug_agente Windows cooperation is not available in this worktree");
   });
-
-  it.skip("V15 reservation on another Prisma replica (no two-replica fixture; skip ≠ pass)", () => {
-    expect(process.env.GESTAO_F10_PRISMA_REPLICAS).toBe("2");
-    expect.fail("two Prisma replicas are not available in this worktree");
-  });
-
-  it.skip("V15 live socket F04 register after recover (no live socket; skip ≠ pass)", () => {
-    expect(process.env.GESTAO_F10_LIVE_SOCKET).toBe("1");
-    expect.fail("live socket F04 is not assumed in this worktree");
-  });
 });

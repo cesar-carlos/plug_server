@@ -65,11 +65,6 @@ describe("I03 hub skips (skip ≠ pass)", () => {
     expect.fail("live socket is not available; H066 is not closed");
   });
 
-  it.skip("Prisma two replicas (skip ≠ pass)", () => {
-    expect(process.env.GESTAO_I03_PRISMA_REPLICAS).toBe("2");
-    expect.fail("two Prisma replicas are not available");
-  });
-
   it.skip("F10 Windows/plug_agente (skip ≠ pass)", () => {
     expect(process.env.GESTAO_I03_PLUG_AGENTE).toBe("ready");
     expect.fail("Windows/plug_agente cooperation is not available");

@@ -40,7 +40,35 @@ A migração `20261223102000_management_issue_context` vincula tentativa de emis
 
 ## Evidência pendente por caso
 
-O [registro de pendências de gestão](../../scripts/management-skip-evidence.json) liga cada teste ignorado ao arquivo, nome completo, tarefa responsável e verificação que falta. A auditoria usa correspondência exata e rejeita duplicatas, testes novos e marcações TODO. A opção `--require-all` continua recusando qualquer teste ignorado. Uma pendência registrada não comprova o requisito nem libera o respectivo gate. Quando a execução passar a ser obrigatória na suíte padrão, remova a entrada correspondente.
+O [manifesto](../../scripts/management-skip-evidence.json) distingue provas obrigatórias
+na suíte completa (`required`), a execução isolada de Q01 e os casos que exigem
+infraestrutura externa (`cases`). Cada referência usa arquivo e nome completo.
+As [outras etapas](../../scripts/separate-test-stages.json) também autorizam apenas
+casos exatos. Uma etapa prevista ainda precisa executar seus testes.
+
+A [CI](../../.github/workflows/ci.yml) verifica a revisão do checkout, gera relatórios
+novos e preserva os JSON da suíte, de Q01 e das quatro etapas de infraestrutura no artefato `test-suite-results`. O
+[registro do Vitest](../../tests/setup/vitest.hub_evidence.ts) grava a revisão, a execução,
+a tentativa, o job e a etapa nas asserções executadas. No mesmo checkout e job, use
+
+```sh
+node scripts/check-test-skips.mjs tmp/test-results.json --verify-management tmp/q01-results.json
+node --test scripts/check-test-skips.test.mjs
+```
+
+A [auditoria](../../scripts/check-test-skips.mjs) exige os casos obrigatórios uma vez em
+`full` e a única prova de Q01 em `q01`. Falhas, relatórios vazios, contagens
+incoerentes, duplicatas de evidência, origens divergentes e casos ignorados
+sem registro interrompem a CI. A opção `--require-all` recusa qualquer salto.
+Com `admin`, `recovery`, `projections` ou `chaos` também exige os arquivos,
+os casos delegados e a origem da etapa. A auditoria simples de um relatório
+parcial não atesta a execução completa.
+
+Para retirar uma pendência, substitua o marcador pela verificação executável
+correspondente e atualize o manifesto e os controles negativos. Socket sintético,
+provedor simulado e banco de controle local não comprovam execução no agente Dart,
+entrega Web Push, instalação Windows, motores de clientes ou atualização e retorno
+com imagens da CI. Os critérios de aceite permanecem independentes.
 
 Consulte o [escopo de Q01](../gestao-q01-harness.md) para as réplicas HTTP,
 [o ensaio I02](gestao-i02-isolated.md) para decisões por rodada e

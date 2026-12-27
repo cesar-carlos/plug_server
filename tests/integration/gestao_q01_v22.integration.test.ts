@@ -2,16 +2,10 @@ import request from "supertest";
 import { describe, expect, it } from "vitest";
 
 import { createApp } from "../../src/app";
-import { probeDatabaseInfrastructure } from "./helpers/integration_infrastructure";
-import { spawnDistributedHubProcess } from "./helpers/distributed_hub_process";
 import { seedGestaoQ01Scenario } from "./helpers/gestao_q01_seed";
 import { GESTAO_Q01_PORTS } from "./helpers/gestao_q01_identities";
 
 const app = createApp();
-const prismaMode =
-  process.env.CONTAINER_PERSISTENCE_MODE === "prisma" &&
-  process.env.GESTAO_Q01_PLACEHOLDER_DATABASE !== "true";
-
 describe("Q01 V22 replicas", { timeout: 30_000 }, () => {
   it("revokes Filial Sul on the in-process hub immediately", async () => {
     const seeded = await seedGestaoQ01Scenario(app);
@@ -48,24 +42,5 @@ describe("Q01 V22 replicas", { timeout: 30_000 }, () => {
     const seeded = await seedGestaoQ01Scenario(app);
     expect(seeded.admin.accessToken.length).toBeGreaterThan(10);
     expect(GESTAO_Q01_PORTS.hubReplicaA).not.toBe(GESTAO_Q01_PORTS.hubReplicaB);
-  });
-
-  it.skipIf(!prismaMode)("spawns two HTTP replicas sharing the hub control database", async () => {
-    const probe = await probeDatabaseInfrastructure();
-    expect(probe.probe.ok).toBe(true);
-    const replicaA = await spawnDistributedHubProcess({ hubInstanceId: "gestao-q01-a" });
-    const replicaB = await spawnDistributedHubProcess({ hubInstanceId: "gestao-q01-b" });
-    try {
-      expect(replicaA.baseUrl).not.toBe(replicaB.baseUrl);
-      expect(replicaA.baseUrl).toContain("127.0.0.1");
-      expect(replicaB.baseUrl).toContain("127.0.0.1");
-      const pingA = await request(replicaA.baseUrl).get("/api/v1/health/live");
-      const pingB = await request(replicaB.baseUrl).get("/api/v1/health/live");
-      expect([200, 204]).toContain(pingA.status);
-      expect([200, 204]).toContain(pingB.status);
-    } finally {
-      await replicaA.close();
-      await replicaB.close();
-    }
   });
 });

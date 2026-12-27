@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- A CI exige [evidências por caso e por execução](docs/api/management_mcp.md#evidência-pendente-por-caso) e testa presença, autorização, recuperação e inscrições PWA em réplicas com PostgreSQL e Redis descartáveis.
+
 - O Socket devolve `clientRequestId` opcional nas respostas de `agents:command`, inclusive para notificações, lotes e erros. REST e Socket validam o contexto de rastreamento do agente e [sinalizam resultado incerto após despacho](docs/api/api_rest_bridge.md#erros-http-proxy). Pedidos expirados na fila deixam de ser enviados quando a vaga é liberada.
 
 - O REST e o Socket passam a informar `agent_offline` para um agente ativo e autorizado sem rota mesmo antes da primeira conexão local. Clientes que tratavam apenas o 404 devem conferir [o resultado JSON-RPC](docs/api/api_rest_bridge.md#erros-http-proxy). Os [logs de comandos](docs/observability/observability.md#falhas-em-comandos-rest-e-socket) distinguem fechamento pelo cliente, perda de conexão do agente e entrega incerta.

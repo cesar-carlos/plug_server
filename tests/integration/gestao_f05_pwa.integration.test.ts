@@ -8,7 +8,7 @@ import { seedAgent } from "./helpers/seed_agent";
 
 const app = createApp();
 
-describe("F05 hub PWA HTTP (H067 H068; H069/H070 Prisma skipped)", () => {
+describe("F05 hub PWA HTTP (H067 H068)", () => {
   it("H067 issues a 24h local-read grant for approved agents and rejects it as Bearer", async () => {
     const session = await registerOwnerAndClientSession(app);
     const agent = await seedAgent({ name: "F05 grant", cnpjCpf: `f05-${Date.now()}` });
@@ -98,10 +98,6 @@ describe("F05 hub PWA HTTP (H067 H068; H069/H070 Prisma skipped)", () => {
     expect(
       (await request(app).delete(`/api/v1/client/me/pwa/subscriptions/${installationId}`)).status,
     ).toBe(401);
-  });
-
-  it.skip("H069/H070 against Prisma production store", () => {
-    expect.fail("PUT/DELETE reais usam Prisma; skip honesto neste recorte. Ver PWA_DATABASE_TEST.");
   });
 
   it.skip("Real Web Push provider delivery", () => {
