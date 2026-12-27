@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { Server } from "socket.io";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
-import { getPlugAgenteContractPaths } from "../helpers/plug_agente_contract";
+import { flutterFixtureArgs, getPlugAgenteContractPaths } from "../helpers/plug_agente_contract";
 import { buildHubServerCapabilities } from "../../src/shared/constants/agent_transport_contract";
 import { socketEvents } from "../../src/shared/constants/socket_events";
 import { decodePayloadFrame, encodePayloadFrame } from "../../src/shared/utils/payload_frame";
@@ -197,8 +197,8 @@ liveTest.each(cases)(
       const child = spawn(
         process.platform === "win32" ? "cmd.exe" : flutter,
         process.platform === "win32"
-          ? ["/d", "/s", "/c", flutter, "test", fixture, "--reporter", "compact"]
-          : ["test", fixture, "--reporter", "compact"],
+          ? ["/d", "/s", "/c", flutter, ...flutterFixtureArgs(fixture)]
+          : flutterFixtureArgs(fixture),
         {
           cwd: agent.root,
           windowsHide: true,

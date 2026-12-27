@@ -5,6 +5,11 @@ import Ajv2020 from "ajv/dist/2020";
 import draft07 from "ajv/dist/refs/json-schema-draft-07.json";
 import addFormats from "ajv-formats";
 
+export function flutterFixtureArgs(fixture: string): string[] {
+  const prepared = process.env.PLUG_FLUTTER_PREPARED === "true";
+  return ["test", ...(prepared ? ["--no-pub"] : []), fixture, "--reporter", "compact"];
+}
+
 export const ACTION_IO_SCHEMA_FILES = [
   "action-io.configuration.schema.json",
   "action-io.capability.schema.json",

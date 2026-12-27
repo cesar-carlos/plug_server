@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Server } from "socket.io";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { getPlugAgenteContractPaths } from "../helpers/plug_agente_contract";
+import { flutterFixtureArgs, getPlugAgenteContractPaths } from "../helpers/plug_agente_contract";
 import {
   resetRestPendingRequestsStore,
   registerRestPendingRequest,
@@ -177,7 +177,7 @@ describe("Dart agent ↔ Node Socket.IO bridge", () => {
             ? "tests/fixtures/socket/plug_agente_production_transport_test.dart"
             : "tests/fixtures/socket/plug_agente_live_bridge_test.dart",
       );
-      const args = ["test", testPath, "--reporter", "compact"];
+      const args = flutterFixtureArgs(testPath);
       const flutterCommand = process.platform === "win32" ? "cmd.exe" : "flutter";
       const flutterArgs =
         process.platform === "win32" ? ["/d", "/s", "/c", "flutter.bat", ...args] : args;

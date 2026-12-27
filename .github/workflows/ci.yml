@@ -610,21 +610,36 @@ jobs:
         working-directory: plug_agente
         run: |
           flutter pub get
-          flutter test "$GITHUB_WORKSPACE/tests/fixtures/socket/plug_agente_hub_codec_test.dart"
+          # Compile native hooks before starting the Socket.IO timers. Their cache
+          # includes PATH and compiler variables. Match the isolated recovery child
+          # in all three steps and invoke Vitest directly (npx rewrites PATH).
+          env -i HOME="$HOME" PATH="$PATH" FLUTTER_ROOT="$FLUTTER_ROOT" PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}" \
+            PLUG_SERVER_FIXTURE_DIR="$PLUG_SERVER_FIXTURE_DIR" \
+            flutter test --no-pub "$PLUG_SERVER_FIXTURE_DIR/plug_agente_hub_codec_test.dart"
 
       - name: Node hub bridge with real Dart Socket.IO client
         if: steps.checkout_agente.outcome == 'success'
         env:
           RUN_DART_SOCKET_E2E: "true"
           RUN_DART_PRODUCTION_TRANSPORT: ${{ matrix.agent_ref == 'main' && 'true' || 'false' }}
-        run: npx vitest run tests/integration/agent_dart_socket_bridge.integration.test.ts
+        run: |
+          env -i HOME="$HOME" PATH="$PATH" FLUTTER_ROOT="$FLUTTER_ROOT" PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}" \
+            CI=true DATABASE_URL="$DATABASE_URL" PLUG_AGENTE_ROOT="$PLUG_AGENTE_ROOT" \
+            REQUIRE_PLUG_AGENTE_CONTRACT=true PLUG_FLUTTER_PREPARED=true \
+            RUN_DART_SOCKET_E2E="$RUN_DART_SOCKET_E2E" RUN_DART_PRODUCTION_TRANSPORT="$RUN_DART_PRODUCTION_TRANSPORT" \
+            node node_modules/vitest/vitest.mjs run tests/integration/agent_dart_socket_bridge.integration.test.ts
 
       - name: SQL operation transport and synthetic crash recovery
         if: steps.checkout_agente.outcome == 'success' && matrix.agent_ref == 'main'
         env:
           RUN_DART_SQL_OPERATION_TRANSPORT: "true"
           FLUTTER_BIN: flutter
-        run: npx vitest run --config tests/config/vitest.sql-recovery.config.mjs
+        run: |
+          env -i HOME="$HOME" PATH="$PATH" FLUTTER_ROOT="$FLUTTER_ROOT" PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}" \
+            CI=true DATABASE_URL="$DATABASE_URL" PLUG_AGENTE_ROOT="$PLUG_AGENTE_ROOT" \
+            REQUIRE_PLUG_AGENTE_CONTRACT=true PLUG_FLUTTER_PREPARED=true \
+            RUN_DART_SQL_OPERATION_TRANSPORT="$RUN_DART_SQL_OPERATION_TRANSPORT" FLUTTER_BIN="$FLUTTER_BIN" \
+            node node_modules/vitest/vitest.mjs run --config tests/config/vitest.sql-recovery.config.mjs
 
       - name: Upload cross-project revisions
         if: always()
