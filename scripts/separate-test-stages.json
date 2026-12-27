@@ -10,6 +10,7 @@
     "Dart-produced columnar contract continues rejecting missing fields, invalid indices and unknown properties"
   ],
   "tests/contract/plug_agente_optional.contract.test.ts": [
+    "plug_agente contract (OpenRPC + JSON Schema vs hub Zod) accepts individually guarded queries when the agent catalog declares query description",
     "plug_agente contract (OpenRPC + JSON Schema vs hub Zod) should distinguish legacy SQL parameter formats from hub admission limits",
     "plug_agente contract (OpenRPC + JSON Schema vs hub Zod) exposes expected OpenRPC methods and a parsable semver-like version",
     "plug_agente contract (OpenRPC + JSON Schema vs hub Zod) includes all published schema files under docs/communication/schemas",
