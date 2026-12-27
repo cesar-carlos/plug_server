@@ -30,6 +30,7 @@ export interface StreamEventHandlers {
 export interface PendingRequest {
   readonly actionIoBatch?: readonly ActionIoBatchExpectation[];
   readonly jsonRpcMethod?: string;
+  readonly guardedQuery?: boolean;
   readonly actionIoExpectation?: ActionIoResponseExpectation;
   readonly primaryRequestId: string;
   readonly correlationIds: readonly string[];

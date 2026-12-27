@@ -74,9 +74,13 @@ export function requiredPlugAgenteSchemas(schemasDir: string): readonly string[]
     "agent.action.findExecution",
   ]);
   // A declared extension requires its entire schema family, even if files are missing.
-  return document.methods.some(({ name }) => ioMethods.has(name))
-    ? [...PLUG_AGENTE_SCHEMA_FILES, ...ACTION_IO_SCHEMA_FILES]
-    : PLUG_AGENTE_SCHEMA_FILES;
+  return [
+    ...PLUG_AGENTE_SCHEMA_FILES,
+    ...(document.methods.some(({ name }) => ioMethods.has(name)) ? ACTION_IO_SCHEMA_FILES : []),
+    ...(document.methods.some(({ name }) => name === "sql.describeQuery")
+      ? ["rpc.params.sql-describe-query.schema.json", "rpc.result.sql-describe-query.schema.json"]
+      : []),
+  ];
 }
 
 export interface PlugAgenteContractPaths {

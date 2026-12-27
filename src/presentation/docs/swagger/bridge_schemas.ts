@@ -113,6 +113,7 @@ export const bridgeSchemas = {
           "Deprecated alias for execution_mode=preserve. Cannot be combined with page, page_size or cursor.",
       },
       multi_result: { type: "boolean" },
+      read_only: { $ref: "#/components/schemas/SqlReadOnlyOption" },
       prefer_db_streaming: {
         type: "boolean",
         description:
@@ -560,6 +561,7 @@ export const bridgeSchemas = {
       { $ref: "#/components/schemas/RpcActionIoFindExecutionCommand" },
       { $ref: "#/components/schemas/RpcClientTokenGetPolicyCommand" },
       { $ref: "#/components/schemas/RpcSourceDiscoveryCommand" },
+      { $ref: "#/components/schemas/RpcSqlDescribeQueryCommand" },
       { $ref: "#/components/schemas/RpcSourceSchemaCommand" },
       { $ref: "#/components/schemas/RpcSqlOperationExecuteCommand" },
       { $ref: "#/components/schemas/RpcSqlOperationGetCommand" },

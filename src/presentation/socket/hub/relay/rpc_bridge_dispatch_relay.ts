@@ -30,7 +30,10 @@ import {
   serviceUnavailable,
   serviceUnavailableWithRetry,
 } from "../../../../shared/errors/http_errors";
-import type { PayloadFrameCompression } from "../../../../shared/validators/agent_command";
+import {
+  isGuardedQuery,
+  type PayloadFrameCompression,
+} from "../../../../shared/validators/agent_command";
 import { socketEvents } from "../../../../shared/constants/socket_events";
 import { logger } from "../../../../shared/utils/logger";
 import {
@@ -314,7 +317,9 @@ export const createRpcBridgeRelayDispatch = (
         const cmdRecord = normalizedAndClamped as Record<string, unknown>;
         const clientRequestId = toRequestId(cmdRecord.id) ?? peekedClientRequestId;
         const cacheResponse =
-          !isProtectedBatch(command) && mayCacheActionResponse(inferBridgeCommandMethod(command));
+          !isGuardedQuery(command) &&
+          !isProtectedBatch(command) &&
+          mayCacheActionResponse(inferBridgeCommandMethod(command));
         const idempotencyMap =
           clientRequestId && cacheResponse
             ? getOrCreateRelayIdempotencyMap(conversation.conversationId)
@@ -494,6 +499,7 @@ export const createRpcBridgeRelayDispatch = (
           agentId: conversation.agentId,
           jsonRpcMethod: inferBridgeCommandMethod(command),
           protectedBatch: isProtectedBatch(command),
+          guardedQuery: isGuardedQuery(command),
           actionIoExpectation: captureActionIoExpectation(command),
           timeoutHandle,
           createdAtMs: Date.now(),

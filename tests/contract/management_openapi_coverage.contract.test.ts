@@ -60,7 +60,7 @@ it("management projection lists every OpenAPI operation and does not replace the
     contractVersion: string;
     paths: Record<string, unknown>;
   };
-  expect(execution.contractVersion).toBe("2.4.0");
+  expect(execution.contractVersion).toBe("2.5.0");
   expect(spec).toHaveProperty("x-rest-contract-version", execution.contractVersion);
   expect(Object.keys(execution.paths).length).toBe(11);
 });

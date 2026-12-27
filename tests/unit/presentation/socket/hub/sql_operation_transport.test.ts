@@ -1,9 +1,18 @@
+import { createRpcBridgeAgentInboundHandlers } from "../../../../../src/presentation/socket/hub/relay/rpc_bridge_agent_inbound";
+import {
+  getRelayIdempotencyMap,
+  setRelayIdempotencyEntry,
+} from "../../../../../src/presentation/socket/hub/registries/relay_idempotency_store";
 import { resetBridgeCommandReplayGuard } from "../../../../../src/application/agent_commands/bridge_command_replay_guard";
 import { afterEach, describe, expect, it, vi } from "vitest";
+vi.mock("../../../../../src/application/services/socket_audit.service", () => ({
+  recordSocketAuditEvent: async () => undefined,
+}));
 import { SQL_OPERATION_TRANSPORT } from "../../../../../src/shared/constants/sql_operation_transport";
 import { extractSqlStatementTimeoutMs } from "../../../../../src/application/agent_commands/command_transformers";
 import { assertCommandTransport } from "../../../../../src/application/agent_commands/command_transport_guard";
 import {
+  agentCommandBodySchema,
   bridgeCommandSchema,
   bridgeSingleCommandSchema,
 } from "../../../../../src/shared/validators/agent_command";
@@ -136,6 +145,232 @@ afterEach(() => {
 });
 
 describe("SQL operation bridge negotiation and transport", () => {
+  const readInputs = [
+    {
+      extension: "sqlReadOnly",
+      input: {
+        id: "read",
+        method: "sql.execute",
+        params: {
+          sql: "SELECT id FROM fixture",
+          client_token: "fixture",
+          database: "fixture",
+          options: { read_only: true },
+        },
+      },
+    },
+    {
+      extension: "sqlDescribeQuery",
+      input: {
+        id: "describe",
+        method: "sql.describeQuery",
+        params: {
+          sql: "SELECT id FROM fixture",
+          client_token: "fixture",
+          contractVersion: 1,
+          database: "fixture",
+        },
+      },
+    },
+  ];
+  it.each(readInputs)(
+    "requires exact live $extension across REST, agents:command and relay",
+    async ({ extension, input }) => {
+      const item = bridgeSingleCommandSchema.parse(input);
+      expect(isAckRetryEligibleCommand(item)).toBe(false);
+      const other = extension === "sqlReadOnly" ? "sqlDescribeQuery" : "sqlReadOnly";
+      for (const version of [undefined, false, true, "1", 2]) {
+        expect(() =>
+          assertCommandTransport(item, { extensions: { [extension]: version, [other]: 1 } }),
+        ).toThrow(
+          expect.objectContaining({
+            code: "CAPABILITY_UNAVAILABLE",
+            details: expect.objectContaining({ retryable: false }),
+          }),
+        );
+      }
+      register(undefined);
+      const emit = vi.fn();
+      const dispatch = createDispatchRpcCommandToAgent({
+        hasRegisteredAgentSocketBridge: () => true,
+        findAgentSocketById: () => ({ emit }),
+      });
+      await expect(dispatch({ agentId: "agent", command: item })).rejects.toMatchObject({
+        code: "CAPABILITY_UNAVAILABLE",
+      });
+      await expect(
+        relay(emit).dispatch({
+          conversationId: "conversation",
+          consumerSocketId: "consumer",
+          rawFramePayload: encodePayloadFrame(input),
+        }),
+      ).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+      register(undefined, "socket", { [extension]: 1 });
+      assertCommandTransport(item, agentRegistry.getCapabilitiesByAgentId("agent"));
+      const pending = dispatch({ agentId: "agent", command: item });
+      register(undefined);
+      await expect(pending).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+      expect(emit).not.toHaveBeenCalled();
+    },
+  );
+  it.each(readInputs)("rejects ambiguous or uncorrelated $extension requests", ({ input }) => {
+    expect(bridgeCommandSchema.safeParse(input).success).toBe(true);
+    for (const invalid of [
+      [input],
+      { ...input, id: null },
+      { ...input, id: undefined },
+      { ...input, id: " " },
+      ...[
+        { client_token: undefined },
+        { client_token: " " },
+        { auth: "second" },
+        { database: undefined },
+        { database: "foo;bar" },
+        { idempotency_key: "skip" },
+        { sql: " " },
+        { sql: "x".repeat(1048577) },
+      ].map((p) => ({ ...input, params: { ...input.params, ...p } })),
+    ])
+      expect(bridgeCommandSchema.safeParse(invalid).success).toBe(false);
+  });
+  it("keeps legacy execute unchanged and restricts opt-in options", () => {
+    const input = readInputs[0]!.input;
+    const legacy = bridgeSingleCommandSchema.parse({
+      method: "sql.execute",
+      params: { sql: "SELECT 1" },
+    });
+    assertCommandTransport(legacy, null);
+    expect(legacy.params).toEqual({ sql: "SELECT 1" });
+    for (const marker of [{ readOnly: true }, { read_only: true }]) {
+      expect(
+        agentCommandBodySchema.safeParse({ agentId: "fixture", command: legacy, ...marker })
+          .success,
+      ).toBe(false);
+      expect(bridgeCommandSchema.safeParse({ ...legacy, ...marker }).success).toBe(false);
+      expect(
+        bridgeCommandSchema.safeParse({ ...legacy, params: { ...legacy.params, ...marker } })
+          .success,
+      ).toBe(false);
+    }
+    for (const options of [
+      { read_only: false },
+      { read_only: "true" },
+      { read_only: true, multi_result: true },
+      { read_only: true, prefer_db_streaming: true },
+    ]) {
+      expect(
+        bridgeCommandSchema.safeParse({ ...input, params: { ...input.params, options } }).success,
+      ).toBe(false);
+    }
+  });
+  it.each(readInputs)(
+    "retains the source identity requirement for $extension",
+    ({ extension, input }) => {
+      const expectedSource = { version: 1, dialect: "postgres", identityHash: "a".repeat(64) };
+      const item = bridgeSingleCommandSchema.parse({
+        ...input,
+        params: { ...input.params, expectedSource },
+      });
+      expect(() => assertCommandTransport(item, { extensions: { [extension]: 1 } })).toThrow(
+        expect.objectContaining({
+          details: expect.objectContaining({ capability: "sourceIdentity v1" }),
+        }),
+      );
+      assertCommandTransport(item, { extensions: { [extension]: 1, sourceIdentity: 1 } });
+      expect(item.params).toMatchObject({ expectedSource });
+    },
+  );
+  it.each(readInputs)(
+    "does not serve or replace a cached frame when $extension needs live authorization",
+    async ({ input, extension }) => {
+      register(undefined, "socket", { [extension]: 1 });
+      const r = relay();
+      const cached = {
+        requestId: "stale",
+        expiresAtMs: Date.now() + 60000,
+        responseFrame: encodePayloadFrame({ result: { rows: [{}] } }),
+      };
+      setRelayIdempotencyEntry("conversation", input.id, cached);
+      const receipt = await r.dispatch({
+        conversationId: "conversation",
+        consumerSocketId: "consumer",
+        rawFramePayload: encodePayloadFrame(input),
+      });
+      expect(r.emit).toHaveBeenCalledTimes(1);
+      const sent = decodePayloadFrame(r.emit.mock.calls[0]![1]);
+      expect(sent.ok && sent.value.data).toMatchObject({
+        method: input.method,
+        params: input.params,
+      });
+      const h = createRpcBridgeAgentInboundHandlers({
+        emitToConsumer: r.consumer,
+        emitRpcStreamPullForRoute: vi.fn(),
+      });
+      const column_metadata = [
+        {
+          name: "id",
+          ordinal: 1,
+          odbc_type: 4,
+          type_system: "odbc",
+          nullable: false,
+          precision: 10,
+          scale: 0,
+          size: 4,
+          native_type: "int",
+        },
+      ];
+      const result =
+        extension === "sqlReadOnly"
+          ? { column_metadata, rows: [], row_count: 0, truncated: false }
+          : { column_metadata, contractVersion: 1 };
+      h.handleAgentRpcResponse(
+        "socket",
+        encodePayloadFrame(
+          { jsonrpc: "2.0", id: receipt.requestId, result },
+          { requestId: receipt.requestId },
+        ),
+      );
+      await vi.waitFor(() => expect(r.consumer).toHaveBeenCalledTimes(1));
+      const response = decodePayloadFrame(r.consumer.mock.calls[0]![2]);
+      expect(response.ok && response.value.data).toMatchObject({ result });
+      expect(getRelayIdempotencyMap("conversation")?.get(input.id)).toEqual(cached);
+      h.resetInboundState();
+    },
+  );
+  it("blocks data-bearing describe frames before REST delivery", async () => {
+    register(undefined, "socket", { sqlDescribeQuery: 1 });
+    const h = createRpcBridgeAgentInboundHandlers({
+      emitToConsumer: vi.fn(),
+      emitRpcStreamPullForRoute: vi.fn(),
+    });
+    const input = bridgeSingleCommandSchema.parse(readInputs[1]!.input);
+    const emit = vi.fn(() =>
+      h.handleAgentRpcResponse(
+        "socket",
+        encodePayloadFrame(
+          {
+            jsonrpc: "2.0",
+            id: "describe",
+            result: {
+              contractVersion: 1,
+              column_metadata: [{ name: "id", ordinal: 1 }],
+              rows: [{ id: 1 }],
+            },
+          },
+          { requestId: "describe" },
+        ),
+      ),
+    );
+    const dispatch = createDispatchRpcCommandToAgent({
+      hasRegisteredAgentSocketBridge: () => true,
+      findAgentSocketById: () => ({ emit }),
+    });
+    await expect(dispatch({ agentId: "agent", command: input })).rejects.toThrow(
+      "Invalid guarded SQL response",
+    );
+    expect(emit).toHaveBeenCalledTimes(1);
+    h.resetInboundState();
+  });
   const structural = { sourceIdentity: 1, sourceSchema: 1, sourceConstraints: 1 };
   const structuralCommand = (): ReturnType<typeof bridgeSingleCommandSchema.parse> =>
     bridgeSingleCommandSchema.parse({

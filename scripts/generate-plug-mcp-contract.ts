@@ -220,8 +220,23 @@ const buildContract = (): Record<string, unknown> => {
         "client_token.getPolicy",
         "sql.execute",
         "sql.describeSource",
+        "sql.describeQuery",
         "sql.describeSchema",
       ],
+      sqlReadOnly: {
+        version: 1,
+        agentCapabilityRequired: true,
+        automaticRetry: false,
+        option: "read_only",
+        singleRequest: true,
+      },
+      sqlDescribeQuery: {
+        version: 1,
+        agentCapabilityRequired: true,
+        automaticRetry: false,
+        metadataOnly: true,
+        singleRequest: true,
+      },
       sourceSchema: {
         version: 1,
         agentCapabilityRequired: true,

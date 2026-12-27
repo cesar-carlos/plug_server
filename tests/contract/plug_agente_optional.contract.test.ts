@@ -94,6 +94,7 @@ const NEGOTIATED_METHODS = [
   "agent.action.readIo",
   "agent.action.listAvailable",
   "agent.action.findExecution",
+  "sql.describeQuery",
   "sql.describeSchema",
   "sql.describeSource",
   "sql.operation.execute",
@@ -160,6 +161,43 @@ const isHubToAgentOpenRpcMethod = (method: { summary?: string; "x-direction"?: s
   !(typeof method.summary === "string" && method.summary.includes(PENDING_HUB_WIRING_MARKER));
 
 contractDescribe("plug_agente contract (OpenRPC + JSON Schema vs hub Zod)", () => {
+  it("accepts individually guarded queries when the agent catalog declares query description", () => {
+    const methods = JSON.parse(readFileSync(openRpcPath, "utf8")) as {
+      methods: { name: string; summary?: string }[];
+    };
+    if (!methods.methods.some((m) => m.name === "sql.describeQuery")) {
+      assertCompatibleCatalog(methods.methods.filter(isHubToAgentOpenRpcMethod).map((m) => m.name));
+      return;
+    }
+    const ajv = createPlugAgenteAjv(schemasDir);
+    const common = { database: "fixture", client_token: "fixture", sql: "SELECT id FROM fixture" };
+    for (const [method, name, params] of [
+      ["sql.describeQuery", "sql-describe-query", { ...common, contractVersion: 1 }],
+      ["sql.execute", "sql-execute", { ...common, options: { read_only: true } }],
+    ] as const) {
+      assertZodAcceptsCommand({ id: "query", method, params });
+      const schema = "https://plugagente.dev/schemas/rpc.params." + name + ".v1.json";
+      expect(ajv.validate(schema, params), JSON.stringify(ajv.errors)).toBe(true);
+      expect(ajv.validate(schema, { ...params, auth: "extra" })).toBe(false);
+    }
+    const resultSchema = "https://plugagente.dev/schemas/rpc.result.sql-describe-query.v1.json";
+    const result = {
+      contractVersion: 1,
+      column_metadata: [
+        {
+          name: "id",
+          ordinal: 1,
+          native_type: "int",
+          precision: 10,
+          scale: 0,
+          nullable: false,
+          size: 4,
+        },
+      ],
+    };
+    expect(ajv.validate(resultSchema, result)).toBe(true);
+    expect(ajv.validate(resultSchema, { ...result, rows: [] })).toBe(false);
+  });
   it("should distinguish legacy SQL parameter formats from hub admission limits", () => {
     const ajv = createPlugAgenteAjv(schemasDir);
     const schemas = {

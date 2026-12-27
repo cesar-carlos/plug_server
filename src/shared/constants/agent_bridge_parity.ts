@@ -14,6 +14,7 @@ export const bridgeParityMethods = [
   "client_token.getPolicy",
   "rpc.discover",
   "sql.describeSource",
+  "sql.describeQuery",
   "sql.describeSchema",
   "sql.bulkInsert",
   "sql.cancel",

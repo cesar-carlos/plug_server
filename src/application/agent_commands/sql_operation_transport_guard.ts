@@ -5,7 +5,11 @@ import {
 import { negotiateSqlOperations } from "../../shared/constants/sql_operation_transport";
 import { AppError } from "../../shared/errors/app_error";
 import { isRecord } from "../../shared/utils/rpc_types";
-import type { BridgeCommand, BridgeSingleCommand } from "../../shared/validators/agent_command";
+import {
+  isGuardedQuery,
+  type BridgeCommand,
+  type BridgeSingleCommand,
+} from "../../shared/validators/agent_command";
 
 export const isProtectedBatch = (item: BridgeSingleCommand): boolean =>
   (item.method === "sql.bulkInsert" || item.method === "sql.executeBatch") &&
@@ -21,6 +25,7 @@ export const requiresLiveSqlCapability = (command: BridgeCommand): boolean =>
   (Array.isArray(command) ? command : [command]).some(
     (item) =>
       item.method === "sql.describeSource" ||
+      isGuardedQuery(item) ||
       item.method === "sql.describeSchema" ||
       (isRecord(item.params) &&
         "expectedSource" in item.params &&
@@ -35,6 +40,21 @@ export const assertSqlOperationTransport = (
   const items = Array.isArray(command) ? command : [command];
   const advertised =
     capabilities && isRecord(capabilities.extensions) ? capabilities.extensions : {};
+  for (const item of items) {
+    if (item.method === "sql.describeQuery" && advertised.sqlDescribeQuery !== 1) {
+      throw capabilityUnavailable(
+        "sqlDescribeQuery v1",
+        capabilityReason(advertised.sqlDescribeQuery),
+      );
+    }
+    if (
+      item.method === "sql.execute" &&
+      item.params.options?.read_only &&
+      advertised.sqlReadOnly !== 1
+    ) {
+      throw capabilityUnavailable("sqlReadOnly v1", capabilityReason(advertised.sqlReadOnly));
+    }
+  }
   const needsConstraints = items.some((item) => {
     if (
       !isRecord(item.params) ||

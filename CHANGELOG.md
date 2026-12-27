@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- REST 2.5.0 e Socket passam a aceitar [descrição de consultas, leitura protegida e metadados de colunas](docs/api/api_rest_bridge.md#consultas-protegidas). As duas extensões exigem adesão explícita do agente e do cliente. Pedidos legados continuam disponíveis.
+
 - A CI exige [evidências por caso e por execução](docs/api/management_mcp.md#evidência-pendente-por-caso) e testa presença, autorização, recuperação e inscrições PWA em réplicas com PostgreSQL e Redis descartáveis.
 
 - O Socket devolve `clientRequestId` opcional nas respostas de `agents:command`, inclusive para notificações, lotes e erros. REST e Socket validam o contexto de rastreamento do agente e [sinalizam resultado incerto após despacho](docs/api/api_rest_bridge.md#erros-http-proxy). Pedidos expirados na fila deixam de ser enviados quando a vaga é liberada.

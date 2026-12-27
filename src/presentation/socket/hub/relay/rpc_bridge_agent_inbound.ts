@@ -1,3 +1,4 @@
+import { isGuardedQueryResponse } from "../../../../shared/validators/sql_query_metadata";
 import {
   isValidActionIoBatchResponse,
   isValidActionIoResponse,
@@ -286,6 +287,17 @@ export const createRpcBridgeAgentInboundHandlers = (
               .map((id) => getRelayRequestRoute(id))
               .find((route) => route?.agentSocketId === socketId);
             const responseMethod = pendingRequest?.jsonRpcMethod ?? ioRelayRoute?.jsonRpcMethod;
+            if (
+              (pendingRequest?.guardedQuery ?? ioRelayRoute?.guardedQuery) &&
+              (streamId || !isGuardedQueryResponse(responseMethod, decoded.data))
+            ) {
+              failFastInvalidAgentResponseFrame(
+                socketId,
+                rawPayload,
+                "Invalid guarded SQL response",
+              );
+              return;
+            }
             if (!isValidActionIoBatchResponse(pendingRequest?.actionIoBatch, decoded.data)) {
               failFastInvalidAgentResponseFrame(
                 socketId,

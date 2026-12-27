@@ -54,6 +54,16 @@ const sampleCommandByMethod = {
     method: "agent.action.findExecution",
     params: { action_id: "a", idempotency_key: "k" },
   },
+  "sql.describeQuery": {
+    id: "describe",
+    method: "sql.describeQuery",
+    params: {
+      contractVersion: 1,
+      database: "fixture",
+      client_token: "technical",
+      sql: "SELECT id FROM fixture",
+    },
+  },
   "sql.describeSchema": {
     id: "schema",
     method: "sql.describeSchema",

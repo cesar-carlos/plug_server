@@ -17,7 +17,12 @@ import {
 } from "../../shared/errors/uncertain_delivery";
 import { env } from "../../shared/config/env";
 import { logger } from "../../shared/utils/logger";
-import type { BridgeCommand, PayloadFrameCompression } from "../../shared/validators/agent_command";
+import {
+  isGuardedQuery,
+  type BridgeCommand,
+  type PayloadFrameCompression,
+} from "../../shared/validators/agent_command";
+import { capabilityUnavailable } from "../../shared/errors/capability_unavailable";
 import { isActionMutationMethod } from "../agent_commands/action_io_method_policy";
 import { requiresLiveCommandCapability } from "../agent_commands/command_transport_guard";
 import { isProtectedBatch } from "../agent_commands/sql_operation_transport_guard";
@@ -426,6 +431,12 @@ export const createDispatchOrForwardRpcCommand = (
 
     if (deps.isAgentRegisteredLocally(input.agentId)) {
       return deps.localDispatch(input);
+    }
+
+    // Older Redis subscribers trust the origin's validation and cannot attest this guard.
+    const commands = Array.isArray(input.command) ? input.command : [input.command];
+    if (commands.some(isGuardedQuery)) {
+      throw capabilityUnavailable("local guarded SQL v1", "not_advertised", "hub");
     }
 
     if (input.streamHandlers !== undefined) {

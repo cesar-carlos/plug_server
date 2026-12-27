@@ -13,6 +13,7 @@ export interface RelayRequestRoute {
   readonly agentId: string;
   readonly jsonRpcMethod?: string;
   readonly protectedBatch?: boolean;
+  readonly guardedQuery?: boolean;
   readonly actionIoExpectation?: ActionIoResponseExpectation;
   readonly timeoutHandle: NodeJS.Timeout;
   readonly createdAtMs: number;

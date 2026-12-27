@@ -96,6 +96,7 @@ export const getMyClientAgent = async (
       ...toClientAgentDto(result.value, isHubConnected, hasClientToken),
       capabilityScope: local ? "local" : isHubConnected ? "remote" : "offline",
       ...(local ? { sourceDiscovery: bridge.sourceDiscoveryCapability(agentId) } : {}),
+      ...(local ? bridge.queryCapabilities(agentId) : {}),
       sqlOperations: local ? bridge.sqlOperationCapabilities(agentId) : null,
       sourceIdentity: local ? bridge.sourceIdentityCapability(agentId) : null,
       sourceSchema: local ? bridge.sourceSchemaCapability(agentId) : null,

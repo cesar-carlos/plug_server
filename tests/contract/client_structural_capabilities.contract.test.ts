@@ -8,7 +8,13 @@ it("should advertise only optional negotiated structural capabilities in the act
     };
   };
   const schema = raw.components.schemas.ClientAccessibleAgent!;
-  for (const name of ["sourceIdentity", "sourceSchema", "sourceConstraints"]) {
+  for (const name of [
+    "sourceIdentity",
+    "sourceSchema",
+    "sourceConstraints",
+    "sqlReadOnly",
+    "sqlDescribeQuery",
+  ]) {
     expect(schema.properties[name]).toMatchObject({ type: "integer", enum: [1], nullable: true });
     expect(schema.required).not.toContain(name);
   }

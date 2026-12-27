@@ -371,6 +371,87 @@ describe("Socket namespaces", () => {
   });
 
   describe("/consumers namespace", () => {
+    it("negotiates protected reads and metadata over HTTP, agents:command and relay without replay", async () => {
+      const token = await createAdminAccessToken(baseUrl);
+      const consumer = await connectConsumer(baseUrl, token);
+      const agent = await connectAgent(baseUrl, agentAccessToken);
+      const received: Record<string, unknown>[] = [];
+      const column_metadata = [
+        {
+          name: "id",
+          ordinal: 1,
+          native_type: "int",
+          size: 4,
+          nullable: false,
+          precision: 10,
+          scale: 0,
+        },
+      ];
+      agent.on("rpc:request", (wire: unknown) => {
+        const cmd = decodeAgentsCommandWirePayload<Record<string, unknown>>(wire);
+        if (cmd.method !== "sql.execute" && cmd.method !== "sql.describeQuery") return;
+        received.push(cmd);
+        const result =
+          cmd.method === "sql.execute"
+            ? { rows: [{ id: 1 }], row_count: 1, truncated: false, column_metadata }
+            : { contractVersion: 1, column_metadata };
+        agent.emit("rpc:response", encodePayloadFrame({ jsonrpc: "2.0", id: cmd.id, result }));
+      });
+      try {
+        await registerAgentAndWaitReady(agent, {
+          protocols: ["jsonrpc-v2"],
+          encodings: ["json"],
+          compressions: ["none"],
+          extensions: { sqlReadOnly: 1, sqlDescribeQuery: 1 },
+        });
+        const started = waitForEvent<{ conversationId: string }>(
+          consumer,
+          "relay:conversation.started",
+        );
+        consumer.emit("relay:conversation.start", { agentId: testAgentId });
+        const { conversationId } = await started;
+        for (const method of ["sql.describeQuery", "sql.execute"]) {
+          const params = {
+            database: "fixture",
+            client_token: "fixture-only",
+            sql: "SELECT id FROM fixture",
+            ...(method === "sql.execute"
+              ? { options: { read_only: true } }
+              : { contractVersion: 1 }),
+          };
+          const makeCommand = (): Record<string, unknown> => ({
+            jsonrpc: "2.0",
+            method,
+            id: randomUUID(),
+            params,
+          });
+          const http = await request(baseUrl)
+            .post("/api/v1/agents/commands")
+            .set("Authorization", "Bearer " + token)
+            .send({ agentId: testAgentId, command: makeCommand() })
+            .expect(200);
+          const socket = waitForAgentsCommandResponse<unknown>(consumer);
+          consumer.emit("agents:command", { agentId: testAgentId, command: makeCommand() });
+          const socketResult = await socket;
+          const relayed = waitForEvent<unknown>(consumer, "relay:rpc.response");
+          consumer.emit("relay:rpc.request", {
+            conversationId,
+            frame: encodePayloadFrame(makeCommand()),
+          });
+          const relayResult = decodeAgentsCommandWirePayload<unknown>(await relayed);
+          for (const response of [http.body, socketResult, relayResult]) {
+            expect(JSON.stringify(response)).toContain(JSON.stringify(column_metadata));
+            expect(JSON.stringify(response)).not.toContain("fixture-only");
+          }
+          const forwarded = received.filter((c) => c.method === method);
+          expect(forwarded).toHaveLength(3);
+          for (const c of forwarded) expect(c.params).toEqual(params);
+        }
+      } finally {
+        consumer.disconnect();
+        agent.disconnect();
+      }
+    });
     for (const transport of ["REST", "Socket", "relay"] as const) {
       it.each(["negotiated", "legacy", "invalid-clock"])(
         `preserves execution control deadlines through ${transport} (%s)`,

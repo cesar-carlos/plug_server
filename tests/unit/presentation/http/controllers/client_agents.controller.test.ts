@@ -28,6 +28,7 @@ vi.mock("../../../../../src/shared/di/container", () => ({
       hasClientTokenForAgent: (...args: unknown[]) => mockHasClientTokenForAgent(...args),
     },
     restAgentBridgeService: {
+      queryCapabilities: () => ({ sqlReadOnly: 1 }),
       sqlOperationCapabilities: () => null,
       sourceIdentityCapability: () => 1,
       isAgentConnectedCluster: (...args: unknown[]) => mockCluster(...args),
@@ -151,6 +152,7 @@ describe("client_agents.controller", () => {
             isHubConnected: cluster || local,
             capabilityScope: scope,
             ...(local ? { sourceDiscovery: discovery } : {}),
+            ...(local ? { sqlReadOnly: 1 } : {}),
             sourceSchema: local ? 1 : null,
             sourceConstraints: local ? 1 : null,
           }),

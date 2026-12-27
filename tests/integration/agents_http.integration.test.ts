@@ -953,40 +953,19 @@ describe("Agents HTTP bridge", () => {
     expect(response.body.response?.success).toBe(true);
   });
 
-  it("should proxy command with execution_mode preserve and preserve sql_handling_mode in response", async () => {
+  it("should preserve execution_mode and sql_handling_mode when another RPC arrives first", async () => {
     if (!agentSocket) {
       throw new Error("Agent socket not initialized");
     }
 
-    const rpcHandled = new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(
-        () => reject(new Error("Timed out waiting for rpc:request")),
-        agentsHttpRpcWaitMs,
-      );
-
-      agentSocket?.once("rpc:request", (rawPayload: unknown) => {
-        const decoded = decodePayloadFrame(rawPayload);
-        if (!decoded.ok || !isRecord(decoded.value.data)) {
-          clearTimeout(timeout);
-          reject(new Error("Invalid rpc:request payload"));
-          return;
-        }
-
-        const data = decoded.value.data as Record<string, unknown>;
+    const requestId = "req-preserve-1";
+    const rpcHandled = waitForRpcRequestId(agentSocket, requestId, {
+      label: "preserve execution mode",
+      onMatch: (data) => {
+        expect(data.method).toBe("sql.execute");
         const params = isRecord(data.params) ? data.params : {};
         const options = isRecord(params.options) ? params.options : {};
-        if (options.execution_mode !== "preserve") {
-          clearTimeout(timeout);
-          reject(new Error("Expected execution_mode preserve in forwarded request"));
-          return;
-        }
-
-        const requestId = toRequestId(data.id);
-        if (!requestId) {
-          clearTimeout(timeout);
-          reject(new Error("Missing rpc request id"));
-          return;
-        }
+        expect(options.execution_mode).toBe("preserve");
 
         agentSocket?.emit(
           "rpc:response",
@@ -1006,11 +985,27 @@ describe("Agents HTTP bridge", () => {
             },
           }),
         );
-        clearTimeout(timeout);
-        resolve();
-      });
+      },
     });
 
+    const otherId = "interleaved-health";
+    const otherHandled = waitForRpcRequestId(agentSocket, otherId, {
+      label: "interleaved health",
+      onMatch: (data) => {
+        expect(data.method).toBe("agent.getHealth");
+        agentSocket?.emit(
+          "rpc:response",
+          encodePayloadFrame({ jsonrpc: "2.0", id: otherId, result: { ok: true } }),
+        );
+      },
+    });
+    const otherResponse = request(baseUrl)
+      .post("/api/v1/agents/commands")
+      .set("Authorization", `Bearer ${accessToken}`)
+      .send({
+        agentId: testAgentId,
+        command: { jsonrpc: "2.0", method: "agent.getHealth", id: otherId },
+      });
     const responsePromise = request(baseUrl)
       .post("/api/v1/agents/commands")
       .set("Authorization", `Bearer ${accessToken}`)
@@ -1019,7 +1014,7 @@ describe("Agents HTTP bridge", () => {
         command: {
           jsonrpc: "2.0",
           method: "sql.execute",
-          id: "req-preserve-1",
+          id: requestId,
           params: {
             sql: "SELECT * FROM users LIMIT 10",
             client_token: "token-value",
@@ -1028,7 +1023,14 @@ describe("Agents HTTP bridge", () => {
         },
       });
 
-    const [response] = await Promise.all([responsePromise, rpcHandled]);
+    const [response] = await Promise.all([
+      Promise.all([otherResponse, otherHandled]).then(([health]) => {
+        expect(health.status).toBe(200);
+        expect(health.body.response?.item?.result).toEqual({ ok: true });
+        return responsePromise;
+      }),
+      rpcHandled,
+    ]);
     expect(response.status).toBe(200);
     expect(response.body.response?.type).toBe("single");
     expect(response.body.response?.success).toBe(true);

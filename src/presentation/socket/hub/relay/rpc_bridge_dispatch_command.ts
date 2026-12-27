@@ -51,9 +51,10 @@ import {
   serviceUnavailable,
   serviceUnavailableWithRetry,
 } from "../../../../shared/errors/http_errors";
-import type {
-  BridgeCommand,
-  PayloadFrameCompression,
+import {
+  isGuardedQuery,
+  type BridgeCommand,
+  type PayloadFrameCompression,
 } from "../../../../shared/validators/agent_command";
 import { logger } from "../../../../shared/utils/logger";
 import { noteAgentHealthRpcResponse } from "../../../../shared/metrics/socket_agent.metrics";
@@ -550,6 +551,7 @@ export const createDispatchRpcCommandToAgent = (
         pendingRequest = {
           primaryRequestId: requestId,
           jsonRpcMethod: method,
+          guardedQuery: !isBatchCommand(command) && isGuardedQuery(command),
           actionIoExpectation: captureActionIoExpectation(command),
           actionIoBatch: captureActionIoBatch(command),
           correlationIds,

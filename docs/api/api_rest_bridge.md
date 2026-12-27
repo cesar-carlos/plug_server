@@ -446,7 +446,7 @@ Com `SWAGGER_ENABLED=true`, use `GET /docs/` para navegar pelas rotas.
 
 ### Contrato versionado do plug_mcp
 
-O [contrato REST 2.4.0](../../contracts/plug-mcp-rest-v2.json) informa a versão em
+O [contrato REST 2.5.0](../../contracts/plug-mcp-rest-v2.json) informa a versão em
 `x-rest-contract-version` no OpenAPI. `info.version` identifica o pacote da API.
 Para identificar um build, defina `BUILD_REVISION` com o SHA Git de 40 caracteres
 hexadecimais minúsculos. O campo público `x-build-revision` é omitido sem valor válido.
@@ -457,6 +457,10 @@ local) e `offline` (sem presença observada). Só uma conexão local informa
 `sourceDiscovery` como 1 ou nulo. Quando a presença for remota, confirme a afinidade
 da requisição com a réplica do agente antes de diagnosticar falta de suporte.
 O detalhe não autoriza reenviar comandos com resultado incerto.
+
+Desde 2.5.0, o detalhe local pode informar `sqlReadOnly: 1` e
+`sqlDescribeQuery: 1` de forma independente. Ausência ou valor diferente de 1
+não confirma suporte. Veja [consultas protegidas](#consultas-protegidas).
 
 Para `GET /me/agents`, `GET /users/{userId}/agents` e `GET /agents`, envie
 `page` e `pageSize` para obter os dois valores e `total` junto de `agents` e
@@ -529,6 +533,7 @@ vale apenas para o bridge de comandos (`POST /api/v1/agents/commands`).
 | Recurso do bridge                                               | REST `POST /agents/commands`  | Socket `agents:command`        | Socket `relay:*`                                                                         |
 | --------------------------------------------------------------- | ----------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------- |
 | `sql.execute`                                                   | Sim                           | Sim                            | Sim                                                                                      |
+| `sql.describeQuery` e `sql.execute` com `read_only: true`         | Individual, réplica local      | Individual, réplica local       | Individual com capacidade negociada                                                      |
 | `sql.executeBatch`                                              | Sim                           | Sim                            | Sim, apenas request unico que pode chamar o metodo; nao batch JSON-RPC no envelope relay |
 | `sql.bulkInsert`                                                | Sim                           | Sim                            | Sim                                                                                      |
 | `sql.cancel`                                                    | Sim                           | Sim                            | Sim                                                                                      |
@@ -805,15 +810,98 @@ seus gatilhos e a elegibilidade para I/O (`io_eligible`). A execução ainda
 depende das permissões e da aprovação no agente. Consulte a
 [especificação de I/O](../plug_agente/remote_action_io_specification.md).
 
+### Consultas protegidas
+
+REST 2.5.0, `agents:command` e relay permitem dois pedidos opcionais. O agente
+precisa habilitar cada função e anunciar a extensão v1 no registro autenticado.
+Ambas começam desligadas. As variáveis do agente inicializam preferências
+ainda não definidas. Reconecte o agente após configurar o recurso para renovar
+a negociação. O hub confere a sessão pronta novamente antes do envio.
+Use a réplica da conexão do agente. Uma réplica antiga pode desconhecer a
+proteção, por isso o hub recusa encaminhar esses pedidos por Redis.
+
+| Pedido | Extensão | Suporte inicial do agente |
+| --- | --- | --- |
+| `sql.describeQuery` | `sqlDescribeQuery: 1` | SQL Server, com `ENABLE_SQL_DESCRIBE_QUERY`. Descreve a projeção sem executar a consulta enviada. |
+| `sql.execute` com `params.options.read_only: true` | `sqlReadOnly: 1` | PostgreSQL, com `ENABLE_SQL_READ_ONLY`. Transação de leitura verificada na mesma conexão, com rollback. |
+
+O agente v1 aceita um subconjunto de `SELECT` simples com `FROM` e uma única
+tabela ou view. Recusa JOIN, funções, comentários, aspas, CTE, locks e
+múltiplas instruções. Use credenciais do banco
+com privilégios mínimos e autorize apenas recursos confiáveis. O hub não
+interpreta a SQL. Negociação não concede acesso nem certifica o driver.
+Os testes de contrato com respostas simuladas não homologam um banco.
+
+Envie um comando individual, com `id` explícito não nulo, `database` e
+`client_token` sem aliases. Não inclua `idempotency_key`. As mesmas verificações
+de fonte e estrutura se aplicam quando houver `expectedSource` e
+`expectedStructure`. A estrutura exige a fonte. Os limites do hub são 1 MiB
+de SQL e 2 MiB de parâmetros nomeados em UTF-8, sujeitos ao limite HTTP total.
+Os exemplos mostram apenas o objeto `command`, com valores fictícios.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "estrutura-1",
+  "method": "sql.describeQuery",
+  "params": {
+    "contractVersion": 1,
+    "database": "exemplo",
+    "client_token": "<token>",
+    "sql": "SELECT id, saldo FROM dbo.contas"
+  }
+}
+```
+
+O agente SQL Server usa `sys.dm_exec_describe_first_result_set` com o texto
+vinculado como valor. Esta versão recusa parâmetros de negócio na descrição,
+mesmo que o contrato de transporte reserve `params`. Não há `options`, linhas
+ou stream. O objeto `result` contém `contractVersion: 1` e `column_metadata`
+com 1 a 1024 colunas em ordem. Cada coluna tem `name` e `ordinal` iniciado em 1.
+O tipo ODBC, quando enviado na descrição, exige o par `odbc_type` e
+`type_system` (`odbc` ou `odbc_fast`). O agente pode incluir `native_type`,
+`nullable`, `size`, `precision` e `scale`. No SQL Server, `size` corresponde
+ao comprimento máximo em bytes. Comprimento ilimitado e nulabilidade incerta
+são omitidos. Ausência não equivale a zero ou falso. No `sql.execute` legado,
+continue aceitando colunas com apenas `name` e preserve campos adicionais.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "leitura-1",
+  "method": "sql.execute",
+  "params": {
+    "database": "exemplo",
+    "client_token": "<token>",
+    "sql": "SELECT id FROM public.contas ORDER BY id",
+    "options": { "read_only": true, "max_rows": 100 }
+  }
+}
+```
+
+Na leitura protegida, o agente devolve um resultado materializado com
+`truncated` booleano e `row_count` igual ao tamanho de `rows`. Não habilite
+`multi_result` ou `prefer_db_streaming`. Para a execução convencional, omita
+`read_only`. O valor `false` é inválido.
+
+Se faltar capacidade, o hub responde `CAPABILITY_UNAVAILABLE` antes do despacho
+(HTTP 409 no REST). Verifique também o erro JSON-RPC dentro de uma resposta
+HTTP 200. O relay não reutiliza respostas em cache para esses pedidos.
+Não reenvie por falta de ACK, não repita sem a proteção e não substitua
+a descrição pela execução de uma consulta.
+
 ### `sql.execute`
 
 Executa um comando SQL no agente.
+
+Para exigir somente leitura, siga o [contrato de consultas protegidas](#consultas-protegidas).
 
 #### `command.params`
 
 | Campo          | Tipo   | Obrigatorio | Descricao                                                 |
 | -------------- | ------ | ----------- | --------------------------------------------------------- |
 | `sql`          | string | sim         | Comando SQL (SELECT, INSERT, UPDATE, DELETE, MERGE, WITH) |
+| `database`     | string | condicional | Obrigatório com `options.read_only: true`                 |
 | `params`       | object | nao         | Parametros nomeados para o SQL (ex: `{ "id": 1 }`)        |
 | `client_token` | string | condicional | Token opaco ou JWT para autorizacao no agente             |
 | `clientToken`  | string | condicional | Alias de `client_token`                                   |
@@ -849,6 +937,7 @@ O limite HTTP total continua a ser `REQUEST_BODY_LIMIT`; estes tetos evitam carg
 | `preserve_sql`        | boolean | nao         | exclusivo com paginacao            | Alias legado para `execution_mode: "preserve"`. Nao pode ser combinado com `page`, `page_size` ou `cursor`                                                                                                                                                                                                                                           |
 | `multi_result`        | boolean | nao         | exclusivo com paginacao e `params` | Habilita retorno de multiplos result sets                                                                                                                                                                                                                                                                                                            |
 | `prefer_db_streaming` | boolean | nao         | preferencia apenas                 | Preferencia para streaming direto do banco em `SELECT` elegivel; o hub valida e repassa, e a decisao final fica no runtime do agente. Sem este flag, um `SELECT` sem paginacao, cursor nem `multi_result` ainda pode ser promovido a chunks quando as linhas materializadas passam do menor entre 512 KiB e um quarto de `max_decoded_payload_bytes` |
+| `read_only` | boolean | não | somente `true`, pedido individual | Exige `sqlReadOnly: 1` e resultado materializado. Ver [consultas protegidas](#consultas-protegidas). |
 
 Regras de combinacao:
 

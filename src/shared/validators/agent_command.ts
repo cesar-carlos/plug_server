@@ -137,6 +137,7 @@ const refineSqlTextAndNamedParams = (
 
 export const sqlExecuteOptionsSchema = z
   .object({
+    read_only: z.literal(true).optional(),
     timeout_ms: z.number().int().positive().max(AGENT_TIMEOUT_MS_LIMIT).optional(),
     max_rows: z.number().int().positive().max(AGENT_MAX_ROWS_LIMIT).optional(),
     page: z.number().int().positive().optional(),
@@ -197,6 +198,29 @@ export const sqlExecuteOptionsSchema = z
     }
   });
 
+export const sqlDescribeQueryParamsSchema = sourceDiscoveryParamsSchema
+  .extend({
+    sql: z.string().regex(/\S/),
+    params: z.record(z.string(), z.unknown()).optional(),
+    expectedSource: expectedSourceSchema.optional(),
+    expectedStructure: expectedStructureSchema.optional(),
+  })
+  .superRefine((value, ctx) => {
+    refineSqlTextAndNamedParams(value.sql, value.params, ctx, []);
+    if (!value.client_token.trim() || !value.database.trim()) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Query description requires a database and client_token",
+      });
+    }
+    if (value.expectedStructure && !value.expectedSource)
+      ctx.addIssue({
+        code: "custom",
+        path: ["expectedStructure"],
+        message: "Structure verification requires expectedSource.",
+      });
+  });
+
 const sqlExecuteParamsSchema = z
   .object({
     sql: nonEmptyStringSchema,
@@ -210,6 +234,30 @@ const sqlExecuteParamsSchema = z
   .merge(tokenCarrierSchema)
   .superRefine((value, ctx) => {
     refineSqlTextAndNamedParams(value.sql, value.params, ctx, []);
+    if (value.options?.read_only) {
+      if (
+        !value.sql ||
+        !value.client_token ||
+        value.client_token.length > 8192 ||
+        !sourceDiscoveryParamsSchema.shape.database.safeParse(value.database).success ||
+        value.idempotency_key !== undefined ||
+        value.auth !== undefined ||
+        value.clientToken !== undefined
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Read-only execution requires SQL, database, client_token and no aliases or idempotency key",
+        });
+      }
+      if (value.options.multi_result || value.options.prefer_db_streaming) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["options"],
+          message: "Read-only v1 requires a single materialized result",
+        });
+      }
+    }
     if (value.expectedStructure && !value.expectedSource)
       ctx.addIssue({
         code: "custom",
@@ -581,6 +629,11 @@ const operationEnvelope = z
   })
   .merge(rpcEnvelopeExtensionsSchema)
   .passthrough();
+const describeQueryCommandSchema = operationEnvelope.extend({
+  method: z.literal("sql.describeQuery"),
+  id: z.union([z.string().regex(/\S/), z.number().finite()]),
+  params: sqlDescribeQueryParamsSchema,
+});
 const sourceSchemaCommandSchema = operationEnvelope.extend({
   method: z.literal("sql.describeSchema"),
   params: sourceSchemaParamsSchema,
@@ -644,6 +697,7 @@ export const supportedAgentRpcMethods = [
   "agent.action.findExecution",
   "client_token.getPolicy",
   "rpc.discover",
+  "sql.describeQuery",
   "sql.describeSchema",
   "sql.describeSource",
   "sql.bulkInsert",
@@ -669,6 +723,7 @@ const rpcCommand = z.discriminatedUnion("method", [
   actionCatalogCommandSchema,
   actionIoFindExecutionCommandSchema,
   clientTokenGetPolicyCommandSchema,
+  describeQueryCommandSchema,
   sourceSchemaCommandSchema,
   sourceDiscoveryCommandSchema,
   sqlOperationExecuteCommandSchema,
@@ -681,13 +736,21 @@ const rpcCommand = z.discriminatedUnion("method", [
   rpcDiscoverCommandSchema,
 ]);
 
+export const isGuardedQuery = (item: z.infer<typeof rpcCommand>): boolean =>
+  item.method === "sql.describeQuery" ||
+  (item.method === "sql.execute" && item.params.options?.read_only === true);
+
 export const requiresSingleResponse = (item: z.infer<typeof rpcCommand>): boolean =>
+  isGuardedQuery(item) ||
   ((item.method === "sql.bulkInsert" || item.method === "sql.executeBatch") &&
     "protectedOperation" in item.params) ||
   ((item.method === "agent.action.run" || item.method === "agent.action.validateRun") &&
     item.params.expected_definition_hash !== undefined);
 
 export const bridgeSingleCommandSchema = rpcCommand.superRefine((item, ctx) => {
+  if (item.method.startsWith("sql.") && ("read_only" in item || "readOnly" in item)) {
+    ctx.addIssue({ code: "custom", path: ["read_only"], message: "Use params.options.read_only" });
+  }
   if (
     (item.method === "agent.action.run" || item.method === "agent.action.validateRun") &&
     item.params.expected_definition_hash !== undefined &&
@@ -794,6 +857,8 @@ export type PayloadFrameCompression = z.infer<typeof payloadFrameCompressionSche
 
 export const agentCommandBodySchema = z
   .object({
+    read_only: z.never().optional(),
+    readOnly: z.never().optional(),
     agentId: nonEmptyStringSchema,
     command: bridgeCommandSchema,
     /** Bridge wait (HTTP/Socket): aligned with `computeBridgeWaitTimeoutMs` ceiling (`AGENT_TIMEOUT_MS_LIMIT` + 60s headroom). */

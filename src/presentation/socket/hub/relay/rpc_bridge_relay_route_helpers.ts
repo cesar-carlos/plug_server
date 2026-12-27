@@ -68,6 +68,7 @@ export const persistRelayIdempotentResponseFrame = (
 ): ReadonlySet<string> | undefined => {
   if (
     route.protectedBatch ||
+    route.guardedQuery ||
     !route.clientRequestId ||
     !mayCacheActionResponse(route.jsonRpcMethod)
   ) {

@@ -53,6 +53,33 @@ const buildDeps = (
   ...overrides,
 });
 
+it("keeps guarded SQL away from Redis peers that may predate enforcement", async () => {
+  const deps = buildDeps();
+  const dispatch = createDispatchOrForwardRpcCommand(deps);
+  const params = { sql: "SELECT id FROM fixture", database: "fixture", client_token: "fixture" };
+  for (const command of [
+    {
+      jsonrpc: "2.0",
+      method: "sql.execute",
+      id: 1,
+      params: { ...params, options: { read_only: true } },
+    },
+    {
+      jsonrpc: "2.0",
+      method: "sql.describeQuery",
+      id: 2,
+      params: { ...params, contractVersion: 1 },
+    },
+  ] as const) {
+    await expect(dispatch({ agentId: "agent", command })).rejects.toMatchObject({
+      code: "CAPABILITY_UNAVAILABLE",
+      details: { origin: "hub", retryable: false },
+    });
+  }
+  expect(deps.publishCommand).not.toHaveBeenCalled();
+  expect(deps.localDispatch).not.toHaveBeenCalled();
+});
+
 describe("installBridgeCommandSubscriber", () => {
   it("preserves only public dispatch uncertainty across the owner reply", async () => {
     const subscribe = vi.fn<(handler: (message: string) => void) => void>();

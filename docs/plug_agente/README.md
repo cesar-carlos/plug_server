@@ -19,6 +19,8 @@ homologação atual nem autorizam publicação.
 | Ownership, aprovação e revogação de Client | [Regras de acesso](../api/client_agent_business_rules.md) |
 | Namespaces, registro e migração | [Migração de namespaces](migracao_plug_agente_namespaces.md) |
 
+Para `sql.describeQuery`, `read_only` e `column_metadata`, confira [consultas protegidas e suporte por banco](../api/api_rest_bridge.md#consultas-protegidas).
+
 ## Inspeção estrutural persona-v2
 
 Para `sql.describeSchema`, confira a [negociação de capacidades](../api/api_rest_bridge.md#structural-capability-discovery).

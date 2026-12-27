@@ -127,6 +127,18 @@ export const agentCatalogSchemas = {
         description:
           "Local detail only. Discovery v1 negotiated, or null when unsupported. Omitted for remote and offline observations.",
       },
+      sqlReadOnly: {
+        type: "integer",
+        enum: [1],
+        nullable: true,
+        description: "Local opt-in read-only execution support. Dispatch rechecks the agent.",
+      },
+      sqlDescribeQuery: {
+        type: "integer",
+        enum: [1],
+        nullable: true,
+        description: "Local query description support without executing the supplied SQL.",
+      },
       sourceSchema: {
         type: "integer",
         enum: [1],

@@ -293,6 +293,12 @@ e os [métodos aceitos pelo validador](../../src/shared/validators/agent_command
 O relay verifica as capacidades da sessão autenticada e pronta antes de
 encaminhar pedidos de inspeção e [operações SQL](../api/api_rest_bridge.md#persona-v2-sql-operation-contract-in-progress).
 
+Para [consultas protegidas](../api/api_rest_bridge.md#consultas-protegidas),
+envie `sql.describeQuery` ou `sql.execute` com `params.options.read_only: true`
+individualmente. Exija a extensão correspondente e use um novo ID por pedido.
+O relay não consulta nem grava sua resposta no cache da conversa e não reenvia
+por ausência de ACK. Uma descrição com linhas ou abertura de stream é inválida.
+
 As ações básicas continuam disponíveis. A habilitação explícita em homologação
 e a negociação de `agentActions.io` v1 permitem `sendInput`, `closeInput`,
 `getInputStatus`, `readIo` e `findExecution`, além de I/O opcional em `run` e

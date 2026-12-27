@@ -32,6 +32,15 @@ export class RestAgentBridgeService {
     return limits ? { version: 1 as const, ...limits } : null;
   }
 
+  queryCapabilities(agentId: string): { sqlReadOnly?: 1; sqlDescribeQuery?: 1 } {
+    const caps = this.connectedAgentsRegistry.findById(agentId)?.capabilities;
+    const extensions = isRecord(caps?.extensions) ? caps.extensions : {};
+    return {
+      ...(extensions.sqlReadOnly === 1 && { sqlReadOnly: 1 }),
+      ...(extensions.sqlDescribeQuery === 1 && { sqlDescribeQuery: 1 }),
+    };
+  }
+
   sourceDiscoveryCapability(agentId: string): 1 | null {
     return this.sourceCapability(agentId, "sourceDiscovery");
   }
