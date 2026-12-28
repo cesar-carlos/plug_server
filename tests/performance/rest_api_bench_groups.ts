@@ -6,7 +6,8 @@ export const restBenchProfiles = {
   catalog_many: { warmup: 256, iterations: 1024 },
   registry_page: { warmup: 256, iterations: 1024 },
   refresh_mixed: { warmup: 128, iterations: 256 },
-  etag_poll: { warmup: 128, iterations: 256 },
+  // The conditional 304 response has the most variable tail in this group.
+  etag_poll: { warmup: 128, iterations: 1024 },
   managed_clients: { warmup: 128, iterations: 768 },
   // Keep the capacity transition in the first measured block after the 9,900-entry seed.
   idempotency_capacity: { warmup: 16, iterations: 256 },

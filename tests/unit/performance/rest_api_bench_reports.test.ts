@@ -203,7 +203,7 @@ describe("REST benchmark comparison", () => {
     ["catalog_many", 1024],
     ["registry_page", 1024],
     ["refresh_mixed", 256],
-    ["etag_poll", 256],
+    ["etag_poll", 1024],
     ["managed_clients", 768],
     ["idempotency_capacity", 256],
   ] as const)(

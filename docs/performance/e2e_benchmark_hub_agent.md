@@ -126,7 +126,7 @@ com a referência do próprio grupo. As máquinas podem ter velocidades diferent
 Sem `REST_BENCH_GROUP`, a execução local continua usando todos os cenários
 ou a seleção explícita em `REST_BENCH_SCENARIOS`.
 
-### Amostragem do catálogo na versão 16
+### Amostragem do catálogo REST
 
 Na [comparação de 9c06ec3 com 13ed7df](https://github.com/cesar-carlos/plug_server/actions/runs/52289949504),
 o p95 excedeu o limite em `managed_clients` na primeira execução e em
@@ -139,10 +139,20 @@ Ao agrupar três blocos consecutivos de 256 pedidos dentro de cada rodada,
 esse coeficiente caiu de 12,8–14,4% para 7,4–10,1% nas quatro comparações.
 Esse diagnóstico preserva as reprovações originais.
 
-O [perfil atual](../../tests/performance/rest_api_bench_groups.ts) fixa 768
+O [perfil do benchmark](../../tests/performance/rest_api_bench_groups.ts) fixa 768
 pedidos por repetição nesses dois cenários. São 27.648 amostras por cenário
 e revisão, em quatro rodadas de nove repetições. O p95 usa a 39ª maior
-latência de cada bloco. Aquecimento, medianas, prazos e limites permanecem
+latência de cada bloco.
+
+Na [execução da versão 16](https://github.com/cesar-carlos/plug_server/actions/runs/52292923965)
+os dois cenários passaram. A consulta condicional `etag_poll` (HTTP 304)
+excedeu o limite, com variação de +8,26% no p95 e −0,60% na vazão.
+O coeficiente de variação do p95 foi de 20,6% nos blocos de 256 pedidos
+e 10,5% ao reagrupar em blocos de 1.024 em ordem por revisão, incluindo
+fronteiras entre rodadas. A versão 17 mede 1.024 pedidos por repetição
+nessa rota, como em `catalog_many`, totalizando 36.864 por revisão.
+
+Aquecimento, medianas, prazos e limites permanecem
 iguais. O benchmark leva mais tempo e continua sujeito à variação do executor.
 Em ajustes exclusivos da medição, use o trailer `Rest-Bench-Base` com o SHA
 completo anterior à mudança de runtime para repetir a comparação original
