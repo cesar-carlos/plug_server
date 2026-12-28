@@ -17,6 +17,7 @@ import { authRouter } from "./auth.routes";
 import { agentCatalogRouter } from "./agent_catalog.routes";
 import { adminActivityRouter } from "./admin_activity.routes";
 import { adminDirectoryRouter } from "./admin_directory.routes";
+import { datasetAdminRouter, datasetsRouter } from "./datasets.routes";
 import { adminUsersRouter } from "./admin_users.routes";
 import { userAgentsRouter } from "./user_agents.routes";
 import { clientAuthRouter } from "./client_auth.routes";
@@ -28,6 +29,8 @@ export const httpRouter = Router();
 if (env.managementOrigins.size > 0) httpRouter.use(createManagementRouter());
 
 httpRouter.use("/admin/activity", adminActivityRouter);
+httpRouter.use("/admin/datasets", datasetAdminRouter);
+httpRouter.use("/datasets", datasetsRouter);
 httpRouter.use("/admin", adminDirectoryRouter);
 httpRouter.use("/client/me/pwa", pwaRouter);
 

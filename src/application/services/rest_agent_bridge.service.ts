@@ -32,11 +32,18 @@ export class RestAgentBridgeService {
     return limits ? { version: 1 as const, ...limits } : null;
   }
 
-  queryCapabilities(agentId: string): { sqlReadOnly?: 1; sqlDescribeQuery?: 1 } {
+  queryCapabilities(agentId: string): {
+    sqlReadOnly?: 1;
+    sqlDescribeQuery?: 1;
+    sqlGuardedPagination?: 1;
+    sqlDescribeQueryParams?: 1;
+  } {
     const caps = this.connectedAgentsRegistry.findById(agentId)?.capabilities;
     const extensions = isRecord(caps?.extensions) ? caps.extensions : {};
     return {
       ...(extensions.sqlReadOnly === 1 && { sqlReadOnly: 1 }),
+      ...(extensions.sqlGuardedPagination === 1 && { sqlGuardedPagination: 1 }),
+      ...(extensions.sqlDescribeQueryParams === 1 && { sqlDescribeQueryParams: 1 }),
       ...(extensions.sqlDescribeQuery === 1 && { sqlDescribeQuery: 1 }),
     };
   }

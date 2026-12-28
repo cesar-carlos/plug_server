@@ -107,13 +107,15 @@ describe("RestAgentBridgeService", () => {
     for (const version of [1, 2, null]) {
       agents[0]!.capabilities.extensions = {
         sqlReadOnly: version,
+        sqlGuardedPagination: version,
+        sqlDescribeQueryParams: version,
         sqlDescribeQuery: "1",
         sourceSchema: version,
         sourceConstraints: version,
         sourceDiscovery: version,
       };
       expect(service.queryCapabilities("agent-1")).toStrictEqual(
-        version === 1 ? { sqlReadOnly: 1 } : {},
+        version === 1 ? { sqlReadOnly: 1, sqlGuardedPagination: 1, sqlDescribeQueryParams: 1 } : {},
       );
       expect(service.sourceDiscoveryCapability("agent-1")).toBe(version === 1 ? 1 : null);
       expect(service.sourceSchemaCapability("agent-1")).toBe(version === 1 ? 1 : null);

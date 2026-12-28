@@ -1,4 +1,5 @@
 import { bridgeSchemas } from "./swagger/bridge_schemas";
+import { datasetPaths } from "./swagger/dataset_paths";
 import { actionIoBridgeSchemas } from "./swagger/action_io_schemas";
 import { agentCatalogSchemas } from "./swagger/agent_catalog_schemas";
 import { sqlOperationBridgeSchemas } from "./swagger/sql_operation_schemas";
@@ -43,6 +44,7 @@ const routeDocGlobs = [routeDocGlob.split(path.sep).join("/")];
  * boot/RSS are not penalized when docs are off.
  */
 const swaggerDefinition = {
+  paths: datasetPaths,
   openapi: "3.0.0",
   "x-rest-contract-version": REST_CONTRACT_VERSION,
   ...(env.buildRevision ? { "x-build-revision": env.buildRevision } : {}),
@@ -58,6 +60,7 @@ const swaggerDefinition = {
     },
   ],
   tags: [
+    { name: "Datasets", description: "Opt-in, read-only integration catalog" },
     { name: "Health", description: "Liveness, readiness and Prometheus metrics" },
     { name: "Auth", description: "User authentication and registration approval" },
     { name: "Client Auth", description: "Colmeia client authentication and registration" },
@@ -74,6 +77,12 @@ const swaggerDefinition = {
   ],
   components: {
     securitySchemes: {
+      datasetKey: {
+        type: "apiKey",
+        in: "header",
+        name: "Authorization",
+        description: "Dataset <opaque credential>. Dedicated to one Client and channel.",
+      },
       bearerAuth: {
         type: "http",
         scheme: "bearer",

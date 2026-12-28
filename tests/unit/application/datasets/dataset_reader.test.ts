@@ -1,0 +1,98 @@
+import { it, expect, vi } from "vitest";
+import {
+  DatasetReader,
+  type DatasetBridge,
+} from "../../../../src/application/datasets/dataset_reader";
+import { DatasetCursors } from "../../../../src/application/datasets/dataset_cursors";
+import type { ReadGrant } from "../../../../src/domain/ports/dataset.port";
+import { AgentResponseInterruptedError } from "../../../../src/shared/errors/agent_disconnected_before_dispatch.error";
+import { parseDatasetTokens } from "../../../../src/shared/config/dataset_tokens";
+const grant: ReadGrant = {
+  datasetId: "vendas",
+  template: "vendas-v1",
+  agentId: "a",
+  clientId: "c",
+  ownerId: "o",
+  agentName: "fixture",
+  generation: "1",
+  company: 1,
+  branch: 3,
+  published: true,
+  channel: "mcp",
+  identityHash: "a".repeat(64),
+  database: "fixture",
+  dialect: "sybase",
+};
+const request = {
+  agentId: "a",
+  parameters: { CodEmpresa: 1, DataInicial: "2026-01-01", DataFinal: "2026-01-02" },
+  pagination: { pageSize: 1 },
+};
+const session = { hash: "hash", grants: [grant] };
+it("does not replay an interrupted read or expose details", async () => {
+  const dispatch = vi
+    .fn<DatasetBridge["dispatch"]>()
+    .mockRejectedValue(new AgentResponseInterruptedError());
+  const reader = new DatasetReader(
+    { resolve: async () => [grant] },
+    { dispatch, token: () => "fixture", check: vi.fn() },
+  );
+  await expect(
+    reader.execute(session, "vendas", request, new AbortController().signal, "ref"),
+  ).rejects.toMatchObject({
+    statusCode: 503,
+    details: { commandDispatched: true, retryable: false, outcomeUnknown: true },
+  });
+  expect(dispatch).toHaveBeenCalledTimes(1);
+});
+it("discards a valid page if access is revoked in flight", async () => {
+  const resolve = vi
+    .fn<() => Promise<ReadGrant[]>>()
+    .mockResolvedValueOnce([grant])
+    .mockResolvedValue([]);
+  const reader = new DatasetReader(
+    { resolve },
+    {
+      token: () => "fixture",
+      check: vi.fn(),
+      dispatch: async ({ command, authorizeDataset }) => {
+        await authorizeDataset();
+        return {
+          requestId: "ref",
+          response: {
+            jsonrpc: "2.0",
+            id: command.id,
+            result: {
+              rows: [],
+              row_count: 0,
+              truncated: false,
+              pagination: {
+                page: 1,
+                page_size: 1,
+                returned_rows: 0,
+                has_next_page: false,
+                has_previous_page: false,
+              },
+            },
+          },
+        };
+      },
+    },
+  );
+  await expect(
+    reader.execute(session, "vendas", request, new AbortController().signal, "ref"),
+  ).rejects.toMatchObject({ statusCode: 403 });
+  expect(resolve).toHaveBeenCalledTimes(2);
+});
+it("expires without accepting a replay and rejects invalid token configuration without leakage", () => {
+  const store = new DatasetCursors();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+  try {
+    const cursor = store.advance(store.take("a"), "next", 1, "v1");
+    clock.mockReturnValue(300000);
+    expect(() => store.take("a", cursor)).toThrow(expect.objectContaining({ statusCode: 410 }));
+  } finally {
+    clock.mockRestore();
+  }
+  expect(() => parseDatasetTokens("private-value")).toThrow(/^Invalid DATASET_READ_TOKENS_JSON$/);
+});

@@ -31,11 +31,19 @@ it("management projection lists every OpenAPI operation and does not replace the
   const projected = contract.api.operations.map((row) => `${row.method} ${row.path}`);
   expect(contract.doesNotReplaceExecutionContract).toBe(true);
   expect(contract.reviewedCommit).toBeNull();
-  expect(contract.api.operationCount).toBe(84);
-  expect(contract.api.pathCount).toBe(76);
+  expect(contract.api.operationCount).toBe(92);
+  expect(contract.api.pathCount).toBe(83);
   expect(projected).toEqual(
     expect.arrayContaining([
       "GET /admin/directory",
+      "POST /admin/datasets/credentials",
+      "GET /admin/datasets/{id}",
+      "POST /admin/datasets/{id}",
+      "GET /datasets/agents",
+      "GET /datasets",
+      "GET /datasets/{id}",
+      "GET /datasets/{id}/schema",
+      "POST /datasets/{id}/execute",
       "POST /admin/registrations/{userId}/decision",
       "POST /admin/agents/{agentId}/transfer",
       "POST /admin/agents/{agentId}/reactivate",
@@ -60,7 +68,7 @@ it("management projection lists every OpenAPI operation and does not replace the
     contractVersion: string;
     paths: Record<string, unknown>;
   };
-  expect(execution.contractVersion).toBe("2.5.0");
+  expect(execution.contractVersion).toBe("2.6.0");
   expect(spec).toHaveProperty("x-rest-contract-version", execution.contractVersion);
   expect(Object.keys(execution.paths).length).toBe(11);
 });

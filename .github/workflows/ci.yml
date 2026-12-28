@@ -224,6 +224,20 @@ jobs:
           npx vitest run --maxWorkers=1 tests/integration/admin_directory.integration.test.ts tests/integration/admin_activity.integration.test.ts --outputFile=tmp/stage-admin.json
           node scripts/check-test-skips.mjs tmp/stage-admin.json --require-all admin
 
+      - name: Read-only datasets through HTTP and Socket.IO
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/datasets_test
+          PGPASSWORD: ci
+          CONTAINER_PERSISTENCE_MODE: prisma
+          CONTAINER_EMAIL_SENDER_MODE: noop
+          SOCKET_IO_REDIS_ADAPTER_URL: ""
+          REST_SOCKET_EVENT_IDEMPOTENCY_REDIS_URL: ""
+          SOCKET_RATE_LIMIT_REDIS_URL: ""
+        run: |
+          createdb -h 127.0.0.1 -U ci datasets_test
+          npm run db:migrate:deploy
+          npx vitest run --config tests/config/vitest.datasets.config.mjs
+
       - name: PostgreSQL agent recovery and provisional cleanup
         env:
           HUB_EVIDENCE_STAGE: recovery

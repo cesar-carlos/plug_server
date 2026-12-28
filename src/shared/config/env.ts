@@ -1,4 +1,5 @@
 import { managementOrigins } from "./management_origins";
+import { parseDatasetTokens } from "./dataset_tokens";
 import { isAbsolute } from "node:path";
 import dotenv from "dotenv";
 import { z } from "zod";
@@ -428,6 +429,7 @@ const envSchema = z.object({
     .max(10_000_000)
     .default(10),
   DATABASE_URL: z.string().min(1),
+  DATASET_READ_TOKENS_JSON: z.string().default("[]"),
   /** Max attempts for transient Prisma transaction conflicts/deadlocks. `1` disables retry. */
   DATABASE_TRANSACTION_RETRY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(3),
   /** Initial backoff in ms for transaction retries. Later attempts use exponential backoff with small jitter. */
@@ -1997,6 +1999,7 @@ export const env = {
     parsedEnv.REST_CLIENT_PASSWORD_RECOVERY_RATE_LIMIT_WINDOW_MS,
   restClientPasswordRecoveryRateLimitMax: parsedEnv.REST_CLIENT_PASSWORD_RECOVERY_RATE_LIMIT_MAX,
   databaseUrl: parsedEnv.DATABASE_URL,
+  datasetTokens: parseDatasetTokens(parsedEnv.DATASET_READ_TOKENS_JSON),
   databaseTransactionRetryMaxAttempts: parsedEnv.DATABASE_TRANSACTION_RETRY_MAX_ATTEMPTS,
   databaseTransactionRetryBaseDelayMs: parsedEnv.DATABASE_TRANSACTION_RETRY_BASE_DELAY_MS,
   jwtAccessSecret: parsedEnv.JWT_ACCESS_SECRET,

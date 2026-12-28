@@ -446,7 +446,7 @@ Com `SWAGGER_ENABLED=true`, use `GET /docs/` para navegar pelas rotas.
 
 ### Contrato versionado do plug_mcp
 
-O [contrato REST 2.5.0](../../contracts/plug-mcp-rest-v2.json) informa a versão em
+O [contrato REST 2.6.0](../../contracts/plug-mcp-rest-v2.json) informa a versão em
 `x-rest-contract-version` no OpenAPI. `info.version` identifica o pacote da API.
 Para identificar um build, defina `BUILD_REVISION` com o SHA Git de 40 caracteres
 hexadecimais minúsculos. O campo público `x-build-revision` é omitido sem valor válido.
@@ -461,6 +461,13 @@ O detalhe não autoriza reenviar comandos com resultado incerto.
 Desde 2.5.0, o detalhe local pode informar `sqlReadOnly: 1` e
 `sqlDescribeQuery: 1` de forma independente. Ausência ou valor diferente de 1
 não confirma suporte. Veja [consultas protegidas](#consultas-protegidas).
+
+A versão 2.6.0 acrescenta `sqlGuardedPagination: 1` e `sqlDescribeQueryParams: 1`
+como sinais opcionais da sessão local. A bridge genérica preserva a paginação
+PostgreSQL anterior. [Datasets](../integrations/datasets.md) exige a paginação
+protegida e mantém credenciais separadas. O resultado de `client_token.getPolicy`
+preserva `insert` quando explícito e sua ausência nas políticas antigas. O hub
+não deduz permissões de escrita a partir de `update`.
 
 Para `GET /me/agents`, `GET /users/{userId}/agents` e `GET /agents`, envie
 `page` e `pageSize` para obter os dois valores e `total` junto de `agents` e

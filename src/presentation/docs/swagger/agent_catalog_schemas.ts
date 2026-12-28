@@ -133,6 +133,18 @@ export const agentCatalogSchemas = {
         nullable: true,
         description: "Local opt-in read-only execution support. Dispatch rechecks the agent.",
       },
+      sqlGuardedPagination: {
+        type: "integer",
+        enum: [1],
+        nullable: true,
+        description: "Local read-only pagination capability. Requires sqlReadOnly v1 as well.",
+      },
+      sqlDescribeQueryParams: {
+        type: "integer",
+        enum: [1],
+        nullable: true,
+        description: "Local parameterized description capability. Requires sqlDescribeQuery v1.",
+      },
       sqlDescribeQuery: {
         type: "integer",
         enum: [1],

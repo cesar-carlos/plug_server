@@ -103,6 +103,7 @@ model Client {
   createdAt   DateTime                 @default(now()) @map("created_at")
   updatedAt   DateTime                 @updatedAt @map("updated_at")
   personaDelegations ClientPersonaDelegation[]
+  datasetCredentials DatasetCredential[]
   refreshTokens ClientRefreshToken[]
   agentAccesses ClientAgentAccess[]
   agentAccessRequests ClientAgentAccessRequest[]
@@ -236,6 +237,7 @@ model Agent {
   profileRevisions     AgentProfileRevision[]
   profileWriteIdempotencies AgentProfileWriteIdempotency[]
   autoUpdateDiagnostics AgentAutoUpdateDiagnostics[]
+  datasets Dataset[]
 
   @@index([lastLoginUserId])
   @@index([status])
@@ -309,6 +311,7 @@ model AgentProfileWriteIdempotency {
 }
 
 model ClientAgentAccess {
+  datasetGrants DatasetGrant[]
   clientId    String   @map("client_id")
   agentId     String   @map("agent_id")
   client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
@@ -324,6 +327,70 @@ model ClientAgentAccess {
   @@id([clientId, agentId])
   @@index([agentId])
   @@map("client_agent_accesses")
+}
+
+model Dataset {
+  agentId      String               @map("agent_id") @db.VarChar(36)
+  id           String               @db.VarChar(48)
+  agent        Agent                @relation(fields: [agentId], references: [agentId], onDelete: Restrict)
+  ownerId      String               @map("owner_id")
+  template     String
+  database     String
+  identityHash String               @map("identity_hash") @db.Char(64)
+  dialect      String
+  enabled      Boolean              @default(false)
+  revision     Int                  @default(1)
+  generation   Int                  @default(1)
+  publications DatasetPublication[]
+  grants       DatasetGrant[]
+
+  @@id([agentId, id])
+  @@map("datasets")
+}
+
+model DatasetPublication {
+  agentId    String  @map("agent_id") @db.VarChar(36)
+  datasetId  String  @map("dataset_id") @db.VarChar(48)
+  dataset    Dataset @relation(fields: [agentId, datasetId], references: [agentId, id], onDelete: Cascade)
+  channel    String
+  generation String  @default(uuid()) @db.Uuid
+
+  @@id([agentId, datasetId, channel])
+  @@map("dataset_publications")
+}
+
+model DatasetGrant {
+  clientId     String            @map("client_id")
+  agentId      String            @map("agent_id") @db.VarChar(36)
+  datasetId    String            @map("dataset_id") @db.VarChar(48)
+  credentialId String            @map("credential_id") @db.Uuid
+  credential   DatasetCredential @relation(fields: [credentialId, clientId], references: [id, clientId], onDelete: Cascade)
+  generation   String            @default(uuid()) @db.Uuid
+  access       ClientAgentAccess @relation(fields: [clientId, agentId], references: [clientId, agentId], onDelete: Cascade)
+  dataset      Dataset           @relation(fields: [agentId, datasetId], references: [agentId, id], onDelete: Cascade)
+  company      Int
+  branch       Int
+
+  @@id([credentialId, agentId, datasetId])
+  @@index([clientId, agentId])
+  @@index([agentId, datasetId])
+  @@map("dataset_grants")
+}
+
+model DatasetCredential {
+  id                   String         @id @default(uuid()) @db.Uuid
+  clientId             String         @map("client_id")
+  client               Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  channel              String
+  grants               DatasetGrant[]
+  authorityVersion     Int            @map("authority_version")
+  credentialsUpdatedAt DateTime       @map("credentials_updated_at")
+  expiresAt            DateTime       @map("expires_at")
+  keyHash              String         @unique @map("key_hash") @db.Char(64)
+
+  @@unique([id, clientId])
+  @@index([clientId])
+  @@map("dataset_credentials")
 }
 
 model ClientAgentAccessRequest {

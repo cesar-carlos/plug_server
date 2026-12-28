@@ -14,6 +14,8 @@ escolha o guia abaixo. Consulte decisões e estudos só para recuperar o histór
 
 ## Integrações
 
+- [Datasets de leitura para Power BI, Excel, API externa e servidores MCP](integrations/datasets.md).
+
 - [Ações remotas por REST](api/api_rest_bridge.md#fluxo-rest-completo-de-io-fiel) — autenticação, entrada, saída, erros e retomada.
 - [Contrato de I/O](plug_agente/remote_action_io_specification.md) e [exemplos JSON-RPC](plug_agente/remote_action_io_examples.md).
 - [Operações SQL persona-v2](api/api_rest_bridge.md#persona-v2-sql-operation-contract-in-progress) — negociação, resultados incertos e reconciliação.

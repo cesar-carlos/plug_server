@@ -42,6 +42,8 @@ verificação realizada e a pendência. Mantenha evidências datadas fora do ín
 
 ## REST e Socket.IO
 
+- **Datasets, Power BI, Excel, servidores MCP, API externa, sqlGuardedPagination** · [Arquitetura e autorização](integrations/datasets.md) · [rotas](../src/presentation/http/routes/datasets.routes.ts) · [leitura](../src/application/datasets/dataset_reader.ts) · [teste PostgreSQL e Socket](../tests/integration/datasets.postgres.ts)
+
 - **OpenAPI, Swagger, contrato de execução plug_mcp** · [Versionamento](api/api_rest_bridge.md#contrato-versionado-do-plug_mcp) · [rotas](../src/presentation/http/routes/index.ts) e [gerador](../scripts/generate-plug-mcp-contract.ts) · `contract:check` e `test:contract`
 - **POST /agents/commands, agents:command, clientRequestId, JSON-RPC, traceparent, tracestate** · [Entrada](api/api_rest_bridge.md#request-body) · [HTTP](../src/presentation/http/controllers/agents.controller.ts) e [Socket](../src/presentation/socket/consumers/agents_command.handler.ts) → [execução comum](../src/application/agent_commands/execute_agent_command.ts) · [contrato](../tests/contract/agent_bridge_parity.contract.test.ts)
 - **404, 499, 503, commandDispatched, outcomeUnknown, agent_offline, agent_command_failure** · [Códigos](api/api_rest_bridge.md#erros-http-proxy) · [Logs](observability/observability.md#falhas-em-comandos-rest-e-socket) · [Autorização e rota](../src/application/agent_commands/execute_authorized_agent_command.ts) · [Teste com duas réplicas](../tests/integration/rest_profile_multi_replica.integration.test.ts)

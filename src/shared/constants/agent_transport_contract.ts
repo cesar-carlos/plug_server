@@ -41,6 +41,8 @@ export const HUB_STREAMING_ROW_THRESHOLD = 500;
 
 export const HUB_TRANSPORT_EXTENSIONS = {
   sqlReadOnly: 1,
+  sqlGuardedPagination: 1,
+  sqlDescribeQueryParams: 1,
   sqlDescribeQuery: 1,
   sourceDiscovery: 1,
   sourceIdentity: 1,

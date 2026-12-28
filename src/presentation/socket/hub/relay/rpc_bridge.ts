@@ -27,6 +27,7 @@ import { wireRestAgentDispatchQueueMetrics } from "./rest_agent_dispatch_queue";
 import { scheduleRelayIdempotencyCleanupTimer } from "../registries/relay_idempotency_store";
 import { createRpcBridgeAgentInboundHandlers } from "./rpc_bridge_agent_inbound";
 import { createAgentHubBridgeDispatch } from "./agent_hub_bridge_wiring";
+import { createDispatchRpcCommandToAgent } from "./rpc_bridge_dispatch_command";
 import { createRpcBridgeRelayDispatch } from "./rpc_bridge_dispatch_relay";
 import {
   createPrepareAgentStreamPull,
@@ -265,6 +266,12 @@ export const prepareRelayStreamPull = relayRpcHandlers.prepareRelayStreamPull;
 export const requestRelayStreamPull = relayRpcHandlers.requestRelayStreamPull;
 
 export const dispatchRpcCommandToAgent = createAgentHubBridgeDispatch({
+  hasRegisteredAgentSocketBridge,
+  findAgentSocketById,
+});
+
+// Dataset authorization must remain local and cannot be serialized to another replica.
+export const dispatchLocalDataset = createDispatchRpcCommandToAgent({
   hasRegisteredAgentSocketBridge,
   findAgentSocketById,
 });

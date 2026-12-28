@@ -105,6 +105,7 @@ import {
 const defaultRequestTimeoutMs = BRIDGE_DEFAULT_WAIT_TIMEOUT_MS;
 
 export interface DispatchRpcCommandInput {
+  readonly authorizeDataset?: () => Promise<void>;
   readonly agentId: string;
   readonly command: BridgeCommand;
   readonly timeoutMs?: number | undefined;
@@ -674,6 +675,16 @@ export const createDispatchRpcCommandToAgent = (
           throw error instanceof Error ? error : serviceUnavailable("Failed to encode rpc:request");
         }
 
+        // A queued read may have lost its publication or access while waiting.
+        if (input.authorizeDataset && !pendingSettled) {
+          try {
+            await input.authorizeDataset();
+          } catch (error) {
+            clearPendingRegistration();
+            if (!pendingSettled) pendingRequest.reject(serviceUnavailable("Dataset access lost"));
+            throw error;
+          }
+        }
         // Both capacity acquisition and encoding can outlive the pending entry.
         if (pendingSettled) {
           await responsePromise;

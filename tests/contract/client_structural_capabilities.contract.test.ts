@@ -13,6 +13,8 @@ it("should advertise only optional negotiated structural capabilities in the act
     "sourceSchema",
     "sourceConstraints",
     "sqlReadOnly",
+    "sqlGuardedPagination",
+    "sqlDescribeQueryParams",
     "sqlDescribeQuery",
   ]) {
     expect(schema.properties[name]).toMatchObject({ type: "integer", enum: [1], nullable: true });
