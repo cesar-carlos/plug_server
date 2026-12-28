@@ -13,13 +13,13 @@ Para desempenho com base de dados, o **plug_server** ajusta filas e limites de e
 
 ## Onde está cada responsabilidade
 
-| Concern | `plug_server` | `plug_agente` |
-| ------- | ------------- | ------------- |
-| Pool de ligações à BD | *(fora de escopo)* | Toda a configuração e o controlo do pool ODBC |
-| Concorrência de `rpc:request` no socket | Encaminha eventos; não executa SQL | Handlers em voo, backpressure, execução |
+| Concern                                        | `plug_server`                                                                                      | `plug_agente`                                                            |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Pool de ligações à BD                          | _(fora de escopo)_                                                                                 | Toda a configuração e o controlo do pool ODBC                            |
+| Concorrência de `rpc:request` no socket        | Encaminha eventos; não executa SQL                                                                 | Handlers em voo, backpressure, execução                                  |
 | Paralelismo de pedidos HTTP ao mesmo `agentId` | `SOCKET_REST_AGENT_MAX_INFLIGHT`, `SOCKET_REST_AGENT_MAX_QUEUE`, `SOCKET_REST_AGENT_QUEUE_WAIT_MS` | O agente escala ou limita recursos internos conforme a sua implementação |
-| `multi_result` | Valida e reencaminha; respostas grandes = mais CPU/memória no hub (encode/decode `PayloadFrame`) | Execução multi-recordset, buffers, normalização |
-| Streaming / REST materializado | Pull interno + agregação (`SOCKET_REST_STREAM_PULL_WINDOW_SIZE`) | `rpc:chunk` / `rpc:complete`, backpressure |
+| `multi_result`                                 | Valida e reencaminha; respostas grandes = mais CPU/memória no hub (encode/decode `PayloadFrame`)   | Execução multi-recordset, buffers, normalização                          |
+| Streaming / REST materializado                 | Pull interno + agregação (`SOCKET_REST_STREAM_PULL_WINDOW_SIZE`)                                   | `rpc:chunk` / `rpc:complete`, backpressure                               |
 
 ---
 
@@ -43,10 +43,10 @@ Use um banco isolado, defina `E2E_TESTS_ENABLED=true` e execute
 `npm run test:e2e`. Sem essa opção, o comando pode encerrar com código zero
 sem executar a suíte.
 
-| Cenário | O que é exercitado |
-| --- | --- |
-| [Comunicação](../../tests/e2e/flows/plug_agente_communication.e2e.test.ts) | Agente simulado, autenticação, registro, heartbeat, prontidão e comandos REST e Socket. |
-| [Vários comandos](../../tests/e2e/flows/plug_agente_multi_command.e2e.test.ts) | Lotes JSON-RPC, `sql.executeBatch`, notificações e lotes mistos com agente simulado. |
+| Cenário                                                                              | O que é exercitado                                                                                                          |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| [Comunicação](../../tests/e2e/flows/plug_agente_communication.e2e.test.ts)           | Agente simulado, autenticação, registro, heartbeat, prontidão e comandos REST e Socket.                                     |
+| [Vários comandos](../../tests/e2e/flows/plug_agente_multi_command.e2e.test.ts)       | Lotes JSON-RPC, `sql.executeBatch`, notificações e lotes mistos com agente simulado.                                        |
 | [Servidor e agente reais](../../tests/e2e/flows/plug_agente_live_server.e2e.test.ts) | Cenário opcional com `E2E_LIVE_AGENT_ID`. Confira os demais pré-requisitos do arquivo e use apenas uma instalação de teste. |
 
 Os cenários simulados cobrem transporte e envelopes. Registre separadamente
@@ -75,7 +75,7 @@ Ferramentas: `autocannon` / `k6` — `docs/performance/load_testing.md`.
 - `npm run test:perf:rest-api`: HTTP real, Prisma/PostgreSQL e Redis isolados,
   agentes Socket.IO simulados, planos SQL e nove repetições. Não mede Dart/ODBC.
 - `RUN_DART_SOCKET_E2E=true RUN_DART_PRODUCTION_TRANSPORT=true npx vitest run
-  tests/integration/agent_dart_socket_bridge.integration.test.ts`: processos
+tests/integration/agent_dart_socket_bridge.integration.test.ts`: processos
   Node/Dart separados, codecs e transporte de produção com gateway determinístico.
   `RUN_DART_ODBC_TRANSPORT=true` acrescenta o smoke ODBC real, somente com DSN
   de teste configurado no agente; ausência/falha não equivale a cobertura simulada.
@@ -126,12 +126,34 @@ com a referência do próprio grupo. As máquinas podem ter velocidades diferent
 Sem `REST_BENCH_GROUP`, a execução local continua usando todos os cenários
 ou a seleção explícita em `REST_BENCH_SCENARIOS`.
 
+### Amostragem do catálogo na versão 16
+
+Na [comparação de 9c06ec3 com 13ed7df](https://github.com/cesar-carlos/plug_server/actions/runs/52289949504),
+o p95 excedeu o limite em `managed_clients` na primeira execução e em
+`catalog_small` na segunda. Os dois cenários tiveram respostas equivalentes,
+sem erros nem timeouts. As consultas SQL por pedido foram iguais entre revisões.
+
+Para medir a dispersão, separe cada execução e cenário, reúna os p95 dos
+blocos das duas revisões e divida o desvio padrão populacional pela média.
+Ao agrupar três blocos consecutivos de 256 pedidos dentro de cada rodada,
+esse coeficiente caiu de 12,8–14,4% para 7,4–10,1% nas quatro comparações.
+Esse diagnóstico preserva as reprovações originais.
+
+O [perfil atual](../../tests/performance/rest_api_bench_groups.ts) fixa 768
+pedidos por repetição nesses dois cenários. São 27.648 amostras por cenário
+e revisão, em quatro rodadas de nove repetições. O p95 usa a 39ª maior
+latência de cada bloco. Aquecimento, medianas, prazos e limites permanecem
+iguais. O benchmark leva mais tempo e continua sujeito à variação do executor.
+Em ajustes exclusivos da medição, use o trailer `Rest-Bench-Base` com o SHA
+completo anterior à mudança de runtime para repetir a comparação original
+com o mesmo executor nas duas revisões.
+
 ### Comparação do detalhe de agente entre REST 2.3.0 e 2.4.0
 
 Os cenários `refresh_mixed` e `refresh_saturated` consultam uma lista e,
 respectivamente, um ou oito detalhes de agentes locais sem extensões
 negociadas. A [comparação de respostas](../../tests/performance/rest_api_bench_response.ts)
-do executor 15 exige conexão ativa, `capabilityScope` igual a `local` e
+desde a versão 15 exige conexão ativa, `capabilityScope` igual a `local` e
 `sourceDiscovery` igual a `null` em cada detalhe da candidata.
 
 Somente o processo de referência coordenado com contrato REST 2.3.0 deve
@@ -143,7 +165,7 @@ referências suportadas usarem REST 2.4.0 ou posterior.
 O [teste de regressão](../../tests/unit/performance/rest_api_bench_response.test.ts)
 cobre as duas respostas, inclusive a ausência ou divergência de cada campo.
 A comparação exige o mesmo executor nas duas revisões. Gere os relatórios de
-ambas com a versão 15 e preserve os limites de desempenho.
+ambas com a versão atual e preserve os limites de desempenho.
 
 ### Diagnóstico do REST bench (2026-11-23)
 

@@ -1,7 +1,14 @@
-// Use the same fixed sample size on both revisions. Keep the capacity
-// transition in the first measured block after the 9,900-entry seed.
-export const clientBenchProfiles = {
-  managed_clients: { warmup: 128, iterations: 256 },
+// Fixed before either worker starts. At 768 requests the nearest-rank p95
+// is the 39th largest observation instead of the 13th in a block of 256.
+export const restBenchProfiles = {
+  // The first route also warms the shared HTTP stack in every group.
+  catalog_small: { warmup: 2304, iterations: 768 },
+  catalog_many: { warmup: 256, iterations: 1024 },
+  registry_page: { warmup: 256, iterations: 1024 },
+  refresh_mixed: { warmup: 128, iterations: 256 },
+  etag_poll: { warmup: 128, iterations: 256 },
+  managed_clients: { warmup: 128, iterations: 768 },
+  // Keep the capacity transition in the first measured block after the 9,900-entry seed.
   idempotency_capacity: { warmup: 16, iterations: 256 },
 } as const;
 

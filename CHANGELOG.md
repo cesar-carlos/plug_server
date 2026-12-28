@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- A CI amplia a [amostragem do benchmark REST](docs/performance/e2e_benchmark_hub_agent.md#amostragem-do-catálogo-na-versão-16) de 256 para 768 pedidos por repetição em `catalog_small` e `managed_clients`, mantendo os limites de desempenho.
+
 - REST e `agents:command` registram [auditoria individual por comando](docs/observability/observability.md#auditoria-individual-de-comandos), incluindo recusas e erros RPC. Os testes em memória sem spool deixam de consultar o PostgreSQL para auditoria.
 
 - REST 2.5.0 e Socket passam a aceitar [descrição de consultas, leitura protegida e metadados de colunas](docs/api/api_rest_bridge.md#consultas-protegidas). As duas extensões exigem adesão explícita do agente e do cliente. Pedidos legados continuam disponíveis.

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { clientBenchProfiles } from "../../performance/rest_api_bench_groups";
+import { restBenchProfiles } from "../../performance/rest_api_bench_groups";
 import type { RestApiBenchReport } from "../../performance/rest_api_bench_harness";
 import {
   aggregateRestApiBenchReports,
@@ -24,12 +24,7 @@ const report = (): RestApiBenchReport => {
     measurementOrder: "standalone" as const,
     cpuAffinity: "unavailable",
     gcPolicy: "predictable" as const,
-    scenarioProfiles: {
-      registry_page: { warmup: 256, iterations: 1024 },
-      refresh_mixed: { warmup: 128, iterations: 256 },
-      etag_poll: { warmup: 128, iterations: 256 },
-      ...clientBenchProfiles,
-    },
+    scenarioProfiles: restBenchProfiles,
   };
   const result: RestApiBenchReport = {
     harnessVersion: 6,
@@ -40,7 +35,7 @@ const report = (): RestApiBenchReport => {
     versions: { prisma: "test", postgres: "test", redis: "test" },
     scenarios: [
       {
-        name: "catalog_many",
+        name: "remote_presence",
         p50Ms: 5,
         p95Ms: 10,
         p99Ms: 15,
@@ -89,7 +84,7 @@ describe("REST benchmark comparison", () => {
     });
     const head = aggregateRestApiBenchReports(trials);
     expect(restApiBenchVariability(head)[0]).toEqual({
-      name: "catalog_many",
+      name: "remote_presence",
       p95ByTrialMs: [10, 10, 12, 20],
       medianP95Ms: 11,
       medianAbsoluteDeviationMs: 1,
@@ -97,7 +92,7 @@ describe("REST benchmark comparison", () => {
     });
     expect(
       restApiBenchComparisonErrors(head, aggregateRestApiBenchReports([base, base, base, base])),
-    ).toContain("catalog_many: p95 11 > 10.5");
+    ).toContain("remote_presence: p95 11 > 10.5");
   });
   it("should compare a Prisma dependency update while preserving each revision's version evidence", () => {
     const base = report();
@@ -180,8 +175,8 @@ describe("REST benchmark comparison", () => {
     const trials = Array.from({ length: 4 }, report);
     trials[2]!.scenarios[0] = { ...trials[2]!.scenarios[0]!, errors: 1, timeouts: 1 };
     expect(restApiBenchComparisonErrors(aggregateRestApiBenchReports(trials))).toEqual([
-      "catalog_many: response errors",
-      "catalog_many: timeouts",
+      "remote_presence: response errors",
+      "remote_presence: timeouts",
     ]);
   });
 
@@ -195,7 +190,7 @@ describe("REST benchmark comparison", () => {
           : [],
       };
       expect(restApiBenchComparisonErrors(trial)).toContain(
-        "catalog_many: missing or invalid latency samples",
+        "remote_presence: missing or invalid latency samples",
       );
       expect(() => aggregateRestApiBenchReports([trial, report(), report(), report()])).toThrow(
         "retain every latency sample",
@@ -204,10 +199,12 @@ describe("REST benchmark comparison", () => {
   });
 
   it.each([
+    ["catalog_small", 768],
+    ["catalog_many", 1024],
     ["registry_page", 1024],
     ["refresh_mixed", 256],
     ["etag_poll", 256],
-    ["managed_clients", 256],
+    ["managed_clients", 768],
     ["idempotency_capacity", 256],
   ] as const)(
     "should require all %s observations in each %i-sample repetition",
@@ -226,6 +223,18 @@ describe("REST benchmark comparison", () => {
         })),
       };
       expect(restApiBenchComparisonErrors(trial)).toEqual([]);
+      const complete = trial.scenarios[0]!;
+      const first = complete.repetitions![0]!;
+      trial.scenarios[0] = {
+        ...complete,
+        repetitions: [
+          { ...first, latencySamplesMs: first.latencySamplesMs.slice(1) },
+          ...complete.repetitions!.slice(1),
+        ],
+      };
+      expect(restApiBenchComparisonErrors(trial)).toContain(
+        `${name}: missing or invalid latency samples`,
+      );
     },
   );
 
@@ -236,7 +245,7 @@ describe("REST benchmark comparison", () => {
       repetitions: trial.scenarios[0]!.repetitions!.slice(1),
     };
     expect(restApiBenchComparisonErrors(trial)).toContain(
-      "catalog_many: missing or invalid latency samples",
+      "remote_presence: missing or invalid latency samples",
     );
   });
 
@@ -247,7 +256,7 @@ describe("REST benchmark comparison", () => {
       latencySamplesMs: [11, ...trial.scenarios[0]!.latencySamplesMs.slice(1)],
     };
     expect(restApiBenchComparisonErrors(trial)).toContain(
-      "catalog_many: missing or invalid latency samples",
+      "remote_presence: missing or invalid latency samples",
     );
   });
 

@@ -1,5 +1,5 @@
 import { restBenchResponseShape } from "./rest_api_bench_response";
-import { clientBenchProfiles, selectRestBenchGroup } from "./rest_api_bench_groups";
+import { restBenchProfiles, selectRestBenchGroup } from "./rest_api_bench_groups";
 import { createServer } from "node:http";
 import { randomUUID, createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -102,21 +102,9 @@ export const runRestApiBench = async (): Promise<{
   if (!process.execArgv.includes("--predictable-gc-schedule"))
     throw new Error("REST benchmark requires predictable GC in the test worker");
   const waitForTurn = createRestBenchTurnWaiter();
-  // A 64-request nearest-rank p95 used only the fourth-largest observation.
-  // These variable-tail scenarios need fixed larger samples and steady-state warmup;
-  // retain the existing quantile aggregation, SLOs and execution deadlines.
   const scenarioProfiles: Readonly<
     Record<string, { readonly warmup: number; readonly iterations: number }>
-  > = {
-    // First route in a fresh worker. The identical-source control still gained
-    // throughput across nine 256-request blocks after the old 128-request warmup.
-    catalog_small: { warmup: 2304, iterations: 256 },
-    catalog_many: { warmup: 256, iterations: 1024 },
-    registry_page: { warmup: 256, iterations: 1024 },
-    refresh_mixed: { warmup: 128, iterations: 256 },
-    etag_poll: { warmup: 128, iterations: 256 },
-    ...clientBenchProfiles,
-  };
+  > = restBenchProfiles;
   const config = {
     warmup: Number(process.env.REST_BENCH_WARMUP ?? 16),
     iterations: Number(process.env.REST_BENCH_ITERATIONS ?? 64),
@@ -587,7 +575,7 @@ export const runRestApiBench = async (): Promise<{
     // Neither worker may disconnect shared services while its peer is still timed.
     await waitForTurn("complete");
     return {
-      harnessVersion: 15,
+      harnessVersion: 16,
       versions,
       config,
       configFingerprint: createHash("sha256").update(JSON.stringify(config)).digest("hex"),
