@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, cpSync, readdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, cpSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { resolve, join } from "node:path";
 import pg from "pg";
 import { createRequire } from "node:module";
@@ -22,6 +22,19 @@ function invoke(args, failure) {
 }
 function stage(mode, failure) {
   invoke(["prisma/management-deploy.mjs", mode], failure);
+}
+function rejectUnknownMigration() {
+  // Keep the reviewed catalog last so checking only the final name cannot pass.
+  const dir = mkdtempSync(resolve("tmp-hub-migration-"));
+  try {
+    for (const file of ["management-deploy.mjs", "management-expand.mjs"])
+      cpSync(join("prisma", file), join(dir, file));
+    cpSync("prisma/migrations", join(dir, "migrations"), { recursive: true });
+    mkdirSync(join(dir, "migrations", "20261224120000_unreviewed"));
+    invoke([join(dir, "management-deploy.mjs"), "contract"], "REVIEW_NEW_MIGRATIONS");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 async function contractWithLiveWriter(db) {
   const requireBridge = createRequire(
@@ -209,8 +222,16 @@ test("H01/H02 expansion preserves legacy upserts, rejects active cutover and ret
     );
     assert.equal(matching.rows[0].count, "602");
     process.env.MCP_MANAGEMENT_LEGACY_WRITERS_DRAINED = url.pathname.slice(1);
+    rejectUnknownMigration();
+    const catalogTables = async () =>
+      (
+        await db.query(`SELECT tablename FROM pg_tables WHERE schemaname='public'
+        AND tablename IN ('datasets','dataset_credentials','dataset_publications','dataset_grants')`)
+      ).rowCount;
     await contractWithLiveWriter(db);
+    assert.equal(await catalogTables(), 0);
     stage("deploy");
+    assert.equal(await catalogTables(), 4);
     await db.query(`UPDATE client_agent_access_requests SET round_id=gen_random_uuid() WHERE id='602';
  INSERT INTO client_agent_access_approval_tokens(id,request_id,expires_at,round_id)
  SELECT 'z',id,now()+interval '1 hour',round_id FROM client_agent_access_requests WHERE id='602'`);

@@ -11,6 +11,8 @@ const h02 = "20261222214500_h02_access_round_tokens";
 const context = "20261223102000_management_issue_context";
 const expanded = [h01, h02, "20261223101000_management_active_proof", context];
 const contract = "20261223113000_access_token_round_uniqueness";
+// Additive, independent of access rounds. Only a subsequent deploy applies it.
+const reviewedAfterContract = new Set(["20261228163000_dataset_catalog"]);
 const root = new URL("./migrations/", import.meta.url);
 const chain = readdirSync(root, { withFileTypes: true })
   .filter((f) => f.isDirectory())
@@ -92,7 +94,12 @@ async function run() {
         process.env.MCP_MANAGEMENT_LEGACY_WRITERS_DRAINED === state.db,
       "REQUIRE_DRAINED_LEGACY_WRITERS",
     );
-    ensure(chain.at(-1) === contract || done.has(contract), "REVIEW_NEW_MIGRATIONS");
+    ensure(
+      done.has(contract) ||
+        (chain.includes(contract) &&
+          chain.every((name) => name <= contract || reviewedAfterContract.has(name))),
+      "REVIEW_NEW_MIGRATIONS",
+    );
     if (!done.has(contract)) {
       const [index] = await query(
         "SELECT indisvalid,indisunique,pg_get_indexdef(indexrelid) AS def FROM pg_index WHERE indexrelid=to_regclass('client_agent_access_approval_tokens_request_id_round_id_key')",
