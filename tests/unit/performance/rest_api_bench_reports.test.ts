@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { restBenchProfiles } from "../../performance/rest_api_bench_groups";
+import { blockDigest, RestResponseDigest } from "../../performance/rest_api_bench_digest";
 import type { RestApiBenchReport } from "../../performance/rest_api_bench_harness";
 import {
   aggregateRestApiBenchReports,
@@ -12,75 +12,70 @@ import {
   REST_BENCH_COMPARISON_SCHEDULE,
 } from "../../performance/rest_api_bench_reports";
 
-const report = (): RestApiBenchReport => {
-  const config = {
-    warmup: 16,
-    iterations: 64,
-    repeats: 9,
-    agents: 1000,
-    registry: 10000,
-    refreshConcurrency: "4",
-    scenarioFilter: "all",
-    measurementOrder: "standalone" as const,
-    cpuAffinity: "unavailable",
-    gcPolicy: "predictable" as const,
-    scenarioProfiles: restBenchProfiles,
-  };
-  const result: RestApiBenchReport = {
-    harnessVersion: 6,
-    config,
-    configFingerprint: createHash("sha256").update(JSON.stringify(config)).digest("hex"),
-    nodeVersion: "v24.21.0",
-    platform: "linux",
-    versions: { prisma: "test", postgres: "test", redis: "test" },
-    scenarios: [
-      {
-        name: "remote_presence",
-        p50Ms: 5,
-        p95Ms: 10,
-        p99Ms: 15,
-        latencySamplesMs: Array.from({ length: config.iterations * config.repeats }, () => 10),
-        throughputPerSec: 100,
-        heapGrowthBytes: 1000,
-        retainedHeapGrowthBytes: 100,
-        heapStartBytes: 2000,
-        heapAfterGcBytes: 2100,
-        rssPeakBytes: 5000,
-        cpuUserMs: 1,
-        cpuSystemMs: 1,
-        eventLoopDelayP95Ms: 1,
-        sqlQueries: 128,
-        redisCommands: 0,
-        peakActiveRpcs: 0,
-        errors: 0,
-        responseDigest: "unchanged-response",
-        refreshWaitMs: 0,
-        refreshWaitingPeak: 0,
-        timeouts: 0,
-      },
-    ],
-  };
-  const scenario = result.scenarios[0]!;
-  result.scenarios[0] = {
-    ...scenario,
-    repetitions: Array.from({ length: config.repeats }, (_, index) => ({
-      ...scenario,
-      latencySamplesMs: scenario.latencySamplesMs.slice(
-        index * config.iterations,
-        (index + 1) * config.iterations,
-      ),
-    })),
-  };
-  return result;
-};
-
+import { report } from "./rest_report_fixture";
+const metricReport = (key: string, value: number): RestApiBenchReport =>
+  report(
+    key === "p95Ms" ? value : 10,
+    key === "throughputPerSec" ? value : 100,
+    key === "heapGrowthBytes" ? value : 1000,
+  );
 describe("REST benchmark comparison", () => {
+  it("hashes the first and middle responses even when the last is identical", () => {
+    const digest = (items: number[]): string => {
+      const h = new RestResponseDigest();
+      for (const item of items) h.add({ item });
+      return h.finish();
+    };
+    expect(digest([1, 2, 3])).not.toBe(digest([0, 2, 3]));
+    expect(digest([1, 2, 3])).not.toBe(digest([1, 0, 3]));
+  });
+  it("allows changing idempotency responses in order but rejects reordered blocks", () => {
+    const ordered = report(),
+      changed = report();
+    for (const [index, trial] of [ordered, changed].entries()) {
+      const scenario = trial.scenarios[0]!;
+      Object.assign(scenario.repetitions![index]!, { responseDigest: "c".repeat(64) });
+      Object.assign(scenario, { responseDigest: blockDigest(scenario.repetitions!) });
+      expect(restApiBenchComparisonErrors(trial)).toEqual([]);
+    }
+    expect(restApiBenchComparisonErrors(ordered, changed)).toContain(
+      "remote_presence: response changed",
+    );
+  });
+  it.each([
+    "p50Ms",
+    "p95Ms",
+    "p99Ms",
+    "throughputPerSec",
+    "heapGrowthBytes",
+    "errors",
+    "timeouts",
+    "responseDigest",
+    "name",
+  ] as const)("rejects a stale nested %s even on the reference side", (key) => {
+    const source = report();
+    const leaf = source.scenarios[0]!.repetitions![3]!;
+    Object.assign(leaf, { [key]: typeof leaf[key] === "string" ? "changed" : 10000 });
+    expect(restApiBenchComparisonErrors(source).length).toBeGreaterThan(0);
+    expect(restApiBenchComparisonErrors(report(), source).length).toBeGreaterThan(0);
+  });
+  it("rejects a changed latency distribution even with matching flattened samples", () => {
+    const source = report();
+    const scenario = source.scenarios[0]!;
+    for (const block of scenario.repetitions!)
+      Object.assign(block, { latencySamplesMs: block.latencySamplesMs.map((x) => x * 1.3) });
+    Object.assign(scenario, {
+      latencySamplesMs: scenario.repetitions!.flatMap((b) => b.latencySamplesMs),
+    });
+    expect(restApiBenchComparisonErrors(source).length).toBeGreaterThan(0);
+  });
+  it("rejects an empty scenario list", () => {
+    expect(restApiBenchComparisonErrors({ ...report(), scenarios: [] })).not.toEqual([]);
+  });
   it("reports trial dispersion without discarding the slow trial or relaxing the gate", () => {
     const base = report();
     const trials = [10, 10, 12, 20].map((p95Ms) => {
-      const trial = report();
-      trial.scenarios[0] = { ...trial.scenarios[0]!, p95Ms };
-      return trial;
+      return report(p95Ms);
     });
     const head = aggregateRestApiBenchReports(trials);
     expect(restApiBenchVariability(head)[0]).toEqual({
@@ -121,10 +116,9 @@ describe("REST benchmark comparison", () => {
     ["heapGrowthBytes", 1101, "heap"],
   ] as const)("should still reject %s regression when Prisma changes", (key, value, message) => {
     const base = report();
-    const head = report();
+    const head = metricReport(key, value);
     base.versions.prisma = "7.10.0";
     head.versions.prisma = "7.10.1";
-    head.scenarios[0] = { ...head.scenarios[0]!, [key]: value };
     expect(restApiBenchComparisonErrors(head, base).join("\n")).toContain(message);
   });
 
@@ -140,9 +134,7 @@ describe("REST benchmark comparison", () => {
 
   it("should retain every trial and use the median rather than the fastest", () => {
     const trials = [10, 12, 14, 100].map((p95Ms) => {
-      const trial = report();
-      trial.scenarios[0] = { ...trial.scenarios[0]!, p95Ms };
-      return trial;
+      return report(p95Ms);
     });
     const result = aggregateRestApiBenchReports(trials);
     expect(result.scenarios[0]!.p95Ms).toBe(13);
@@ -159,12 +151,10 @@ describe("REST benchmark comparison", () => {
   ] as const)(
     "should reject a consistent %s regression after aggregation",
     (key, value, message) => {
-      const base = aggregateRestApiBenchReports(Array.from({ length: 4 }, report));
+      const base = aggregateRestApiBenchReports(Array.from({ length: 4 }, () => report()));
       const head = aggregateRestApiBenchReports(
         Array.from({ length: 4 }, () => {
-          const trial = report();
-          trial.scenarios[0] = { ...trial.scenarios[0]!, [key]: value };
-          return trial;
+          return metricReport(key, value);
         }),
       );
       expect(restApiBenchComparisonErrors(head, base).join("\n")).toContain(message);
@@ -172,7 +162,8 @@ describe("REST benchmark comparison", () => {
   );
 
   it("should preserve one failed response or timeout even when other trials pass", () => {
-    const trials = Array.from({ length: 4 }, report);
+    const trials = Array.from({ length: 4 }, () => report());
+    Object.assign(trials[2]!.scenarios[0]!.repetitions![2]!, { errors: 1, timeouts: 1 });
     trials[2]!.scenarios[0] = { ...trials[2]!.scenarios[0]!, errors: 1, timeouts: 1 };
     expect(restApiBenchComparisonErrors(aggregateRestApiBenchReports(trials))).toEqual([
       "remote_presence: response errors",
@@ -211,6 +202,10 @@ describe("REST benchmark comparison", () => {
     (name, iterations) => {
       const trial = report();
       trial.scenarios[0] = { ...trial.scenarios[0]!, name };
+      trial.config.scenarioFilter = name;
+      trial.configFingerprint = createHash("sha256")
+        .update(JSON.stringify(trial.config))
+        .digest("hex");
       expect(restApiBenchComparisonErrors(trial)).toContain(
         `${name}: missing or invalid latency samples`,
       );
@@ -219,6 +214,8 @@ describe("REST benchmark comparison", () => {
         latencySamplesMs: Array.from({ length: 9 * iterations }, () => 10),
         repetitions: trial.scenarios[0]!.repetitions!.map((repetition) => ({
           ...repetition,
+          name,
+          elapsedMs: (iterations * 1000) / repetition.throughputPerSec,
           latencySamplesMs: Array.from({ length: iterations }, () => 10),
         })),
       };
@@ -261,8 +258,11 @@ describe("REST benchmark comparison", () => {
   });
 
   it("should reject changed response contents and mismatched trial configurations", () => {
-    const trials = Array.from({ length: 4 }, report);
-    trials[1]!.scenarios[0] = { ...trials[1]!.scenarios[0]!, responseDigest: "changed" };
+    const trials = Array.from({ length: 4 }, () => report());
+    const changed = trials[1]!.scenarios[0]!;
+    for (const child of changed.repetitions!)
+      Object.assign(child, { responseDigest: "b".repeat(64) });
+    Object.assign(changed, { responseDigest: blockDigest(changed.repetitions!) });
     expect(() => aggregateRestApiBenchReports(trials)).toThrow("response changed");
     trials[1] = { ...report(), nodeVersion: "v26.0.0" };
     expect(() => aggregateRestApiBenchReports(trials)).toThrow("same harness");

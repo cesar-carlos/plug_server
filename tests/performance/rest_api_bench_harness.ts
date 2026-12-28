@@ -1,4 +1,10 @@
 import { restBenchResponseShape } from "./rest_api_bench_response";
+import {
+  RestGcMonitor,
+  validateWarmup,
+  type WarmupObservation,
+} from "./rest_api_bench_observations";
+import { blockDigest, RestResponseDigest } from "./rest_api_bench_digest";
 import { restBenchProfiles, selectRestBenchGroup } from "./rest_api_bench_groups";
 import { createServer } from "node:http";
 import { randomUUID, createHash } from "node:crypto";
@@ -45,6 +51,12 @@ export interface ScenarioResult {
   readonly p95Ms: number;
   readonly p99Ms: number;
   readonly latencySamplesMs: readonly number[];
+  readonly elapsedMs?: number;
+  readonly heapPeakBytes?: number;
+  readonly observation?: ReturnType<RestGcMonitor["finish"]> & {
+    readonly preGcMs: number;
+    readonly postGcMs: number;
+  };
   readonly throughputPerSec: number;
   readonly heapGrowthBytes: number;
   readonly retainedHeapGrowthBytes: number;
@@ -95,6 +107,7 @@ export const runRestApiBench = async (): Promise<{
   nodeVersion: string;
   platform: string;
   scenarios: ScenarioResult[];
+  warmups?: WarmupObservation[];
   versions: { prisma: string; postgres: string; redis: string };
 }> => {
   if (typeof globalThis.gc !== "function")
@@ -217,6 +230,7 @@ export const runRestApiBench = async (): Promise<{
     postgres: "",
     redis: "",
   };
+  const gcMonitor = new RestGcMonitor();
   try {
     const rows = await prismaClient.$queryRaw<
       Array<{ server_version: string }>
@@ -453,6 +467,24 @@ export const runRestApiBench = async (): Promise<{
       return value;
     };
     const results: ScenarioResult[] = [];
+    const warmups: WarmupObservation[] = [];
+    const warm = async (scenario: (typeof scenarios)[number], count: number): Promise<void> => {
+      await waitForTurn(`${scenario.name}:warmup`);
+      const times: number[] = [];
+      const start = performance.now();
+      for (let i = 0; i < count; i++) {
+        const t = performance.now();
+        const response = await scenario.run();
+        times.push(performance.now() - t);
+        validateWarmup(scenario.name, scenario.expectedStatus, response);
+      }
+      warmups.push({
+        name: scenario.name,
+        requests: count,
+        elapsedMs: performance.now() - start,
+        p95Ms: percentile(times, 95),
+      });
+    };
     const names = scenarios.map((s) => s.name);
     const group = process.env.REST_BENCH_GROUP;
     const selected = group
@@ -464,17 +496,17 @@ export const runRestApiBench = async (): Promise<{
     // Keep it outside the measured samples and coordinate both revisions.
     if (group && !selected.includes("catalog_small")) {
       const first = scenarios.find((s) => s.name === "catalog_small")!;
-      await waitForTurn("catalog_small:warmup");
-      for (let i = 0; i < scenarioProfiles.catalog_small!.warmup; i++) await first.run();
+      await warm(first, scenarioProfiles.catalog_small!.warmup);
     }
     for (const scenario of scenarios.filter((s) => selected.includes(s.name))) {
       const profile = config.scenarioProfiles[scenario.name] ?? config;
-      await waitForTurn(`${scenario.name}:warmup`);
-      for (let index = 0; index < profile.warmup; index++) await scenario.run();
+      await warm(scenario, profile.warmup);
       const repetitions: ScenarioResult[] = [];
       for (let repeat = 0; repeat < config.repeats; repeat++) {
         await waitForTurn(`${scenario.name}:${repeat}`);
+        const pre = performance.now();
         globalThis.gc?.();
+        const preGcMs = performance.now() - pre;
         const heapStart = process.memoryUsage().heapUsed;
         let heapPeak = heapStart,
           rssPeak = process.memoryUsage().rss,
@@ -492,43 +524,55 @@ export const runRestApiBench = async (): Promise<{
         const loop = monitorEventLoopDelay({ resolution: 10 });
         loop.enable();
         const samples: number[] = [];
-        let responseShape: unknown;
+        const responsesHash = new RestResponseDigest();
+        let elapsed: number, cpu: NodeJS.CpuUsage;
         const started = performance.now();
-        for (let iteration = 0; iteration < profile.iterations; iteration++) {
-          const t0 = performance.now(),
-            response = await scenario.run();
-          samples.push(performance.now() - t0);
-          const responses = Array.isArray(response) ? response : [response];
-          for (const entry of responses)
-            if (!isRecord(entry) || entry.status !== scenario.expectedStatus) errors++;
-          responseShape = normalize(
-            restBenchResponseShape(scenario.name, responses, comparisonBaseVersion),
-          );
-          for (const entry of responses)
-            if (
-              isRecord(entry) &&
-              isRecord(entry.data) &&
-              typeof entry.data.code === "string" &&
-              /TIMEOUT/.test(entry.data.code)
-            )
-              timeouts++;
-          const memory = process.memoryUsage();
-          heapPeak = Math.max(heapPeak, memory.heapUsed);
-          rssPeak = Math.max(rssPeak, memory.rss);
-        }
-        const elapsed = performance.now() - started,
+        try {
+          for (let iteration = 0; iteration < profile.iterations; iteration++) {
+            const t0 = performance.now(),
+              response = await scenario.run();
+            samples.push(performance.now() - t0);
+            const responses = Array.isArray(response) ? response : [response];
+            for (const entry of responses)
+              if (!isRecord(entry) || entry.status !== scenario.expectedStatus) errors++;
+            const responseShape = normalize(
+              restBenchResponseShape(scenario.name, responses, comparisonBaseVersion),
+            );
+            // Frame every normalized iteration, including the first and all
+            // parallel responses. A later success cannot overwrite a mismatch.
+            responsesHash.add(responseShape);
+            for (const entry of responses)
+              if (
+                isRecord(entry) &&
+                isRecord(entry.data) &&
+                typeof entry.data.code === "string" &&
+                /TIMEOUT/.test(entry.data.code)
+              )
+                timeouts++;
+            const memory = process.memoryUsage();
+            heapPeak = Math.max(heapPeak, memory.heapUsed);
+            rssPeak = Math.max(rssPeak, memory.rss);
+          }
+          elapsed = performance.now() - started;
           cpu = process.cpuUsage(cpuStart);
-        loop.disable();
-        clearInterval(waitingSampler);
+        } finally {
+          loop.disable();
+          clearInterval(waitingSampler);
+        }
         await delay(0);
+        const post = performance.now();
         globalThis.gc?.();
+        const postGcMs = performance.now() - post;
         const heapAfterGc = process.memoryUsage().heapUsed;
         repetitions.push({
+          observation: { ...gcMonitor.finish(samples, started, elapsed), preGcMs, postGcMs },
           name: scenario.name,
           p50Ms: percentile(samples, 50),
           p95Ms: percentile(samples, 95),
           p99Ms: percentile(samples, 99),
           latencySamplesMs: samples,
+          elapsedMs: elapsed,
+          heapPeakBytes: heapPeak,
           throughputPerSec: (profile.iterations * 1000) / elapsed,
           heapGrowthBytes: heapPeak - heapStart,
           retainedHeapGrowthBytes: Math.max(0, heapAfterGc - heapStart),
@@ -545,12 +589,18 @@ export const runRestApiBench = async (): Promise<{
           refreshWaitMs: readRefreshMetrics().waitSumMs - refreshStart,
           refreshWaitingPeak,
           timeouts,
-          responseDigest: createHash("sha256").update(JSON.stringify(responseShape)).digest("hex"),
+          responseDigest: responsesHash.finish(),
         });
       }
-      const first = repetitions[0]!;
+      const {
+        elapsedMs: _elapsed,
+        heapPeakBytes: _peak,
+        observation: _observation,
+        ...first
+      } = repetitions[0]!;
       results.push({
         ...first,
+        responseDigest: blockDigest(repetitions),
         repetitions,
         latencySamplesMs: repetitions.flatMap((repetition) => repetition.latencySamplesMs),
         retainedHeapGrowthBytes: median(repetitions.map((r) => r.retainedHeapGrowthBytes)),
@@ -575,15 +625,17 @@ export const runRestApiBench = async (): Promise<{
     // Neither worker may disconnect shared services while its peer is still timed.
     await waitForTurn("complete");
     return {
-      harnessVersion: 17,
+      harnessVersion: 18,
       versions,
       config,
       configFingerprint: createHash("sha256").update(JSON.stringify(config)).digest("hex"),
       nodeVersion: process.version,
       platform: process.platform,
       scenarios: results,
+      warmups,
     };
   } finally {
+    gcMonitor.close();
     for (const socket of sockets) socket.disconnect();
     await new Promise<void>((resolve) => hub.close(() => resolve()));
     const close = Reflect.get(queryService, "close");

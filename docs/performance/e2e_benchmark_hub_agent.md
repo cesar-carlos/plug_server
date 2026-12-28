@@ -126,6 +126,12 @@ com a referência do próprio grupo. As máquinas podem ter velocidades diferent
 Sem `REST_BENCH_GROUP`, a execução local continua usando todos os cenários
 ou a seleção explícita em `REST_BENCH_SCENARIOS`.
 
+### Diagnóstico do benchmark REST v18
+
+Use [o roteiro de controle A/A e confirmação](rest_benchmark_diagnostics.md)
+para reproduzir uma oscilação e interpretar `decision.json`. O limite de p95
+continua em +5%. Uma rodada inconclusiva bloqueia a aprovação.
+
 ### Amostragem do catálogo REST
 
 Na [comparação de 9c06ec3 com 13ed7df](https://github.com/cesar-carlos/plug_server/actions/runs/52289949504),

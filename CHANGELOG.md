@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- O [benchmark REST v18](docs/performance/rest_benchmark_diagnostics.md) verifica as amostras e todas as respostas, registra p99 e GC e permite uma confirmação automática de instabilidade. O limite de p95 continua em 5% e resultados inconclusivos bloqueiam a aprovação.
+
 - A CI amplia a [amostragem do benchmark REST](docs/performance/e2e_benchmark_hub_agent.md#amostragem-do-catálogo-rest) de 256 para 768 pedidos por repetição em `catalog_small` e `managed_clients` e para 1.024 em `etag_poll`, mantendo os limites de desempenho.
 
 - REST e `agents:command` registram [auditoria individual por comando](docs/observability/observability.md#auditoria-individual-de-comandos), incluindo recusas e erros RPC. Os testes em memória sem spool deixam de consultar o PostgreSQL para auditoria.
