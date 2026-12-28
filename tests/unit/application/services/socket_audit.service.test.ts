@@ -3,6 +3,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { socketEvents } from "../../../../src/shared/constants/socket_events";
 
 describe("socket_audit.service", () => {
+  it("should never probe PostgreSQL for memory-only tests, even on prune", async () => {
+    const query = vi.fn().mockResolvedValue([{ exists: false }]);
+    vi.doMock("../../../../src/shared/config/env", () => ({
+      env: { nodeEnv: "test", persistenceMode: "memory", socketAuditBatchMax: 1 },
+    }));
+    vi.doMock("../../../../src/infrastructure/database/prisma/client", () => ({
+      prismaClient: { $queryRaw: query },
+    }));
+    const audit = await import("../../../../src/application/services/socket_audit.service");
+    await audit.recordSocketAuditEvent({ eventType: socketEvents.relayConversationStart });
+    await audit.flushPendingSocketAuditEvents();
+    await audit.pruneSocketAuditOlderThanDays();
+    expect(query).not.toHaveBeenCalled();
+    expect(audit.getSocketAuditMetricsSnapshot().writesAttempted).toBe(0);
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     vi.resetModules();

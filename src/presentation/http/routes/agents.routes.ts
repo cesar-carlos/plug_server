@@ -7,6 +7,7 @@ import {
   listConnectedAgents,
   patchMyAgentProfile,
   proxyCommandToAgent,
+  auditCommandRejection,
 } from "../controllers/agents.controller";
 import { asyncHandler } from "../middlewares/async_handler";
 import {
@@ -500,6 +501,7 @@ agentsRouter.patch(
 agentsRouter.post(
   "/commands",
   ...requirePrincipalAuthAndFreshActiveAccount,
+  auditCommandRejection,
   agentsCommandsIpRateLimit,
   agentsCommandsUserRateLimit,
   validateRequest({ body: agentCommandBodySchema }),

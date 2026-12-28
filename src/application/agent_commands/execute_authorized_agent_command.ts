@@ -22,6 +22,8 @@ export interface ExecuteAuthorizedAgentCommandInput {
   readonly principal: AgentAccessPrincipal;
   readonly agentId: string;
   readonly command: AgentCommandBody["command"];
+  /** Includes hub-assigned IDs, even when a batch response arrives out of order. */
+  readonly onPrepared?: (command: AgentCommandBody["command"]) => void;
   readonly timeoutMs?: number;
   readonly pagination?: AgentCommandBody["pagination"];
   readonly payloadFrameCompression?: AgentCommandBody["payloadFrameCompression"];
@@ -56,6 +58,7 @@ export const executeAuthorizedAgentCommand = async (
       ...(input.latencyTrace ? { latencyTrace: input.latencyTrace } : {}),
     },
     async (prepared) => {
+      input.onPrepared?.(prepared.command);
       try {
         return await dispatch(prepared);
       } catch (error) {

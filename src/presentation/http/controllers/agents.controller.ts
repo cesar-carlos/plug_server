@@ -1,6 +1,10 @@
 import type { NextFunction, Request, Response } from "express";
 
 import { executeAuthorizedAgentCommand } from "../../../application/agent_commands/execute_authorized_agent_command";
+import {
+  auditCommand,
+  auditRejectedCommand,
+} from "../../../application/agent_commands/command_audit";
 import { createBridgeLatencyTraceForRequest } from "../../../application/services/bridge_latency_trace_builder";
 import { buildServerTimingsEnvelope } from "../../../application/services/server_timings_envelope";
 import { noteServerTimingsOptIn } from "../../../shared/metrics/socket_consumer.metrics";
@@ -206,6 +210,25 @@ export const patchMyAgentProfile = async (
   response.status(200).json({ agent: toAgentCatalogDto(updated) });
 };
 
+export const auditCommandRejection = (
+  request: Request,
+  response: Response,
+  next: NextFunction,
+): void => {
+  response.once("finish", () => {
+    if (!response.locals.validated?.body && response.statusCode >= 400) {
+      auditRejectedCommand(
+        "rest:command",
+        response.locals.authUser,
+        request.body,
+        response.statusCode === 429 ? "limited" : "invalid",
+        response.locals.requestId,
+      );
+    }
+  });
+  next();
+};
+
 export const proxyCommandToAgent = async (
   _request: Request,
   response: Response,
@@ -246,6 +269,14 @@ export const proxyCommandToAgent = async (
   const includeServerTimings = body.requestServerTimings === true && latencyTrace !== null;
 
   const startMs = Date.now();
+  const audit = {
+    channel: "rest:command" as const,
+    actor: authUser,
+    agentId: body.agentId,
+    command: body.command,
+    traceId: response.locals.requestId,
+  };
+  let completed = false;
   try {
     const result = await executeAuthorizedAgentCommand(
       {
@@ -256,6 +287,9 @@ export const proxyCommandToAgent = async (
         ),
         agentId: body.agentId,
         command: body.command,
+        onPrepared: (command) => {
+          audit.command = command;
+        },
         ...(body.timeoutMs !== undefined ? { timeoutMs: body.timeoutMs } : {}),
         ...(body.pagination !== undefined ? { pagination: body.pagination } : {}),
         ...(body.payloadFrameCompression !== undefined
@@ -270,6 +304,8 @@ export const proxyCommandToAgent = async (
     );
 
     if (abortController.signal.aborted) throw abortController.signal.reason;
+    auditCommand(audit, { result });
+    completed = true;
     if ("notification" in result && result.notification) {
       incrementRestBridgeRequestSuccess();
       observeRestBridgeLatency(Date.now() - startMs);
@@ -314,6 +350,7 @@ export const proxyCommandToAgent = async (
     latencyTrace?.finalizeOnce({ outcome: "success", httpStatus: 200 });
   } catch (error: unknown) {
     const aborted = abortController.signal.aborted;
+    if (!completed) auditCommand(audit, { error, aborted });
     logAgentCommandFailure({
       channel: "rest",
       actorId: authUser.sub,

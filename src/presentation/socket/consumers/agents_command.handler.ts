@@ -12,6 +12,10 @@ import type { ConsumerPreparationCoordinator } from "../hub/scheduling/consumer_
 import type { Socket } from "socket.io";
 
 import { executeAuthorizedAgentCommand } from "../../../application/agent_commands/execute_authorized_agent_command";
+import {
+  auditCommand,
+  auditRejectedCommand,
+} from "../../../application/agent_commands/command_audit";
 import { container } from "../../../shared/di/container";
 import { createBridgeLatencyTraceForRequest } from "../../../application/services/bridge_latency_trace_builder";
 import { buildServerTimingsEnvelope } from "../../../application/services/server_timings_envelope";
@@ -115,6 +119,7 @@ export const rejectOverloadedCommand = async (
   );
   if (prepared.cancelled || !socket.connected) return;
   const body = prepared.value.ok ? prepared.value.data : undefined;
+  auditRejectedCommand("agents:command", socket.data.user, body, "limited");
   const requestId = extractAgentsCommandRequestId(body);
   await emitCommandResponse(socket, {
     success: false,
@@ -155,12 +160,14 @@ const runAgentsCommand = async (
   if (prepared.cancelled || socket.connected === false) return;
   const { decodedInbound, parsed } = prepared.value;
   if (!decodedInbound.ok) {
+    auditRejectedCommand("agents:command", socket.data.user, undefined, "invalid");
     emitAppError(socket, decodedInbound.message);
     return;
   }
 
   if (parsed === null) return;
   if (!parsed.success) {
+    auditRejectedCommand("agents:command", socket.data.user, decodedInbound.data, "invalid");
     const firstIssue = parsed.error.issues[0];
     const message = firstIssue
       ? `${firstIssue.path.join(".")}: ${firstIssue.message}`
@@ -180,6 +187,12 @@ const runAgentsCommand = async (
 
   const userSub = typeof socket.data.user?.sub === "string" ? socket.data.user.sub : undefined;
   const body = parsed.data;
+  const audit = {
+    channel: "agents:command" as const,
+    actor: socket.data.user,
+    agentId: body.agentId,
+    command: body.command,
+  };
   const correlationRequestId = toCorrelationIds(body.command)[0];
   const responseWireOptions = {
     ...(body.clientRequestId !== undefined ? { clientRequestId: body.clientRequestId } : {}),
@@ -188,6 +201,7 @@ const runAgentsCommand = async (
       : {}),
   };
   if (!tryAcquireSocketInflightSlot(socket, env.socketConsumerMaxInflightPerSocket)) {
+    auditCommand(audit, { outcome: "limited" });
     await emitCommandResponse(
       socket,
       {
@@ -244,8 +258,11 @@ const runAgentsCommand = async (
   } as const;
 
   await (async () => {
+    let completed = false;
     try {
       if (!(await allowAgentsCommandSocketAsync(userSub, socket.id, rateLimitCost))) {
+        auditCommand(audit, { outcome: "limited" });
+        completed = true;
         await emitCommandResponse(
           socket,
           {
@@ -273,6 +290,9 @@ const runAgentsCommand = async (
           principal,
           agentId: body.agentId,
           command: body.command,
+          onPrepared: (command) => {
+            audit.command = command;
+          },
           ...(body.timeoutMs !== undefined ? { timeoutMs: body.timeoutMs } : {}),
           ...(body.pagination !== undefined ? { pagination: body.pagination } : {}),
           ...(body.payloadFrameCompression !== undefined
@@ -290,6 +310,8 @@ const runAgentsCommand = async (
         normalizeAgentRpcResponse,
       );
 
+      auditCommand(audit, { result });
+      completed = true;
       if ("notification" in result && result.notification) {
         const tWrite = performance.now();
         await emitCommandResponse(
@@ -347,6 +369,7 @@ const runAgentsCommand = async (
       latencyTrace?.addPhaseMs("response_write_ms", performance.now() - tWrite);
       latencyTrace?.finalizeOnce({ outcome: "success" });
     } catch (err: unknown) {
+      if (!completed) auditCommand(audit, { error: err, aborted: abortController.signal.aborted });
       logAgentCommandFailure({
         channel: "consumer_socket",
         actorId: userSub,

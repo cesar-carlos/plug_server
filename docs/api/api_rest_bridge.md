@@ -722,6 +722,9 @@ Os schemas em `src/presentation/docs/swagger.ts` (componentes em `src/presentati
 
 ## Request body
 
+Para correlacionar uma chamada com a [auditoria individual](../observability/observability.md#auditoria-individual-de-comandos),
+prefira um UUID em `command.id`. Um erro JSON-RPC pode acompanhar HTTP 200.
+
 ### Campos de primeiro nivel
 
 | Campo                     | Tipo                                  | Obrigatorio | Restricoes        | Descricao                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |

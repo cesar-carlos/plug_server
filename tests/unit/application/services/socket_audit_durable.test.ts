@@ -54,6 +54,25 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+it.each(["rest:command.invalid", "agents:command.rpc_error"])(
+  "should preserve %s and UUID across restart without payload",
+  async (eventType) => {
+    probe.mockRejectedValueOnce(new Error("offline"));
+    const audit = await load();
+    const requestId = "c97477b0-65a9-4fd0-a94c-7b4a5b46d322";
+    await audit.recordSocketAuditEvent({ ...event, eventType, requestId });
+    await audit.flushPendingSocketAuditEvents();
+    const [dir] = await readdir(root);
+    const [name] = await readdir(join(root, dir!));
+    expect(await readFile(join(root, dir!, name!), "utf8")).not.toContain("secret");
+    await (await load()).flushPendingSocketAuditEvents();
+    expect(write).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ eventType, requestId })],
+      skipDuplicates: true,
+    });
+  },
+);
+
 it("should restore only safe audit metadata after an offline probe and restart", async () => {
   probe.mockRejectedValueOnce(new Error("offline"));
   const audit = await load();

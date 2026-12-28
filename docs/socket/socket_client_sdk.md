@@ -31,6 +31,9 @@ mesma identidade autorizada, consulte `findExecution`/`getExecution` e mensagens
 incertas antes de retomar a leitura. Desconectar não fecha stdin nem cancela o
 processo. Não repita automaticamente run, sendInput ou closeInput.
 
+Para facilitar a [auditoria individual](../observability/observability.md#auditoria-individual-de-comandos)
+de `agents:command`, prefira UUIDs distintos nos IDs dos comandos de um lote.
+
 Falhas do hub em `agents:command_response` usam `success:false` e
 `error:{code,message,details?}`, fora de `response.item`. Para `ACTION_*` e
 `OUTPUT_EXPIRED`, `details` preserva os campos seguros de reconciliação

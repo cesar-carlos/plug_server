@@ -4,6 +4,7 @@ import { io as ioClient } from "socket.io-client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createTestServer } from "../helpers/test_server";
+import * as socketAudit from "../../src/application/services/socket_audit.service";
 import { approveClientRegistrationByToken } from "./helpers/approve_client_registration";
 import { approveRegistrationByToken } from "./helpers/approve_registration";
 import { seedAgent, seedAgentBinding } from "./helpers/seed_agent";
@@ -371,6 +372,103 @@ describe("Socket namespaces", () => {
   });
 
   describe("/consumers namespace", () => {
+    it("should audit authenticated REST and agents:command validation refusals once without secrets", async () => {
+      const token = await createAdminAccessToken(baseUrl);
+      const consumer = await connectConsumer(baseUrl, token);
+      const audit = vi.spyOn(socketAudit, "recordSocketAuditEvent").mockResolvedValue(undefined);
+      try {
+        const command = {
+          jsonrpc: "2.0",
+          id: randomUUID(),
+          method: "sql.describeQuery",
+          params: {
+            contractVersion: 1,
+            database: "sensitive",
+            sql: "SELECT private_value FROM fixture",
+          },
+        };
+        const http = await request(baseUrl)
+          .post("/api/v1/agents/commands")
+          .set("Authorization", "Bearer " + token)
+          .send({ agentId: testAgentId, command })
+          .expect(400);
+        const id = randomUUID();
+        const reply = waitForAgentsCommandResponse<unknown>(consumer);
+        consumer.emit("agents:command", { agentId: testAgentId, command: { ...command, id } });
+        expect(await reply).toMatchObject({ success: false, error: { code: "VALIDATION_ERROR" } });
+        const rows = audit.mock.calls.map(([event]) => event);
+        expect(rows).toEqual([
+          expect.objectContaining({
+            eventType: "rest:command.invalid",
+            requestId: command.id,
+            traceId: http.headers["x-request-id"],
+          }),
+          expect.objectContaining({ eventType: "agents:command.invalid", requestId: id }),
+        ]);
+        expect(JSON.stringify(rows)).not.toMatch(/sensitive|private_value|Bearer/);
+      } finally {
+        audit.mockRestore();
+        consumer.disconnect();
+      }
+    });
+    it("should audit hub-assigned IDs and RPC errors once on both direct channels", async () => {
+      const token = await createAdminAccessToken(baseUrl);
+      const consumer = await connectConsumer(baseUrl, token);
+      const agent = await connectAgent(baseUrl, agentAccessToken);
+      const audit = vi.spyOn(socketAudit, "recordSocketAuditEvent").mockResolvedValue(undefined);
+      const ids: unknown[] = [];
+      agent.on("rpc:request", (wire: unknown) => {
+        const cmd = decodeAgentsCommandWirePayload<Record<string, unknown>>(wire);
+        if (cmd.method !== "agent.getHealth") return;
+        ids.push(cmd.id);
+        agent.emit(
+          "rpc:response",
+          encodePayloadFrame({
+            jsonrpc: "2.0",
+            id: cmd.id,
+            error: { code: -32000, message: "private-message" },
+          }),
+        );
+      });
+      try {
+        await registerAgentAndWaitReady(agent, {
+          protocols: ["jsonrpc-v2"],
+          encodings: ["json"],
+          compressions: ["none"],
+        });
+        const body = {
+          agentId: testAgentId,
+          command: { method: "agent.getHealth", jsonrpc: "2.0", params: {} },
+        };
+        const http = await request(baseUrl)
+          .post("/api/v1/agents/commands")
+          .set("Authorization", "Bearer " + token)
+          .send(body)
+          .expect(200);
+        const reply = waitForAgentsCommandResponse<unknown>(consumer);
+        consumer.emit("agents:command", body);
+        const socket = await reply;
+        expect(ids).toHaveLength(2);
+        expect(new Set(ids).size).toBe(2);
+        expect(http.body.requestId).toEqual(ids[0]);
+        expect(socket).toMatchObject({ requestId: ids[1] });
+        const rows = audit.mock.calls.map(([event]) => event);
+        expect(rows).toEqual(
+          ["rest", "agents"].map((channel, i) =>
+            expect.objectContaining({
+              eventType: channel + ":command.rpc_error",
+              requestId: ids[i],
+              payload: { method: "agent.getHealth", rpcCode: -32000 },
+            }),
+          ),
+        );
+        expect(JSON.stringify(rows)).not.toContain("private-message");
+      } finally {
+        audit.mockRestore();
+        consumer.disconnect();
+        agent.disconnect();
+      }
+    });
     it("negotiates protected reads and metadata over HTTP, agents:command and relay without replay", async () => {
       const token = await createAdminAccessToken(baseUrl);
       const consumer = await connectConsumer(baseUrl, token);

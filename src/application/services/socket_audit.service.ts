@@ -9,6 +9,7 @@ import {
   runWithAdvisoryLock,
 } from "../../infrastructure/database/advisory_lock";
 import { socketEvents } from "../../shared/constants/socket_events";
+import { commandAuditEvents } from "../../shared/constants/command_audit";
 import { env } from "../../shared/config/env";
 import { logger } from "../../shared/utils/logger";
 
@@ -172,6 +173,9 @@ const spool = env.socketAuditSpoolDir
   : undefined;
 
 const auditEventQueue: SocketAuditEventInput[] = [];
+// Memory-only tests have no audit backend. Explicit spool tests exercise delivery.
+const isolatedTest = (): boolean =>
+  env.nodeEnv === "test" && env.persistenceMode === "memory" && !spool;
 let auditEventQueueHead = 0;
 let auditBatchDebounceTimer: NodeJS.Timeout | null = null;
 /** Chains flush work so concurrent producers do not drop batches. */
@@ -243,13 +247,40 @@ const insertAuditEventRow = async (
   `;
 };
 
-/**
- * Flushes a batch of queued audit events using a single multi-row INSERT
- * (`prismaClient.auditEvent.createMany`). This replaces the previous loop of
- * one INSERT per row inside a transaction (~Nx round-trips) with a single
- * bulk write. createMany does not return generated columns, but the audit
- * table is fire-and-forget so we don't need them.
- */
+const directEvents = new Set(commandAuditEvents);
+
+// Bind a single JSON parameter for direct commands. This keeps Prisma from building
+// hundreds of individual bindings on the event loop at each batch boundary.
+const insertAuditBatch = async (batch: SocketAuditEventInput[]): Promise<void> => {
+  const data = batch.map((row) => ({
+    id: randomUUID(),
+    eventType: row.eventType,
+    actorSocketId: row.actorSocketId ?? null,
+    actorUserId: row.actorUserId ?? null,
+    actorRole: row.actorRole ?? null,
+    direction: row.direction ?? null,
+    conversationId: row.conversationId ?? null,
+    agentId: row.agentId ?? null,
+    requestId: row.requestId ?? null,
+    streamId: row.streamId ?? null,
+    traceId: row.traceId ?? null,
+    payloadJson: (row.payload ?? null) as Prisma.InputJsonValue,
+  }));
+  if (!batch.every((row) => directEvents.has(row.eventType))) {
+    await prismaClient.auditEvent.createMany({ data });
+    return;
+  }
+  await prismaClient.$executeRaw`
+    INSERT INTO audit_events (id, event_type, actor_user_id, actor_role, direction,
+                              agent_id, request_id, trace_id, payload_json)
+    SELECT id, "eventType", "actorUserId", "actorRole", direction,
+           "agentId", "requestId", "traceId", "payloadJson"
+    FROM jsonb_to_recordset(${JSON.stringify(data)}::jsonb)
+      AS events(id text, "eventType" text, "actorUserId" text, "actorRole" text,
+                direction text, "agentId" text, "requestId" text, "traceId" text, "payloadJson" jsonb)
+  `;
+};
+
 const performAuditFlush = async (): Promise<void> => {
   if (auditBatchDebounceTimer) {
     clearTimeout(auditBatchDebounceTimer);
@@ -269,22 +300,7 @@ const performAuditFlush = async (): Promise<void> => {
     await trackPendingAuditOperation(
       (async () => {
         try {
-          await prismaClient.auditEvent.createMany({
-            data: batch.map((row) => ({
-              id: randomUUID(),
-              eventType: row.eventType,
-              actorSocketId: row.actorSocketId ?? null,
-              actorUserId: row.actorUserId ?? null,
-              actorRole: row.actorRole ?? null,
-              direction: row.direction ?? null,
-              conversationId: row.conversationId ?? null,
-              agentId: row.agentId ?? null,
-              requestId: row.requestId ?? null,
-              streamId: row.streamId ?? null,
-              traceId: row.traceId ?? null,
-              payloadJson: (row.payload ?? null) as Prisma.InputJsonValue,
-            })),
-          });
+          await insertAuditBatch(batch);
           auditMetrics.writesSucceeded += batch.length;
         } catch (error: unknown) {
           if (isAuditTableMissing(error)) {
@@ -336,6 +352,7 @@ export const flushPendingSocketAuditEvents = async (): Promise<void> => {
 };
 
 const acceptAuditEvent = (input: SocketAuditEventInput): boolean => {
+  if (isolatedTest()) return false;
   auditMetrics.writesAttempted += 1;
 
   if (shouldSampleSkipHighVolumeAudit(input)) {
@@ -434,6 +451,7 @@ export const pruneSocketAuditOlderThanDays = async (
   retentionDays = defaultRetentionDays,
   options?: { readonly batchSize?: number },
 ): Promise<number> => {
+  if (isolatedTest()) return 0;
   auditMetrics.pruneRuns += 1;
 
   if (!(await canUseAuditTable())) {
@@ -509,6 +527,7 @@ export const startSocketAuditRetentionScheduler = (options?: {
   readonly batchSize?: number;
 }): void => {
   spool?.start();
+  if (isolatedTest()) return;
   if (retentionTimer) {
     return;
   }

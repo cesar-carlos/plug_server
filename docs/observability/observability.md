@@ -419,6 +419,66 @@ Isto cobre capacidade, custo de CPU no caminho quente, impacto de auditoria e
 degradacao funcional. Para presets de tuning e rollout, ver
 `docs/performance/performance_hub_agent.md`.
 
+## Auditoria individual de comandos
+
+O hub registra em `audit_events` um resultado por item JSON-RPC de
+`POST /api/v1/agents/commands` e `agents:command`. O prefixo de `event_type`
+é `rest:command.` ou `agents:command.`. O sufixo descreve o resultado observado
+pelo hub antes da entrega ao cliente.
+
+| Sufixo | Interpretação |
+| --- | --- |
+| `success` | Resposta RPC bem-sucedida. |
+| `rpc_error` | O agente respondeu com erro, inclusive quando o HTTP retorna 200. |
+| `invalid`, `limited`, `denied` | Validação, limite ou recusa pelo hub. |
+| `offline` | Agente desconectado antes do envio. |
+| `unknown`, `aborted`, `failed` | Resultado explicitamente incerto, espera interrompida ou outra falha. Verifique o estado antes de decidir sobre qualquer nova execução. |
+| `notification`, `stream` | Notificação aceita ou stream aberto. A conclusão da operação e o recebimento pelo cliente continuam sem confirmação. |
+
+O registro começa após a autenticação e as verificações de conta do canal.
+Inclui recusas na validação do comando e nos limites específicos da rota ou
+do evento. Falhas anteriores, como JSON HTTP ilegível, bloqueio global,
+handshake recusado ou desconexão antes de preparar o evento, podem ficar
+fora dessa trilha. Um lote vazio ou acima do limite gera um único registro
+de recusa. Em lotes válidos, a correlação usa o ID de cada item, mesmo com
+respostas fora de ordem. Cada nova tentativa do cliente tem registro próprio.
+
+- `request_id` prioriza o UUID do comando, inclusive quando atribuído pelo
+  hub. Na ausência dele, pode usar o UUID da resposta ou do transporte.
+  `trace_id` guarda o UUID HTTP ou, no Socket, o UUID disponível do lote.
+  Identificadores livres são omitidos. A chave única do evento é `id`.
+- `actor_user_id` identifica o principal autenticado conforme `actor_role`
+  (`user` ou `client`). `agent_id` indica o destino solicitado, inclusive
+  quando o acesso foi recusado. Só UUIDs são armazenados nesses campos.
+- Sem fila persistente, `payload_json` admite apenas `method` do catálogo e
+  `rpcCode` inteiro de −32768 a −32000 quando conhecido. Com a fila persistente,
+  permanecem canal, resultado e identificadores permitidos. O payload é omitido.
+  O hub exclui texto SQL, parâmetros, dados de resposta, mensagens de erro,
+  tokens e cabeçalhos livres dessa auditoria.
+
+Para investigar uma chamada, filtre por um UUID de correlação e pela janela
+de tempo. A consulta abaixo usa um parâmetro PostgreSQL.
+
+```sql
+SELECT created_at, event_type, request_id, trace_id,
+       payload_json->>'method' AS method, payload_json->>'rpcCode' AS rpc_code
+FROM audit_events
+WHERE request_id = $1 AND event_type LIKE '%:command.%'
+ORDER BY created_at, id;
+```
+
+Os dois canais compartilham a fila e as métricas da auditoria Socket.
+Some um evento por item direto ao dimensionar a capacidade. A amostragem
+`SOCKET_AUDIT_HIGH_VOLUME_SAMPLE_PERCENT` continua limitada aos eventos de
+alto volume do relay. O relay mantém seus pares de pedido e resposta e
+os eventos de controle de conversa. A gravação em lote não espera o banco
+na chamada. O modo imediato opcional também paga o custo da escrita local.
+
+Em testes com `NODE_ENV=test`, persistência resolvida como `memory` e sem
+spool, a auditoria não inicia consultas nem limpeza no PostgreSQL. Para
+verificar a persistência, use `CONTAINER_PERSISTENCE_MODE=prisma` e um
+banco descartável com as migrações aplicadas. A exceção é exclusiva dos testes.
+
 ## Recuperação da auditoria Socket
 
 O aviso `socket_audit_table_missing` indica ausência de `public.audit_events`

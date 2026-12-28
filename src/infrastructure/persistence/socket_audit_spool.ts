@@ -4,9 +4,11 @@ import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from "node
 import { join } from "node:path";
 import { z } from "zod";
 import { socketEvents } from "../../shared/constants/socket_events";
+import { commandAuditEvents } from "../../shared/constants/command_audit";
 
 const allowed = new Set<string>([
   ...Object.values(socketEvents),
+  ...commandAuditEvents,
   "client_token.set",
   "client_token.cleared",
   "other",
