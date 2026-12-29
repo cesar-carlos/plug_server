@@ -205,8 +205,9 @@ leituras simultâneas por Client e processo, com espera de RPC de 30 segundos.
 | --- | --- |
 | 400, 401, 403 | Corrigir parâmetros ou obter autorização vigente |
 | 409, 410 | Conferir capacidade, revisão, integridade e validade do cursor |
-| 422 | O agente recusou a consulta. Não tratar como tabela vazia |
-| 429, 503 | Suspender a carga. Não reenviar automaticamente após despacho incerto |
+| 422 | Outra recusa RPC. Não tratar como tabela vazia |
+| 429 | Pausar a carga e respeitar [`Retry-After`](#controle-de-vazão-por-agente) |
+| 503 | Suspender a carga. Não reenviar automaticamente após despacho incerto |
 
 Não há snapshot entre páginas. A validação de ordem, contagens, escopo,
 metadados e `truncated=false` detecta várias inconsistências, mas alterações
@@ -232,6 +233,34 @@ Execute `npm run db:migrate:deploy` e
 O [teste integrado](../../tests/integration/datasets.postgres.ts) usa HTTP,
 Prisma e Socket.IO reais em loopback com agente simulado. Confira os
 [resultados e limites do ensaio](plano_datasets.md#conciliação-de-vendas).
+
+### Controle de vazão por agente
+
+O hub admite até **960 páginas por agente em uma janela móvel de 60 segundos**.
+Cada página custa uma chamada, inclusive nas continuações. O limite é local
+à réplica da sessão e compartilhado por todos os Clients, canais e modelos
+daquele agente. Reiniciar o hub zera a contagem local. O agente mantém sua
+própria proteção de 1.200 RPCs por minuto, que inclui tráfego de outros
+serviços. A margem de 240 chamadas não garante capacidade reservada.
+Os limites HTTP por IP e de concorrência por Client continuam independentes.
+
+O hub verifica a permissão e o limite antes de enviar e repete a verificação
+após a fila. A recusa de vazão local devolve HTTP 429 sem consumir o cursor.
+A validade original de cinco minutos continua correndo. Se a página já foi
+despachada, o cursor fica consumido, mesmo quando o agente recusa a leitura.
+O hub nunca repete a consulta.
+
+O erro JSON-RPC `-32013` com ID correspondente também resulta em HTTP 429
+e suspende novas leituras desse agente. O cabeçalho `Retry-After` informa
+o tempo mínimo em segundos inteiros, arredondado para cima. O hub aceita
+`error.data.retry_after_ms` inteiro de 1 a 60.001 ms e usa 61 segundos
+se a indicação faltar ou for inválida. A resposta não inclui a mensagem
+nem os demais dados enviados pelo agente.
+
+Ao receber 429, aguarde antes de solicitar outra página. O cabeçalho sozinho
+não comprova se houve despacho. Não faça reenvio automático. Se o cursor já
+foi consumido ou expirou, descarte a extração incompleta e preserve a última
+importação válida. Uma nova leitura exige autorização vigente.
 
 ### Benchmark de Datasets
 

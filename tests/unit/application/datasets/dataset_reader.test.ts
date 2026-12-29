@@ -174,3 +174,164 @@ it("expires without accepting a replay and rejects invalid token configuration w
   }
   expect(() => parseDatasetTokens("private-value")).toThrow(/^Invalid DATASET_READ_TOKENS_JSON$/);
 });
+
+it.each([
+  [1001, 1001],
+  [60001, 60001],
+  [undefined, 61000],
+  [0, 61000],
+  [-1, 61000],
+  [60002, 61000],
+  [1.5, 61000],
+  ["3", 61000],
+])(
+  "maps correlated -32013 with delay %s without replay or leaking details",
+  async (delay, expected) => {
+    const dispatch = vi.fn<DatasetBridge["dispatch"]>(async ({ command, authorizeDataset }) => {
+      await authorizeDataset();
+      return {
+        requestId: "ref",
+        response: {
+          jsonrpc: "2.0",
+          id: command.id,
+          error: {
+            code: -32013,
+            message: "secret",
+            data: { retry_after_ms: delay, sql: "secret" },
+          },
+        },
+      };
+    });
+    const reader = new DatasetReader(
+      { resolve: async () => [grant] },
+      { dispatch, token: () => "fixture", check: vi.fn() },
+    );
+    const clock = vi.spyOn(Date, "now").mockReturnValue(500);
+    try {
+      const read = (): ReturnType<DatasetReader["execute"]> =>
+        reader.execute(session, "vendas", request, new AbortController().signal, "ref");
+      await expect(read()).rejects.toMatchObject({
+        statusCode: 429,
+        code: "TOO_MANY_REQUESTS",
+        details: { retry_after_ms: expected },
+      });
+      await expect(read()).rejects.toMatchObject({ statusCode: 429 });
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      clock.mockReturnValue(500 + Number(expected));
+      await expect(read()).rejects.toMatchObject({ statusCode: 429 });
+      expect(dispatch).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it("keeps a continuation when the last slot is taken while it waits, then admits it exactly once", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+  let emitted = 0;
+  let release!: () => void;
+  const available = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let queued = false;
+  const dispatch: DatasetBridge["dispatch"] = async ({ command, authorizeDataset }) => {
+    if (queued) {
+      queued = false;
+      await available;
+    }
+    await authorizeDataset();
+    emitted++;
+    const next = command.method === "sql.execute" && Boolean(command.params.options?.cursor);
+    return {
+      requestId: "ref",
+      response: {
+        jsonrpc: "2.0",
+        id: command.id,
+        result: {
+          rows: [
+            {
+              id: next ? 2 : 1,
+              empresa: 1,
+              filial: 3,
+              data_venda: "2026-01-01",
+              valor_total: "10.00",
+            },
+          ],
+          truncated: false,
+          row_count: 1,
+          pagination: {
+            page: next ? 2 : 1,
+            page_size: 1,
+            returned_rows: 1,
+            has_next_page: !next && emitted === 1,
+            has_previous_page: next,
+            ...(!next && emitted === 1 ? { next_cursor: "native" } : {}),
+          },
+        },
+      },
+    };
+  };
+  const other = { ...grant, clientId: "second", channel: "excel" as const };
+  const reader = new DatasetReader(
+    { resolve: async (hash) => [hash === "second" ? other : grant] },
+    { dispatch, token: () => "fixture", check: vi.fn() },
+  );
+  const read = (cursor?: string | null, second = false): ReturnType<DatasetReader["execute"]> =>
+    reader.execute(
+      second ? { hash: "second", grants: [other] } : session,
+      "vendas",
+      { ...request, pagination: { pageSize: 1, cursor } },
+      new AbortController().signal,
+      "ref",
+    );
+  try {
+    const { pagination } = await read();
+    expect(pagination.nextCursor).toBeTruthy();
+    for (let n = 1; n < 959; n++) await read(undefined, true);
+    queued = true;
+    const waiting = read(pagination.nextCursor);
+    await read(undefined, true);
+    release();
+    await expect(waiting).rejects.toMatchObject({
+      statusCode: 429,
+      details: { retry_after_ms: 60001 },
+    });
+    clock.mockReturnValue(60000);
+    await expect(read(pagination.nextCursor)).rejects.toMatchObject({
+      statusCode: 429,
+      details: { retry_after_ms: 1 },
+    });
+    expect(emitted).toBe(960);
+    clock.mockReturnValue(60001);
+    const result = await Promise.allSettled([
+      read(pagination.nextCursor),
+      read(pagination.nextCursor),
+    ]);
+    expect(result.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(result.find((r) => r.status === "rejected")).toMatchObject({
+      reason: { statusCode: 410 },
+    });
+    expect(emitted).toBe(961);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("never lets an uncorrelated error throttle the agent or disclose its contents", async () => {
+  const dispatch = vi.fn<DatasetBridge["dispatch"]>(async ({ authorizeDataset }) => {
+    await authorizeDataset();
+    return {
+      requestId: "ref",
+      response: { jsonrpc: "2.0", id: "wrong", error: { code: -32013, message: "secret" } },
+    };
+  });
+  const reader = new DatasetReader(
+    { resolve: async () => [grant] },
+    { dispatch, token: () => "fixture", check: vi.fn() },
+  );
+  for (let n = 0; n < 2; n++)
+    await expect(
+      reader.execute(session, "vendas", request, new AbortController().signal, "ref"),
+    ).rejects.toMatchObject({ statusCode: 409, code: "DATASET_PAGE_INVALID" });
+  expect(dispatch).toHaveBeenCalledTimes(2);
+});

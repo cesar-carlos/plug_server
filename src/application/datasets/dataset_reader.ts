@@ -3,7 +3,8 @@ import type { DatasetRepository, DatasetTarget, ReadGrant } from "../../domain/p
 import type { DispatchRpcResult } from "../agent_commands/execute_agent_command";
 import { commandOutcomeUnknown } from "../../shared/errors/uncertain_delivery";
 import { AppError } from "../../shared/errors/app_error";
-import { forbidden, serviceUnavailable, tooManyRequests } from "../../shared/errors/http_errors";
+import { forbidden, serviceUnavailable } from "../../shared/errors/http_errors";
+import { AgentThrottle, DatasetRateLimit, DatasetThrottle } from "./dataset_rate_limit";
 import { keyHash } from "./dataset_admin";
 import { DatasetCursors } from "./dataset_cursors";
 import { assertDatasetPageSize } from "./dataset_page_size";
@@ -29,6 +30,7 @@ const maxInFlight = 2;
 const timeoutMs = 30000;
 export class DatasetReader {
   private readonly cursors = new DatasetCursors();
+  private readonly rate = new DatasetRateLimit();
   private readonly inflight = new Map<string, number>();
   constructor(
     private readonly repository: Pick<DatasetRepository, "resolve">,
@@ -94,7 +96,7 @@ export class DatasetReader {
     )
       throw forbidden();
     const active = this.inflight.get(grant.clientId) ?? 0;
-    if (active >= maxInFlight) throw tooManyRequests();
+    if (active >= maxInFlight) throw new DatasetThrottle(1000);
     this.inflight.set(grant.clientId, active + 1);
     const rpcId = randomUUID();
     let count: number | undefined;
@@ -115,7 +117,8 @@ export class DatasetReader {
           pagination.pageSize,
         ]),
       );
-      const position = this.cursors.take(binding, pagination.cursor);
+      const position = this.cursors.peek(binding, pagination.cursor);
+      this.rate.check(agentId);
       const authorizeDataset = async (): Promise<void> => {
         const { grant: fresh } = this.permit(
           { hash, grants: await this.repository.resolve(hash, { agentId, datasetId }) },
@@ -138,7 +141,13 @@ export class DatasetReader {
         command: readCommand(grant, request, token, rpcId, position.native),
         timeoutMs,
         signal,
-        authorizeDataset,
+        authorizeDataset: async () => {
+          await authorizeDataset();
+          // Recheck after queueing. Admission and cursor consumption must not yield.
+          this.rate.admit(agentId, () => {
+            if (pagination.cursor) this.cursors.take(binding, pagination.cursor);
+          });
+        },
       });
       if (!("response" in result)) throw serviceUnavailable();
       const page = verifyPage(
@@ -167,6 +176,7 @@ export class DatasetReader {
         schemaVersion: detail.schemaVersion,
       };
     } catch (error) {
+      if (error instanceof AgentThrottle) this.rate.pause(agentId, error.waitMs);
       if (
         error instanceof AppError &&
         [

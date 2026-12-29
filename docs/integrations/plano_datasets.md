@@ -152,6 +152,29 @@ log do hub. A série completa acima foi reiniciada com pausas idênticas e o
 mesmo limite do agente. O limite HTTP global foi ampliado apenas no hub de
 teste. A vazão por bloco não estima a capacidade sustentada em produção.
 
+### Ensaio local de controle de vazão
+
+Em 29/12/2026, uma rodada separada validou o [tratamento de HTTP 429](datasets.md#controle-de-vazão-por-agente)
+com as alterações locais sobre o hub `9abae0a` e o agente `46e30b3e`.
+Esses commits identificam as bases anteriores à mudança. O ensaio usou
+dados sintéticos, PostgreSQL 16.15 descartável, agente em Release e SQL
+Anywhere 16. Cada credencial ficou restrita ao seu uso. O token de Vendas
+não concedeu acesso a `agent.getHealth`.
+
+1. Após 960 leituras, o hub recusou três páginas antes do envio, com
+   `Retry-After: 25`. Passados 62 segundos, o cliente de teste completou
+   as duas extrações pendentes, de 250 e 1.000 linhas por página. Uma
+   segunda apresentação do cursor usado recebeu 410.
+2. Em nova janela, 1.200 chamadas autenticadas de saúde ocuparam o limite
+   do agente. A próxima leitura foi recusada com `-32013` e 55.864 ms de
+   espera. O hub devolveu 429 com `Retry-After: 56` e bloqueou outra chave
+   durante a pausa. Após 57,15 segundos, novas extrações terminaram no
+   mesmo socket. Não houve reenvio automático.
+3. As 1.054 requisições HTTP incluíram cinco respostas 429 e nenhuma 422.
+   Os 987 IDs de leitura coincidiram nas duas pontas. Uma chamada parou na
+   proteção do agente. As outras 986 leram 241.096 linhas, com 986 rollbacks
+   e conexões fechadas. O hub terminou sem duplicações nem fila pendente.
+
 ## Evidências da revisão
 
 - A [primeira CI](https://github.com/cesar-carlos/plug_server/actions/runs/52391146913)

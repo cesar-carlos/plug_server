@@ -18,7 +18,7 @@ interface Position {
 /** Single-process affinity. A failed continuation cannot be replayed or silently restarted. */
 export class DatasetCursors {
   private readonly active = new Map<string, { position: Position; expires: number }>();
-  take(binding: string, cursor?: string | null): Position {
+  peek(binding: string, cursor?: string | null): Position {
     if (!cursor) return { binding, page: 1, last: 0, seen: new Set() };
     const entry = this.active.get(cursor);
     if (!entry || entry.expires <= Date.now() || entry.position.binding !== binding)
@@ -26,8 +26,12 @@ export class DatasetCursors {
         statusCode: 410,
         code: "DATASET_CURSOR_INVALID",
       });
-    this.active.delete(cursor);
     return entry.position;
+  }
+  take(binding: string, cursor?: string | null): Position {
+    const position = this.peek(binding, cursor);
+    if (cursor) this.active.delete(cursor);
+    return position;
   }
   advance(
     position: Position,

@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- [Controle de vazão de Datasets](docs/integrations/datasets.md#controle-de-vazão-por-agente) limita as leituras a 960 páginas por minuto por agente na réplica. O hub preserva o cursor quando recusa a página antes do despacho e traduz o erro RPC `-32013` em HTTP 429 com `Retry-After`, sem reenviar a consulta.
+
 - [Datasets](docs/integrations/datasets.md#limite-de-linhas-por-página) limita `max_rows` ao tamanho de cada página, inclusive nas continuações. Isso evita recusas de leitura por um limite de transporte maior que o permitido para materialização. A API pública e a bridge genérica permanecem iguais.
 
 - REST 2.6.0 adiciona [Datasets de leitura](docs/integrations/datasets.md) com credenciais por integração, cadastro e revogação por fonte. O módulo começa desativado. A bridge preserva os pedidos antigos e informa capacidades opcionais de paginação protegida e descrição parametrizada.

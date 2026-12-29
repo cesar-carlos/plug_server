@@ -5,6 +5,7 @@ import {
   isGuardedQueryResponse,
 } from "../../shared/validators/sql_query_metadata";
 import { isRecord } from "../../shared/utils/rpc_types";
+import { AgentThrottle } from "./dataset_rate_limit";
 import type { ReadGrant, Template } from "../../domain/ports/dataset.port";
 import {
   bridgeSingleCommandSchema,
@@ -163,6 +164,8 @@ export function verifyPage(
 ): VerifiedPage {
   if (!isRecord(response) || !isGuardedQueryResponse("sql.execute", response) || response.id !== id)
     invalidPage();
+  if (isRecord(response.error) && response.error.code === -32013)
+    throw new AgentThrottle(response.error.data);
   if ("error" in response)
     throw new AppError("Dataset read refused.", {
       statusCode: 422,

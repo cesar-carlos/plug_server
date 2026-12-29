@@ -79,6 +79,23 @@ function operation(
         }
       : {}),
     responses: {
+      ...(body === datasetRequest
+        ? {
+            "429": {
+              description:
+                "Dataset admission or agent rate limit. Pause the import. Never replay a dispatched request automatically.",
+              headers: {
+                "Retry-After": {
+                  description: "Minimum wait in whole seconds when the limiter provides a delay.",
+                  schema: { type: "integer", minimum: 1 },
+                },
+              },
+              content: {
+                "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } },
+              },
+            },
+          }
+        : {}),
       "200": {
         description: "Authorized result. Secrets are returned once on issue only.",
         content: {

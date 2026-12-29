@@ -102,6 +102,7 @@ it("authorizes explicit publications independently and reconciles Vendas over th
   let sent = 0;
   let limit = 2501;
   let failure = false;
+  let throttled = false;
   const sizes: number[] = [];
   const markers = new Map<string, number>();
   const source = Array.from({ length: 2501 }, (_, i) => ({
@@ -202,13 +203,19 @@ it("authorizes explicit publications independently and reconciles Vendas over th
       expect(sql).toMatch(/ORDER BY id$/);
       const pageSize = stock ? stockPageSize : pagination.pageSize;
       // A guarded read must not inherit the negotiated 50,000-row materialization budget.
-      if (failure || options.max_rows !== pageSize) {
+      if (failure || throttled || options.max_rows !== pageSize) {
         socket.emit(
           "rpc:response",
           encodePayloadFrame({
             jsonrpc: "2.0",
             id: command.id,
-            error: { code: -32000, message: readToken },
+            error: throttled
+              ? {
+                  code: -32013,
+                  message: readToken,
+                  data: { retry_after_ms: 1501, private: readToken },
+                }
+              : { code: -32000, message: readToken },
           }),
         );
         return;
@@ -448,8 +455,24 @@ it("authorizes explicit publications independently and reconciles Vendas over th
     failure = true;
     const denied = await post(url, mcp.key, query).expect(422);
     expect(denied.text).not.toContain(readToken);
+    failure = false;
+    const waiting = (await read(excel.key, query)).pagination.nextCursor;
+    const beforeThrottle = sent;
+    throttled = true;
+    const limited = await post(stockUrl, mcp.key, stockQuery).expect(429);
+    expect(limited.headers["retry-after"]).toBe("2");
+    expect(limited.body.code).toBe("TOO_MANY_REQUESTS");
+    expect(limited.text).not.toContain(readToken);
+    throttled = false;
+    const paused = await post(url, excel.key, next(waiting)).expect(429);
+    expect(Number(paused.headers["retry-after"])).toBeGreaterThan(0);
+    expect(sent).toBe(beforeThrottle + 1);
     await change({ kind: "revoke", credentialId: mcp.credentialId });
     await post(url, mcp.key, query).expect(403);
+    await new Promise((resolve) => setTimeout(resolve, 1550));
+    await post(url, excel.key, next(waiting)).expect(200);
+    await post(url, excel.key, next(waiting)).expect(410);
+    expect(sent).toBe(beforeThrottle + 2);
     await change({ kind: "enable", enabled: false });
     await post(url, excel.key, query).expect(403);
     await post(credentials, admin, { kind: "withdraw", credentialId: bi.credentialId }).expect(200);
