@@ -288,8 +288,9 @@ da nova série passaram nos limites de p95 e vazão. O ensaio local de perda
 do plano também confirmou a leitura da nova geração da publicação e o
 bloqueio após revogação. Os perfis variam simultaneamente o tamanho da
 página e a quantidade de concessões. Compare versões dentro de cada perfil.
-Para resultados com o agente e o driver reais, consulte a
-[conciliação anterior](plano_datasets.md#conciliação-de-vendas).
+Para a medição de Vendas com agente Windows, driver real e SQL Anywhere 16,
+consulte a [comparação em Release](plano_datasets.md#desempenho-com-o-agente-em-release).
+Ela mantém o hub fixo e mede o efeito das mudanças do agente.
 
 ### Suspensão e reversão
 

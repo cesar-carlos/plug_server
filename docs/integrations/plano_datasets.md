@@ -14,7 +14,7 @@ a numeração mais detalhada do plano de integração Power BI.
 | --- | --- | --- |
 | 1. Diagnóstico em paralelo | 0 e parte da 1 | Concluído para o hub. Em `24e7251` já existiam autenticação, vínculo Client × agente e despacho de RPC. Faltavam catálogo e publicação por integração. |
 | 2. Implementação após o driver e o agente | Parte da 1 e fase 2 | Backend concluído. [`59fb51c`](https://github.com/cesar-carlos/plug_server/commit/59fb51cc5ac99b37d82e99765fc6d69c8e480467) adicionou Datasets e REST 2.6.0. [`15e8d24`](https://github.com/cesar-carlos/plug_server/commit/15e8d2450cb2625cbbd8d464c8bfce03cf2b1f37) corrigiu a transição de banco. |
-| 3. Homologação ponta a ponta | 3 e 4 | Vendas passou pela [API até o SQL Anywhere 16](#vendas-no-sql-anywhere-16) com dados sintéticos e ajustes locais no hub e no agente. Faltam a validação de negócio do ERP e a importação pelos consumidores. |
+| 3. Homologação ponta a ponta | 3 e 4 | Vendas passou pela [API até o SQL Anywhere 16](#vendas-no-sql-anywhere-16) com dados sintéticos, incluindo a [comparação com o agente em Release](#desempenho-com-o-agente-em-release). Faltam a validação de negócio do ERP e a importação pelos consumidores. |
 
 O escopo aprovado cobre o servidor, testes e documentação. O conector Power
 Query, o pacote `.mez` e o gateway pertencem à integração externa. Mutações,
@@ -106,6 +106,51 @@ medição. O p95 da extração inclui a leitura das três páginas pela API.
 O hub chegou a dois pedidos em voo. O agente mediu no máximo uma conexão
 ODBC simultânea. Os tempos descrevem esse ensaio em loopback. A homologação
 de Estoque com o driver real e a capacidade em produção continuam em aberto.
+
+### Desempenho com o agente em Release
+
+Em 29/12/2026, o [hub `971a794`](https://github.com/cesar-carlos/plug_server/commit/971a7949783ebad5de3972cb84cdf167da5e7422)
+ficou fixo nas quatro rodadas em loopback. A API de Datasets usou Prisma
+com PostgreSQL 16.15 descartável e 52 migrações. O agente Windows x64 em
+Release recebeu os pedidos por Socket.IO e leu a mesma base sintética pelo
+`odbc_fast` 5.3.1 e SQL Anywhere 16. A referência A foi
+[`d518ea1f`](https://github.com/cesar-carlos/plug_agente/commit/d518ea1fb8dd902b64dd839cc7e397f627856297).
+B incluiu as otimizações do agente sobre essa base. Ambos usaram a mesma
+entrada de teste, sem interface gráfica.
+
+Cada tempo abaixo cobre uma extração HTTP de 2.501 vendas até a leitura e
+decodificação da última página. Para cada perfil e versão, os percentis
+usam as 100 amostras reunidas de duas rodadas, por posto mais próximo.
+A vazão soma as linhas das extrações simultâneas no tempo medido.
+
+| Linhas por página | Extrações simultâneas | Mediana A → B (ms) | p95 A → B (ms) | Redução p95 | p99 A → B (ms) | Linhas/s A → B |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.000 | 1 | 224,2 → 100,5 | 294,2 → 135,8 | 53,8% | 313,0 → 138,4 | 10.626 → 23.188 |
+| 250 | 1 | 691,2 → 327,4 | 900,3 → 386,0 | 57,1% | 979,0 → 420,9 | 3.418 → 7.429 |
+| 1.000 | 2 | 307,5 → 136,1 | 444,6 → 164,1 | 63,1% | 479,0 → 197,4 | 13.988 → 33.588 |
+| 250 | 2 | 1.087,0 → 404,0 | 1.420,4 → 531,5 | 62,6% | 1.469,5 → 575,0 | 4.281 → 11.344 |
+
+**Como repetir.** Manter hub, fonte e permissões fixos. Reiniciar apenas
+o agente entre A1, B1, B2 e A2. Seguir a ordem da tabela nas duas primeiras
+rodadas e a ordem inversa nas duas últimas. Por perfil, aquecer com quatro
+extrações e medir outras 50. Pausar 62 segundos entre os blocos de uma e duas
+extrações simultâneas, antes do próximo aquecimento. As 800 medições excluem
+as pausas e os 64 aquecimentos. Houve compilação concorrente no início de A1.
+Só no par B2/A2, sem essa interferência, o p95 caiu entre 48,2% e 64,7%.
+
+**Integridade.** Cada extração completa preservou a ordem, os valores e o
+total de R$ 25.010,00. Incluindo controles e aquecimento, foram 6.253
+requisições HTTP, 6.179 sucessos e 74 recusas esperadas (400, 401, 403 e
+410). Os 6.136 IDs de leitura coincidiram nas duas pontas, sem duplicações.
+O agente leu 2.204.880 linhas, com 6.136 rollbacks e conexões fechadas.
+
+**Limite observado.** Na tentativa inicial sem pausas, B1 recebeu dois
+HTTP 422 após 1.199 leituras e uma chamada de perfil em menos de um minuto.
+As duas requisições foram recusadas antes do dispatcher, em linha com a
+janela móvel de 1.200 RPCs do agente. O código RPC original não ficou no
+log do hub. A série completa acima foi reiniciada com pausas idênticas e o
+mesmo limite do agente. O limite HTTP global foi ampliado apenas no hub de
+teste. A vazão por bloco não estima a capacidade sustentada em produção.
 
 ## Evidências da revisão
 
