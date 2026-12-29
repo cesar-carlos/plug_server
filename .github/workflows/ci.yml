@@ -444,7 +444,7 @@ jobs:
           npm --prefix datasets-base ci --prefer-offline
           npm --prefix datasets-base run db:generate
           cp tests/helpers/dataset_grants.ts datasets-base/tests/helpers/
-          cp tests/performance/{datasets.bench,dataset_bench_report}.ts datasets-base/tests/performance/
+          cp tests/performance/{datasets.bench,dataset_bench_report,dataset_bench_workload}.ts datasets-base/tests/performance/
           cp tests/config/vitest.datasets-perf.config.mjs datasets-base/tests/config/
           DATABASE_URL=postgresql://ci:ci@127.0.0.1:5432/datasets_template npm run db:migrate:deploy
           mkdir -p tmp/datasets-bench

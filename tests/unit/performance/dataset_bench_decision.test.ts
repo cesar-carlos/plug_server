@@ -1,0 +1,145 @@
+import { randomUUID } from "node:crypto";
+import { expect, it, vi } from "vitest";
+import { verifyControls } from "../../performance/dataset_bench_controls";
+import type { ShadowPair } from "../../performance/dataset_bench_evidence";
+import {
+  assessDatasetRound,
+  classifyProfile,
+  confirmDatasetRound,
+} from "../../performance/dataset_bench_decision";
+import {
+  datasetSchedule,
+  shadowSamples,
+  shadowWarmups,
+} from "../../performance/dataset_bench_schedule";
+import { datasetProfiles } from "../../performance/dataset_bench_report";
+
+function trial(order: number[]): ShadowPair["base"] {
+  return {
+    run: randomUUID(),
+    node: process.version,
+    platform: process.platform,
+    arch: process.arch,
+    warmups: shadowWarmups,
+    samples: shadowSamples,
+    profiles: order.map((index) => {
+      const profile = datasetProfiles[index]!;
+      return {
+        ...profile,
+        dispatches: shadowSamples * 2,
+        rows: shadowSamples * 2 * profile.pageSize,
+        extractionMs: Array.from({ length: shadowSamples }, () => 100),
+        pages: Array.from({ length: 2 * (shadowSamples + shadowWarmups) }, () => ({
+          page: 50,
+          initial: 3,
+          before: 2,
+          after: 4,
+          postgres: 6,
+          outbound: 1,
+          inbound: 1,
+        })),
+        gcMs: Array.from({ length: 2 * (shadowSamples + shadowWarmups) }, () => 0),
+      };
+    }),
+  };
+}
+function round(): ShadowPair[] {
+  return datasetSchedule().map((s) => ({ base: trial(s.order), head: trial(s.order) }));
+}
+const ratios = (latency = 1, rate = 1): { latency: number; rate: number }[] =>
+  Array.from({ length: 4 }, () => ({ latency, rate }));
+
+it.each([
+  [5.4375, 97.55514705882354, "passed"],
+  [5.4375, 97.55514705882354 + 0.00001, "failed"],
+  [5.4375, 97.55514705882354 - 0.00001, "passed"],
+  [15.33, 15.33 * 1.05, "passed"],
+  [15.33, 15.33 * 1.05 + 0.00001, "failed"],
+] as const)("preserves the exact multiplication boundary for %s and %s", (ms, last, status) => {
+  const data = round();
+  for (const [i, pair] of data.entries())
+    for (const side of ["base", "head"] as const) {
+      const p = pair[side].profiles.find((v) => v.dataset === "vendas" && v.pageSize === 250)!;
+      const candidate = side === "head" && datasetSchedule()[i]!.group === "change";
+      p.extractionMs = p.extractionMs.map((_, n) =>
+        candidate && (ms === 15.33 || n === shadowSamples - 1) ? last : ms,
+      );
+      p.pages = p.pages.map((_, n) => ({
+        page: (p.extractionMs[Math.floor(n / 2) - shadowWarmups] ?? ms) / 2,
+        initial: 0.2,
+        before: 0.3,
+        after: 0.1,
+        postgres: 0.45,
+        outbound: 0.2,
+        inbound: 0.2,
+      }));
+    }
+  expect(assessDatasetRound(data).status).toBe(status);
+});
+
+it("accepts equality at both boundaries and detects stable degradation", () => {
+  expect(classifyProfile(ratios(), ratios(1.05, 0.85)).status).toBe("passed");
+  expect(classifyProfile(ratios(), ratios(1.051)).status).toBe("failed");
+  expect(classifyProfile(ratios(), ratios(1, 0.849)).status).toBe("failed");
+  expect(assessDatasetRound(round()).status).toBe("passed");
+});
+it("blocks contradictory evidence, including a three-to-one vote with noisy controls", () => {
+  const control = ratios(1.14);
+  control[3]!.latency = 1.01;
+  expect(classifyProfile(control, ratios(1.11)).status).toBe("inconclusive");
+  for (const latency of [0.86, 1.14])
+    expect(classifyProfile(ratios(latency), ratios()).status).toBe("inconclusive");
+  expect(classifyProfile(ratios(1.03), ratios(1.04)).status).toBe("inconclusive");
+  const one = ratios();
+  one[0]!.rate = 0.84;
+  expect(classifyProfile(ratios(), one).status).toBe("inconclusive");
+  expect(() => classifyProfile([], ratios())).toThrow();
+  expect(() => classifyProfile(ratios(), ratios(NaN))).toThrow();
+});
+it("never accepts an incomplete, corrupt, duplicated or misplaced trial", () => {
+  const data = round(),
+    seen = new Set<string>();
+  assessDatasetRound(data, seen);
+  expect(() => assessDatasetRound(data, seen)).toThrow();
+  expect(() => assessDatasetRound(data.slice(1))).toThrow();
+  for (const corrupt of [
+    (r: ReturnType<typeof trial>) => r.profiles.reverse(),
+    (r: ReturnType<typeof trial>) => r.profiles[0]!.dispatches--,
+    (r: ReturnType<typeof trial>) => (r.profiles[0]!.extractionMs[1] = 105),
+    (r: ReturnType<typeof trial>) => r.profiles[0]!.pages.pop(),
+    (r: ReturnType<typeof trial>) => (r.profiles[0]!.pages[1]!.postgres = 30),
+    (r: ReturnType<typeof trial>) => (r.profiles[0]!.gcMs[2] = 60),
+    (r: ReturnType<typeof trial>) => r.profiles[0]!.rows--,
+    (r: ReturnType<typeof trial>) => (r.run = data[0]!.base.run),
+  ]) {
+    const copy = structuredClone(data);
+    corrupt(copy[1]!.head);
+    expect(() => assessDatasetRound(copy)).toThrow();
+  }
+});
+it("confirms only uncertainty once, without promotion or retries after an error", async () => {
+  for (const status of ["failed", "passed"] as const) {
+    const run = vi.fn(async () => status);
+    expect(await confirmDatasetRound(run)).toBe(status);
+    expect(run).toHaveBeenCalledTimes(1);
+  }
+  for (const second of ["passed", "failed", "inconclusive"] as const) {
+    const run = vi.fn(async () => second).mockResolvedValueOnce("inconclusive");
+    expect(await confirmDatasetRound(run)).toBe(second === "failed" ? "failed" : "inconclusive");
+    expect(run).toHaveBeenCalledTimes(2);
+  }
+  const aborted = vi.fn(async () => {
+    throw new Error("interrupted");
+  });
+  await expect(confirmDatasetRound(aborted)).rejects.toThrow("interrupted");
+  expect(aborted).toHaveBeenCalledTimes(1);
+});
+
+it("calibrates every profile independently on copies, including a throughput-only stall", () => {
+  const data = round();
+  const original = structuredClone(data);
+  const checks = verifyControls(data);
+  expect(checks.filter((c) => c.status === "passed")).toHaveLength(8);
+  expect(checks.filter((c) => c.status === "failed")).toHaveLength(16);
+  expect(data).toEqual(original);
+}, 15000);

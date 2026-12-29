@@ -294,6 +294,82 @@ O artefato `datasets-bench` guarda os dois SHAs e os relatórios disponíveis,
 inclusive em caso de regressão. A etapa `Required` exige sucesso nessa
 comparação nos envios à `main`.
 
+#### Diagnóstico pareado de Datasets
+
+O [workflow de diagnóstico](../../.github/workflows/datasets-shadow.yml) roda
+separadamente nos envios à `main`. A decisão oficial continua em `Datasets bench`.
+Ambos usam a [mesma carga](../../tests/performance/dataset_bench_workload.ts).
+Só o diagnóstico registra tempos por página e altera o desenho experimental.
+
+1. Cada par usa processos independentes e dois clones novos do banco modelo.
+   São quatro pares A/A da revisão anterior e quatro A/B entre anterior e nova.
+   A [ordem](../../tests/performance/dataset_bench_schedule.ts) alterna os lados
+   e coloca cada perfil uma vez em cada posição, na mesma posição dentro do par.
+   Cada perfil tem 32 aquecimentos e 96 extrações medidas. Preserve os picos.
+2. Compare a página inicial e a continuação. `initial`, `before` e `after` medem
+   as consultas de permissão no ingresso, antes do despacho e após a resposta.
+   `postgres` mede o tempo com conexão alocada **dentro** dessas consultas.
+   `outbound` vai do fim da segunda consulta à recepção pelo agente simulado.
+   `inbound` vai daí até o início da terceira consulta e inclui verificação de
+   resposta. Essas janelas incluem trabalho local. Evite somar os percentis ou
+   interpretar sobreposição com GC como prova de causa.
+3. O [comparador](../../tests/performance/dataset_bench_decision.ts) calcula
+   por perfil a razão candidata/base do p95 e da vazão em cada par. Para cada
+   métrica, o maior fator A/A em qualquer direção amplia o intervalo A/B.
+   Divide-se o mínimo por esse fator e multiplica-se o máximo por ele. É uma
+   faixa empírica de variação, sem nível de confiança estatística atribuído.
+   O controle precisa ser estável e a faixa completa deve respeitar p95 ≤ 105%
+   e vazão ≥ 85%. Uma faixa inteiramente em violação com controle estável
+   reprova. Evidência ambígua ou controle instável gera `inconclusive`.
+4. Só uma decisão inconclusiva permite uma confirmação completa. Ela pode
+   confirmar falha ou manter o bloqueio. Uma segunda rodada favorável isolada
+   não aprova. Falha de integridade, interrupção ou amostras faltantes deixam
+   `incomplete`. O processo retorna 0 para aprovação, 2 para reprovação ou
+   incerteza e erro de execução para coleta inválida.
+
+Os [controles sintéticos](../../tests/performance/dataset_bench_controls.ts)
+usam cópias das distribuições por perfil. Igualdade e +4% devem passar.
++5,1%, +8%, +10% e uma pausa que derruba a vazão sem mudar o p95 devem falhar.
+Os testes unitários cobrem também os valores exatos de 105% e 85%.
+
+Para reproduzir, prepare a revisão anterior em outra pasta com dependências,
+Prisma e os mesmos arquivos de medição conforme o workflow. Use exclusivamente
+um PostgreSQL descartável em `127.0.0.1`, com `datasets_test` migrado,
+sem conexões abertas, URL sem parâmetros e permissão para criar os clones.
+Configure `NODE_ENV=test`, `CONTAINER_PERSISTENCE_MODE=prisma`,
+`CONTAINER_EMAIL_SENDER_MODE=noop` e `DATASET_BENCH_ISOLATED=true`.
+
+```sh
+node --import tsx tests/performance/run_dataset_comparison.mjs --base ../referencia
+```
+
+Consulte `tmp/datasets-shadow/<uuid>/decision.json` junto com `plan.json`,
+`history.json`, `round-*.json`, `controls-*.json` e os relatórios individuais.
+Cada tentativa tem IDs próprios. O artefato inclui apenas JSON. Compare fases
+e dispersão dentro da mesma máquina. Antes de trocar o critério oficial,
+valide a estabilidade dos controles e a sensibilidade por perfil em Linux.
+
+##### Ensaio de estabilidade de 29/12/2026
+
+O diagnóstico local comparou `9abae0a` com `fbde3f4` no Windows x64, Node
+26.15.1 e PostgreSQL 16.15 descartável. As duas rodadas foram inconclusivas.
+Os 32 processos verificaram 12.288 extrações medidas e 32.768 páginas
+incluindo aquecimento. Os 48 controles sintéticos deram o resultado esperado.
+
+| Perfil | Mediana dos p95 da base e da candidata (ms) | Confirmação (ms) |
+| --- | ---: | ---: |
+| Vendas/250 | 14,32 → 13,37 | 14,27 → 13,44 |
+| Estoque/250 | 14,18 → 12,93 | 13,44 → 12,80 |
+| Vendas/1.000 | 19,42 → 18,69 | 18,63 → 18,30 |
+| Estoque/1.000 | 18,67 → 17,59 | 19,18 → 17,48 |
+
+Cada mediana resume quatro processos. Em Estoque/250, um par A/A variou
++23,94% na primeira rodada. Na comparação isolada do instrumento antes e
+depois da extração da carga compartilhada, com a aplicação fixa em `fbde3f4`,
+o critério oficial reprovou Estoque/250 (13,05 → 14,50 ms, +11,05%).
+São experimentos distintos. A dispersão impede concluir ganho ou atribuir
+a variação ao HTTP 429. Mantenha o critério oficial e investigue em Linux.
+
 #### Medição local de 29/12/2026
 
 Referência `e74cec0` e candidato local com validação por modelo, consulta

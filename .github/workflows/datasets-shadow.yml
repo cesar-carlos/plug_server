@@ -1,0 +1,75 @@
+name: Datasets diagnostic
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: datasets-shadow-${{ github.ref }}
+  cancel-in-progress: true
+
+# Independent diagnostic. The required CI still runs its original Datasets gate.
+jobs:
+  comparison:
+    name: Paired Datasets measurements
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:20edbde7749f822887a1a022ad526fde0a47d6b2be9a8364433605cf65099416
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: datasets_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d datasets_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/datasets_test
+      CONTAINER_PERSISTENCE_MODE: prisma
+      CONTAINER_EMAIL_SENDER_MODE: noop
+      DATASET_BENCH_ISOLATED: "true"
+      DATASET_BASE_SHA: ${{ github.event.before }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-project
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.before }}
+          path: datasets-base
+          persist-credentials: false
+      - name: Prepare isolated template and identical measurement code
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C datasets-base rev-parse HEAD)" = "$DATASET_BASE_SHA"
+          npm --prefix datasets-base ci --prefer-offline
+          npm --prefix datasets-base run db:generate
+          cp tests/performance/dataset*.ts datasets-base/tests/performance/
+          cp tests/config/vitest.datasets*-perf.config.mjs datasets-base/tests/config/
+          cp tests/helpers/{dataset_grants,test_server,override_env}.ts datasets-base/tests/helpers/
+          cp tests/setup/vitest.{rate_limits,uploads_dir}.ts datasets-base/tests/setup/
+          npm run db:migrate:deploy
+      - name: Measure controls and changes with at most one confirmation
+        run: node --import tsx tests/performance/run_dataset_comparison.mjs --base datasets-base
+      - name: Record the diagnostic verdict
+        if: always()
+        run: |
+          node -e 'const fs=require("node:fs");const files=Array.from(fs.globSync("tmp/datasets-shadow/*/decision.json"));const decision=files.length===1?JSON.parse(fs.readFileSync(files[0],"utf8")):{status:"incomplete"};console.log("### Datasets diagnostic\n\n"+decision.status+" ("+(decision.rounds??[]).join(", ")+")");' >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve only numeric measurements, metadata and decisions
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: datasets-diagnostic-${{ github.run_attempt }}
+          path: tmp/datasets-shadow/*/*.json
+          if-no-files-found: error

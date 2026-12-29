@@ -1,0 +1,61 @@
+import { z } from "zod";
+import { datasetProfiles } from "./dataset_bench_report";
+import { pageSchema } from "./dataset_bench_phases";
+import { datasetSchedule, shadowSamples, shadowWarmups } from "./dataset_bench_schedule";
+
+const pageCount = 2 * (shadowWarmups + shadowSamples);
+const profileSchema = z
+  .strictObject({
+    dataset: z.string(),
+    pageSize: z.number().int().positive(),
+    grants: z.number().int().positive(),
+    dispatches: z.literal(shadowSamples * 2),
+    rows: z.number().int().positive(),
+    extractionMs: z.array(z.number().positive().finite()).length(shadowSamples),
+    pages: z.array(pageSchema).length(pageCount),
+    gcMs: z.array(z.number().finite().nonnegative()).length(pageCount),
+  })
+  .superRefine((p, ctx) => {
+    if (p.rows !== p.pageSize * p.dispatches)
+      ctx.addIssue({ code: "custom", message: "Missing rows" });
+    for (const [i, ms] of p.extractionMs.entries()) {
+      const offset = 2 * (shadowWarmups + i);
+      const sum = (p.pages[offset]?.page ?? 0) + (p.pages[offset + 1]?.page ?? 0);
+      if (Math.abs(ms - sum) > 1e-7)
+        ctx.addIssue({ code: "custom", message: "Page and extraction times disagree" });
+    }
+    if (p.gcMs.some((ms, i) => ms > (p.pages[i]?.page ?? 0) + 1e-7))
+      ctx.addIssue({ code: "custom", message: "Invalid GC overlap" });
+  });
+const trial = z.strictObject({
+  run: z.uuid(),
+  node: z.literal(process.version),
+  platform: z.literal(process.platform),
+  arch: z.literal(process.arch),
+  warmups: z.literal(shadowWarmups),
+  samples: z.literal(shadowSamples),
+  profiles: z.array(profileSchema).length(datasetProfiles.length),
+});
+const pair = z.strictObject({ base: trial, head: trial });
+export type ShadowPair = z.infer<typeof pair>;
+export type ShadowProfile = z.infer<typeof profileSchema>;
+
+export function readDatasetRound(input: unknown, seen: Set<string>): ShadowPair[] {
+  const schedule = datasetSchedule();
+  const pairs = z.array(pair).length(schedule.length).parse(input);
+  for (const [i, p] of pairs.entries())
+    for (const report of [p.base, p.head]) {
+      if (seen.has(report.run)) throw new Error("Reused trial");
+      seen.add(report.run);
+      for (const [j, profile] of report.profiles.entries()) {
+        const expected = datasetProfiles[schedule[i]!.order[j]!]!;
+        if (
+          profile.dataset !== expected.dataset ||
+          profile.pageSize !== expected.pageSize ||
+          profile.grants !== expected.grants
+        )
+          throw new Error("Wrong profile or order");
+      }
+    }
+  return pairs;
+}
