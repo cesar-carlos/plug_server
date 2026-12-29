@@ -16,6 +16,9 @@ import {
   getRestAgentDispatchQueueDepth,
 } from "../../src/presentation/socket/hub/relay/rest_agent_dispatch_queue";
 import { bridgeSingleCommandSchema } from "../../src/shared/validators/agent_command";
+import { PrismaDatasetRepository } from "../../src/infrastructure/repositories/prisma_dataset.repository";
+import { keyHash } from "../../src/application/datasets/dataset_admin";
+import { addDatasetGrants } from "../helpers/dataset_grants";
 
 const target = new URL(env.databaseUrl);
 if (
@@ -401,6 +404,32 @@ it("authorizes explicit publications independently and reconciles Vendas over th
     }).expect(200);
     expect(stockLast.body.data.rows).toEqual(stockSource.slice(stockPageSize));
     expect(stockLast.body.data.pagination).toEqual({ hasMore: false, nextCursor: null });
+    const repo = new PrismaDatasetRepository();
+    const hash = keyHash(mcp.key.slice("Dataset ".length));
+    const target = { agentId, datasetId: "estoque" };
+    const liveGrants = await repo.resolve(hash);
+    expect(liveGrants).toHaveLength(2);
+    const scoped = liveGrants.filter((g) => g.datasetId === "estoque");
+    expect(await repo.resolve(hash, target)).toEqual(scoped);
+    expect(await repo.resolve(hash, { ...target, agentId: randomUUID() })).toEqual([]);
+    expect(await repo.resolve(hash, { ...target, datasetId: "other" })).toEqual([]);
+    await expect(repo.resolve(keyHash(randomUUID()), target)).rejects.toMatchObject({
+      statusCode: 401,
+    });
+    await addDatasetGrants(
+      { agentId, ownerId: owner.id, clientId, credentialId: mcp.credentialId },
+      999,
+    );
+    await expect(repo.resolve(hash, target)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(repo.resolve(hash)).rejects.toMatchObject({ statusCode: 403 });
+    await post(stockUrl, mcp.key, stockQuery).expect(403);
+    await db.dataset.update({
+      where: { agentId_id: { agentId, id: "extra_0" } },
+      data: { enabled: false },
+    });
+    expect(await repo.resolve(hash)).toHaveLength(1000);
+    expect(await repo.resolve(hash, target)).toEqual(scoped);
+    await db.dataset.deleteMany({ where: { agentId, id: { startsWith: "extra_" } } });
     const oldMax = env.socketRestAgentMaxInflight;
     overrideEnv("socketRestAgentMaxInflight", 1);
     const release = await acquireRestAgentDispatchSlot(agentId);

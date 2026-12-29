@@ -400,6 +400,79 @@ jobs:
             bench-base/tmp/socket-bridge-bench.json
           if-no-files-found: warn
 
+  datasets-bench:
+    name: Datasets bench
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:20edbde7749f822887a1a022ad526fde0a47d6b2be9a8364433605cf65099416
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: datasets_template
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d datasets_template"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      NODE_ENV: test
+      CONTAINER_PERSISTENCE_MODE: prisma
+      CONTAINER_EMAIL_SENDER_MODE: noop
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/datasets_test
+      PGHOST: 127.0.0.1
+      PGUSER: ci
+      PGPASSWORD: ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-project
+      - name: Checkout previous main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.before }}
+          path: datasets-base
+          persist-credentials: false
+      - name: Prepare identical workload and empty migrated database
+        run: |
+          set -euo pipefail
+          npm --prefix datasets-base ci --prefer-offline
+          npm --prefix datasets-base run db:generate
+          cp tests/helpers/dataset_grants.ts datasets-base/tests/helpers/
+          cp tests/performance/{datasets.bench,dataset_bench_report}.ts datasets-base/tests/performance/
+          cp tests/config/vitest.datasets-perf.config.mjs datasets-base/tests/config/
+          DATABASE_URL=postgresql://ci:ci@127.0.0.1:5432/datasets_template npm run db:migrate:deploy
+          mkdir -p tmp/datasets-bench
+          git -C datasets-base rev-parse HEAD > tmp/datasets-bench/base.sha
+          git rev-parse HEAD > tmp/datasets-bench/head.sha
+      - name: Measure previous main
+        working-directory: datasets-base
+        run: |
+          set -euo pipefail
+          createdb -T datasets_template datasets_test
+          export DATASETS_BENCH_REPORT_PATH="$GITHUB_WORKSPACE/tmp/datasets-bench/base.json"
+          node node_modules/vitest/vitest.mjs run --config tests/config/vitest.datasets-perf.config.mjs
+      - name: Compare Vendas and Estoque on a fresh clone
+        run: |
+          set -euo pipefail
+          psql -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE datasets_test RENAME TO datasets_base_result'
+          createdb -T datasets_template datasets_test
+          export DATASETS_BENCH_BASELINE_PATH="$GITHUB_WORKSPACE/tmp/datasets-bench/base.json"
+          export DATASETS_BENCH_REPORT_PATH="$GITHUB_WORKSPACE/tmp/datasets-bench/head.json"
+          npm run test:perf:datasets
+      - name: Preserve both Datasets reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: datasets-bench
+          path: tmp/datasets-bench/
+          if-no-files-found: error
+
   rest-api-bench-group:
     name: REST bench (${{ matrix.rest_group }})
     strategy:
@@ -671,6 +744,7 @@ jobs:
       - static-checks
       - test-and-build
       - socket-bridge-bench
+      - datasets-bench
       - rest-api-bench
       - socket-dart-contract
     runs-on: ubuntu-latest
@@ -683,18 +757,23 @@ jobs:
           static="${{ needs.static-checks.result }}"
           tests="${{ needs.test-and-build.result }}"
           bench="${{ needs.socket-bridge-bench.result }}"
+          datasets="${{ needs.datasets-bench.result }}"
           rest_bench="${{ needs.rest-api-bench.result }}"
           dart="${{ needs.socket-dart-contract.result }}"
           echo "changes=$changes"
           echo "static-checks=$static"
           echo "test-and-build=$tests"
           echo "socket-bridge-bench=$bench"
+          echo "datasets-bench=$datasets"
           echo "socket-dart-contract=$dart"
           echo "rest-api-bench=$rest_bench"
           if [ "$changes" != "success" ] || [ "$static" != "success" ] || [ "$tests" != "success" ]; then
             exit 1
           fi
           if [ "$bench" != "success" ] && [ "$bench" != "skipped" ]; then
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$datasets" != "success" ]; then
             exit 1
           fi
           if [ "$rest_bench" != "success" ] && [ "$rest_bench" != "skipped" ]; then

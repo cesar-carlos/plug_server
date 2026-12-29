@@ -50,14 +50,16 @@ datasetAdminRouter.post(
   asyncHandler(changeDatasetState),
 );
 export const datasetsRouter = Router();
-datasetsRouter.use(noStore, asyncHandler(authenticateDataset));
+datasetsRouter.use(noStore);
+datasetsRouter.post(
+  "/:id/execute",
+  asyncHandler(authenticateDataset),
+  validateRequest({ query: emptyQuery, body: datasetRequest, params: datasetKey }),
+  asyncHandler(executeDataset),
+);
+datasetsRouter.use(asyncHandler(authenticateDataset));
 datasetsRouter.get("/agents", validateRequest({ query: emptyQuery }), listDatasetAgents);
 datasetsRouter.get("/", validateRequest({ query: catalogQuery }), listDatasets);
 const detail = validateRequest({ params: datasetKey, query: datasetScope });
 datasetsRouter.get("/:id", detail, getDataset);
 datasetsRouter.get("/:id/schema", detail, getDataset);
-datasetsRouter.post(
-  "/:id/execute",
-  validateRequest({ query: emptyQuery, body: datasetRequest, params: datasetKey }),
-  asyncHandler(executeDataset),
-);

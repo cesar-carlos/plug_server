@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { DatasetRepository, ReadGrant } from "../../domain/ports/dataset.port";
+import type { DatasetRepository, DatasetTarget, ReadGrant } from "../../domain/ports/dataset.port";
 import type { DispatchRpcResult } from "../agent_commands/execute_agent_command";
 import { commandOutcomeUnknown } from "../../shared/errors/uncertain_delivery";
 import { AppError } from "../../shared/errors/app_error";
 import { forbidden, serviceUnavailable, tooManyRequests } from "../../shared/errors/http_errors";
 import { keyHash } from "./dataset_admin";
 import { DatasetCursors } from "./dataset_cursors";
+import { assertDatasetPageSize } from "./dataset_page_size";
 import { readCommand, describeDataset, verifyPage, type DatasetRequest } from "./dataset_templates";
 import { logger } from "../../shared/utils/logger";
 
@@ -26,7 +27,6 @@ export interface Session {
 }
 const maxInFlight = 2;
 const timeoutMs = 30000;
-const maxBytes = 1024 * 1024;
 export class DatasetReader {
   private readonly cursors = new DatasetCursors();
   private readonly inflight = new Map<string, number>();
@@ -34,9 +34,9 @@ export class DatasetReader {
     private readonly repository: Pick<DatasetRepository, "resolve">,
     private readonly bridge: DatasetBridge,
   ) {}
-  async authenticate(credential: string): Promise<Session> {
+  async authenticate(credential: string, target?: DatasetTarget): Promise<Session> {
     const hash = keyHash(credential);
-    return { hash, grants: await this.repository.resolve(hash) };
+    return { hash, grants: await this.repository.resolve(hash, target) };
   }
   private permit(
     session: Session,
@@ -118,7 +118,7 @@ export class DatasetReader {
       const position = this.cursors.take(binding, pagination.cursor);
       const authorizeDataset = async (): Promise<void> => {
         const { grant: fresh } = this.permit(
-          { hash, grants: await this.repository.resolve(hash) },
+          { hash, grants: await this.repository.resolve(hash, { agentId, datasetId }) },
           agentId,
           datasetId,
         );
@@ -151,7 +151,7 @@ export class DatasetReader {
         grant.template,
         position.native,
       );
-      if (Buffer.byteLength(JSON.stringify(page.rows)) > maxBytes) throw serviceUnavailable();
+      assertDatasetPageSize(page.rows);
       await authorizeDataset();
       const nextCursor = this.cursors.advance(
         position,

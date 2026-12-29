@@ -116,18 +116,17 @@ const localDate = z
   .string()
   .transform((value) => value.replace(/T00:00:00\.000$/, ""))
   .pipe(z.iso.date());
-const row = z.strictObject({
+const sale = z.strictObject({
   id: z.number().int().positive(),
   empresa: z.number().int().positive(),
   filial: z.number().int().positive(),
   data_venda: localDate,
   valor_total: money,
 });
-const stock = row
+const stock = sale
   .omit({ data_venda: true, valor_total: true })
   .extend({ data_movimento: localDate, quantidade: z.number().int() });
 const page = z.object({
-  rows: z.array(z.union([row, stock])).max(1000),
   truncated: z.literal(false),
   column_metadata: z.array(sqlColumnMetadataSchema).max(64).optional(),
   pagination: z.object({
@@ -140,6 +139,12 @@ const page = z.object({
     next_cursor: z.string().min(1).max(16512).regex(/\S/).nullish(),
   }),
 });
+// Select once per page from the authorized template, never from the agent's row shape.
+const pages = {
+  "vendas-v1": page.extend({ rows: z.array(sale).max(1000) }),
+  "estoque-v1": page.extend({ rows: z.array(stock).max(1000) }),
+} satisfies Record<Template, z.ZodType>;
+type VerifiedPage = z.infer<(typeof pages)[Template]>;
 export function invalidPage(): never {
   throw new AppError("The dataset page is incomplete or inconsistent.", {
     statusCode: 409,
@@ -155,7 +160,7 @@ export function verifyPage(
   last: number,
   template: Template = "vendas-v1",
   native?: string,
-): z.infer<typeof page> {
+): VerifiedPage {
   if (!isRecord(response) || !isGuardedQueryResponse("sql.execute", response) || response.id !== id)
     invalidPage();
   if ("error" in response)
@@ -164,7 +169,7 @@ export function verifyPage(
       code: "DATASET_RPC_ERROR",
       details: { retryable: false },
     });
-  const parsed = page.safeParse(response.result);
+  const parsed = pages[template].safeParse(response.result);
   if (!parsed.success) invalidPage();
   const result = parsed.data;
   const p = result.pagination;
@@ -193,7 +198,6 @@ export function verifyPage(
   let previous = last;
   const filters = request.parameters;
   for (const item of result.rows) {
-    if ("data_venda" in item !== (template === "vendas-v1")) invalidPage();
     const date = "data_venda" in item ? item.data_venda : item.data_movimento;
     if (
       item.id <= previous ||

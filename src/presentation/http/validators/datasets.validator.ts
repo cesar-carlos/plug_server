@@ -41,6 +41,9 @@ export const catalogQuery = z.strictObject({
 });
 export const emptyQuery = z.strictObject({});
 export const datasetKey = z.strictObject({ id: datasetId });
+export const datasetReadTarget = z
+  .object({ params: datasetKey, body: datasetScope.strip() })
+  .transform(({ params, body }) => ({ agentId: body.agentId, datasetId: params.id }));
 const maxPeriod = 366 * 86400000;
 export const datasetRequest = z.strictObject({
   agentId,

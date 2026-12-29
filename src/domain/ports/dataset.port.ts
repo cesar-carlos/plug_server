@@ -39,6 +39,7 @@ export interface ReadGrant extends DatasetSource {
   readonly branch: number;
   readonly published: boolean;
 }
+export type DatasetTarget = Pick<ReadGrant, "agentId" | "datasetId">;
 export interface IssuedKey {
   hash: string;
   expiresAt: Date;
@@ -50,5 +51,5 @@ export interface DatasetRepository {
   credential(actor: DirectoryActor, input: CredentialChange, key?: IssuedKey): Promise<string>;
   state(actor: DirectoryActor, agentId: string, datasetId: string): Promise<DatasetState>;
   change(actor: DirectoryActor, input: DatasetChange): Promise<DatasetState>;
-  resolve(hash: string): Promise<ReadGrant[]>;
+  resolve(hash: string, target?: DatasetTarget): Promise<ReadGrant[]>;
 }

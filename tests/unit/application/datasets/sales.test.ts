@@ -33,6 +33,30 @@ const read = (changes: Record<string, unknown>): ReturnType<typeof verifyPage> =
 it("accepts exact driver DATE at local midnight without timezone shifts", () => {
   expect(read({ rows: [{ ...row, data_venda: "2026-12-01T00:00:00.000" }] }).rows).toEqual([row]);
 });
+
+const movement = { id: 1, empresa: 1, filial: 3, data_movimento: "2026-12-01", quantidade: -8 };
+function readStock(rows: unknown[]): ReturnType<typeof verifyPage> {
+  const result = {
+    rows,
+    row_count: rows.length,
+    truncated: false,
+    pagination: { ...pagination, returned_rows: rows.length },
+  };
+  return verifyPage({ jsonrpc: "2.0", id: "id", result }, "id", request, 3, 1, 0, "estoque-v1");
+}
+it("validates a full inventory page using the inventory shape without metadata", () => {
+  const rows = Array.from({ length: 1000 }, (_, index) => ({ ...movement, id: index + 1 }));
+  expect(readStock(rows).rows).toStrictEqual(rows);
+  expect(() => readStock([...rows, { ...movement, id: 1001 }])).toThrow();
+});
+it("rejects swapped models, mixed pages and extra fields even without column metadata", () => {
+  const invalid = expect.objectContaining({ code: "DATASET_PAGE_INVALID", statusCode: 409 });
+  expect(() => read({ rows: [movement] })).toThrow(invalid);
+  expect(() => readStock([row])).toThrow(invalid);
+  expect(() => readStock([movement, { ...row, id: 2 }])).toThrow(invalid);
+  expect(() => readStock([{ ...movement, valor_total: "1.00" }])).toThrow(invalid);
+  expect(() => readStock([{ ...movement, quantidade: 1.5 }])).toThrow(invalid);
+});
 it.each([
   "2026-12-01T00:00:00.000Z",
   "2026-12-01T01:00:00.000",

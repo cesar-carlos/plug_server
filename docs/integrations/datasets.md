@@ -54,6 +54,21 @@ consultada diretamente no banco. Use HTTPS e WSS. Nunca use um token técnico
 com poderes de escrita. Provisione leitor restrito no agente e no banco.
 O hub não certifica os privilégios do driver.
 
+Cada página consulta o PostgreSQL ao autenticar, imediatamente antes do
+despacho e após validar a resposta. Na execução, o par agente e Dataset
+restringe a consulta. Não há cache de permissões. O catálogo continua
+consultando todos os vínculos. Se a chave tiver mais de mil concessões,
+o banco determina primeiro quais estão vigentes na mesma consulta. Mais de
+mil concessões visíveis bloqueiam também o acesso individual. Uma revogação
+durante a espera cancela o envio ou impede a entrega dos dados recebidos.
+
+O pool do Prisma pode reutilizar o plano PostgreSQL da consulta individual.
+Cada chamada executa a consulta parametrizada com uma nova visão das permissões.
+Se um intermediário perder o plano ou detectar conflito de nome (`26000` ou
+`42P05`), o hub repete somente essa leitura local sem nome e passa a usar
+consultas sem nome naquele pool. Outros erros interrompem a operação.
+O hub nunca reenvia o comando ao agente nessa recuperação.
+
 O administrador cadastra o par `agentId` e `id`, uma referência aprovada
 versionada, um alias de banco e a identidade da fonte verificada. O dialeto
 `sybase` representa SQL Anywhere. O contrato admite também `mssql` e `postgres`.
@@ -75,6 +90,13 @@ ou arredondamento voluntário. Prefira DECIMAL textual no agente. Para novos
 formatos, registre um modelo revisado com SQL fixo, filtros vinculados, colunas
 e validação de saída. Fontes que usam o mesmo formato reutilizam o modelo sem
 alterar código. Não aceite SQL ou identificadores físicos do consumidor.
+
+A concessão seleciona o validador estrito da página. Linhas de outro
+modelo são recusadas mesmo sem metadados. Ao criar ou alterar um modelo,
+revise também o [cálculo do tamanho](../../src/application/datasets/dataset_page_size.ts).
+Ele usa os limites dos inteiros seguros e até seis bytes por unidade UTF-16
+dos campos de texto. Se essa estimativa ultrapassar 1 MiB, o hub mede o
+JSON exato antes de aceitar a página e avançar o cursor.
 
 ## Administração
 
@@ -210,6 +232,64 @@ Execute `npm run db:migrate:deploy` e
 O [teste integrado](../../tests/integration/datasets.postgres.ts) usa HTTP,
 Prisma e Socket.IO reais em loopback com agente simulado. Confira os
 [resultados e limites do ensaio](plano_datasets.md#conciliação-de-vendas).
+
+### Benchmark de Datasets
+
+Com a mesma configuração de teste acima, use um banco descartável recém-migrado
+e uma URL sem parâmetros. Execute `npm run test:perf:datasets` isoladamente.
+O ensaio cria contas, chaves e publicações sintéticas nesse banco. Descarte
+o banco após a medição e use um clone limpo para cada repetição.
+
+O [ensaio](../../tests/performance/datasets.bench.ts) mede duas páginas por
+extração, da primeira requisição HTTP ao recebimento da continuação. A
+autenticação, o PostgreSQL e o transporte Socket.IO são reais. O agente é
+simulado, sem ODBC. Cada modelo usa dois perfis, 250 linhas por página com
+uma concessão e 1.000 linhas com 200 concessões. Oito extrações aquecem
+cada perfil e 48 são medidas em série. A verificação confere as linhas
+ordenadas, os cursores e dois despachos distintos por extração.
+
+Escolha arquivos distintos com `DATASETS_BENCH_REPORT_PATH` (saída padrão
+`tmp/datasets-bench.json`) e `DATASETS_BENCH_BASELINE_PATH` (referência
+opcional). Sem referência, o comando verifica o fluxo e registra a medição.
+Com referência, o [comparador](../../tests/performance/dataset_bench_report.ts)
+recalcula os percentis e a vazão por perfil, rejeita amostras incompletas,
+p95 acima de 105% da base ou vazão abaixo de 85%. O p99 é diagnóstico.
+Alterne as revisões na mesma máquina com o mesmo executor e mantenha todas
+as rodadas. Compare também os tempos absolutos e a dispersão. Uma execução
+isolada não estabelece ganho de desempenho em produção.
+
+A cada envio à `main`, a [CI](../../.github/workflows/ci.yml) executa
+`Datasets bench` em paralelo com os demais testes. A revisão anterior e a
+nova usam o mesmo ensaio em clones separados do banco PostgreSQL migrado.
+O artefato `datasets-bench` guarda os dois SHAs e os relatórios disponíveis,
+inclusive em caso de regressão. A etapa `Required` exige sucesso nessa
+comparação nos envios à `main`.
+
+#### Medição local de 29/12/2026
+
+Referência `e74cec0` e candidato local com validação por modelo, consulta
+direcionada, plano reutilizável e limite de bytes antes da serialização HTTP.
+Ambos utilizaram o mesmo executor em Windows x64 com Node 26.15.1,
+PostgreSQL 17.12 e 52 migrações. A ordem foi A, B, B, A, B, A, A, B,
+com A como referência e B como candidato. Cada processo começou com um
+clone limpo do mesmo banco. Os tempos são medianas dos quatro p95 de
+extrações de duas páginas, com 192 extrações por perfil e versão.
+
+| Modelo | Linhas por página | Concessões | p95 base | p95 local | Variação |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vendas | 250 | 1 | 46,56 ms | 26,93 ms | −42,2% |
+| Estoque | 250 | 1 | 50,81 ms | 22,40 ms | −55,9% |
+| Vendas | 1.000 | 200 | 103,55 ms | 29,27 ms | −71,7% |
+| Estoque | 1.000 | 200 | 103,53 ms | 25,71 ms | −75,2% |
+
+No primeiro ensaio sem reaproveitamento do plano, três comparações de
+páginas pequenas excederam o limite de p95. Após o ajuste, as 16 comparações
+da nova série passaram nos limites de p95 e vazão. O ensaio local de perda
+do plano também confirmou a leitura da nova geração da publicação e o
+bloqueio após revogação. Os perfis variam simultaneamente o tamanho da
+página e a quantidade de concessões. Compare versões dentro de cada perfil.
+Para resultados com o agente e o driver reais, consulte a
+[conciliação anterior](plano_datasets.md#conciliação-de-vendas).
 
 ### Suspensão e reversão
 

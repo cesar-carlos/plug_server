@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import type { DirectoryActor } from "../../domain/ports/admin_directory.port";
 import {
   channels,
@@ -7,15 +7,46 @@ import {
   type CredentialChange,
   type DatasetChange,
   type DatasetRepository,
+  type DatasetTarget,
   type DatasetState,
   type ReadGrant,
   type IssuedKey,
 } from "../../domain/ports/dataset.port";
 import { conflict, forbidden, notFound, unauthorized } from "../../shared/errors/http_errors";
-import { prismaClient } from "../database/prisma/client";
+import { getPrismaPool } from "../database/prisma/client";
 import { withAuthority } from "./prisma_admin_directory.repository";
 
 type Tx = Prisma.TransactionClient;
+type GrantRow = ReadGrant | (Pick<ReadGrant, "clientId" | "channel"> & { datasetId: null });
+const grantLimit = 1000;
+const targetPlan = "plug_server_dataset_target_v1";
+const unnamedPools = new WeakSet<Awaited<ReturnType<typeof getPrismaPool>>>();
+
+async function readGrants(sql: Prisma.Sql, scoped: boolean): Promise<GrantRow[]> {
+  // Only the query plan is reusable. Each check gets a new snapshot and parameters.
+  const pool = await getPrismaPool();
+  if (scoped && !unnamedPools.has(pool)) {
+    try {
+      const result = await pool.query<GrantRow>({
+        name: targetPlan,
+        text: sql.text,
+        values: sql.values,
+      });
+      return result.rows;
+    } catch (error) {
+      // A transaction pooler can lose or conflict with the named plan. Fall back
+      // only for this local authorization SELECT, never repeat an agent command.
+      if (!(
+        error instanceof Error &&
+        "code" in error &&
+        (error.code === "26000" || error.code === "42P05")
+      ))
+        throw error;
+      unnamedPools.add(pool);
+    }
+  }
+  return (await pool.query<GrantRow>(sql.text, sql.values)).rows;
+}
 
 const where = (agentId: string, datasetId: string): Prisma.DatasetWhereUniqueInput => ({
   agentId_id: { agentId, id: datasetId },
@@ -199,9 +230,16 @@ export class PrismaDatasetRepository implements DatasetRepository {
     });
   }
 
-  async resolve(hash: string): Promise<ReadGrant[]> {
+  async resolve(hash: string, target?: DatasetTarget): Promise<ReadGrant[]> {
+    // An oversized credential may still have <= 1000 visible grants. In that case
+    // evaluate the original visibility cap first, in the same database snapshot.
+    const filter = target
+      ? Prisma.sql`WHERE (g.agent_id=${target.agentId} AND g.dataset_id=${target.datasetId})
+          OR EXISTS (SELECT 1 FROM dataset_grants
+                     WHERE credential_id=(SELECT id FROM authorized) OFFSET ${grantLimit})`
+      : Prisma.empty;
     // One consistent view of the credential and all live permissions.
-    const rows = await prismaClient.$queryRaw<(ReadGrant & { datasetId: string | null })[]>`
+    const sql = Prisma.sql`
  WITH authorized AS MATERIALIZED (
  SELECT k.id,k.channel,k.client_id FROM dataset_credentials k
  JOIN clients c ON c.id=k.client_id AND c.status='active' AND c.authority_version=k.authority_version AND c.credentials_updated_at=k.credentials_updated_at
@@ -212,6 +250,7 @@ export class PrismaDatasetRepository implements DatasetRepository {
  FROM authorized k JOIN dataset_grants g ON g.credential_id=k.id AND g.client_id=k.client_id
  JOIN client_agent_accesses l ON (g.client_id,g.agent_id)=(l.client_id,l.agent_id)
  JOIN dataset_publications p ON (p.agent_id,p.dataset_id,p.channel)=(g.agent_id,g.dataset_id,k.channel)
+ ${filter}
  )
  SELECT k.client_id AS "clientId",k.channel,v.*
  FROM authorized k LEFT JOIN LATERAL (
@@ -223,12 +262,15 @@ export class PrismaDatasetRepository implements DatasetRepository {
  JOIN agent_identities i ON i.agent_id=a.agent_id AND i.user_id=d.owner_id
  JOIN users owner ON owner.id=i.user_id AND owner.status='active'
  WHERE g.credential_id=k.id AND d.enabled
- ) v ON TRUE ORDER BY v."agentId",v."datasetId" LIMIT 1001`;
+ ) v ON TRUE ORDER BY v."agentId",v."datasetId" LIMIT ${grantLimit + 1}`;
+    const rows = await readGrants(sql, target !== undefined);
     if (!rows[0] || !channels.includes(rows[0].channel)) throw unauthorized();
-    if (rows.length > 1000) throw forbidden();
+    if (rows.length > grantLimit) throw forbidden();
     return rows.filter(
-      (row) =>
-        row.datasetId &&
+      (row): row is ReadGrant =>
+        row.datasetId !== null &&
+        row.datasetId !== "" &&
+        (!target || (row.agentId === target.agentId && row.datasetId === target.datasetId)) &&
         templates.includes(row.template) &&
         ["sybase", "mssql", "postgres"].includes(row.dialect),
     );

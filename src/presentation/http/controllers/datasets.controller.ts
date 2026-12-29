@@ -10,6 +10,7 @@ import { unauthorized, badRequest } from "../../../shared/errors/http_errors";
 import { buildHttpSuccessResponseBody } from "../helpers/http_success_response";
 import { getValidated } from "../middlewares/validate.middleware";
 import { actor } from "./admin_directory.controller";
+import { datasetReadTarget } from "../validators/datasets.validator";
 
 function reply(res: Response, data: unknown): void {
   res.json(
@@ -30,7 +31,9 @@ export async function authenticateDataset(
     req.get("X-Dataset-Channel") !== undefined
   )
     throw badRequest("Integration is credential-bound");
-  res.locals.datasetSession = await datasets().reader.authenticate(header.slice(8));
+  // Only narrow the lookup. Authenticate before reporting malformed input as usual.
+  const target = req.params.id === undefined ? undefined : datasetReadTarget.safeParse(req).data;
+  res.locals.datasetSession = await datasets().reader.authenticate(header.slice(8), target);
   next();
 }
 function datasetId(res: Response): string {
