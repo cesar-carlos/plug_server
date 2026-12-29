@@ -822,25 +822,30 @@ depende das permissões e da aprovação no agente. Consulte a
 
 ### Consultas protegidas
 
-REST 2.5.0, `agents:command` e relay permitem dois pedidos opcionais. O agente
-precisa habilitar cada função e anunciar a extensão v1 no registro autenticado.
-Ambas começam desligadas. As variáveis do agente inicializam preferências
-ainda não definidas. Reconecte o agente após configurar o recurso para renovar
-a negociação. O hub confere a sessão pronta novamente antes do envio.
+Desde o contrato REST 2.5.0, a bridge, `agents:command` e o relay permitem
+`sql.describeQuery` e `sql.execute` com `options.read_only: true`. O hub
+confere, respectivamente, `sqlDescribeQuery: 1` e `sqlReadOnly: 1` na sessão
+autenticada e pronta antes do envio. No [agente 58dffeb1](https://github.com/cesar-carlos/plug_agente/blob/58dffeb19d1d0ea81233b9d2d8d6f8dc9ce787a8/docs/communication/socket_communication_standard.md#guarded-select-v1),
+a ativação é por banco. Reconecte o agente após a configuração para renovar a
+negociação. O anúncio agrega funções habilitadas. O agente volta a verificar
+o banco escolhido e as permissões ao receber o pedido.
 Use a réplica da conexão do agente. Uma réplica antiga pode desconhecer a
 proteção, por isso o hub recusa encaminhar esses pedidos por Redis.
 
-| Pedido | Extensão | Suporte inicial do agente |
+| Banco | Descrição de consulta | Leitura protegida no agente |
 | --- | --- | --- |
-| `sql.describeQuery` | `sqlDescribeQuery: 1` | SQL Server, com `ENABLE_SQL_DESCRIBE_QUERY`. Descreve a projeção sem executar a consulta enviada. |
-| `sql.execute` com `params.options.read_only: true` | `sqlReadOnly: 1` | PostgreSQL, com `ENABLE_SQL_READ_ONLY`. Transação de leitura verificada na mesma conexão, com rollback. |
+| SQL Anywhere | `sa_describe_query` e marcador de fonte provisionado pelo DBA | Conta de leitura dedicada, marcador e verificação da tabela. Homologação de Datasets com o driver real pendente. |
+| SQL Server | `sys.dm_exec_describe_first_result_set` | Conta de leitura dedicada e verificação dos privilégios efetivos sobre o banco e a tabela. |
+| PostgreSQL | Metadados da instrução preparada via ODBC | Verificação de `transaction_read_only` antes e depois da leitura na mesma sessão e rollback. |
 
-O agente v1 aceita um subconjunto de `SELECT` simples com `FROM` e uma única
-tabela ou view. Recusa JOIN, funções, comentários, aspas, CTE, locks e
-múltiplas instruções. Use credenciais do banco
-com privilégios mínimos e autorize apenas recursos confiáveis. O hub não
-interpreta a SQL. Negociação não concede acesso nem certifica o driver.
-Os testes de contrato com respostas simuladas não homologam um banco.
+As opções antigas `ENABLE_SQL_DESCRIBE_QUERY` e `ENABLE_SQL_READ_ONLY`
+inicializam, respectivamente, a descrição no SQL Server e a leitura no
+PostgreSQL. As novas combinações começam desligadas. Para uma consulta
+portável, use uma tabela física qualificada, projeção simples e comparações
+com parâmetros nomeados ligadas por `AND`. SQL Anywhere e SQL Server recusam
+views na leitura protegida. Verificar privilégios na tabela não equivale a
+tornar toda a transação somente leitura. As capacidades não concedem acesso
+nem certificam o driver.
 
 Envie um comando individual, com `id` explícito não nulo, `database` e
 `client_token` sem aliases. Não inclua `idempotency_key`. As mesmas verificações
@@ -863,10 +868,12 @@ Os exemplos mostram apenas o objeto `command`, com valores fictícios.
 }
 ```
 
-O agente SQL Server usa `sys.dm_exec_describe_first_result_set` com o texto
-vinculado como valor. Esta versão recusa parâmetros de negócio na descrição,
-mesmo que o contrato de transporte reserve `params`. Não há `options`, linhas
-ou stream. O objeto `result` contém `contractVersion: 1` e `column_metadata`
+Para descrever uma consulta com filtros, confirme também a negociação de
+`sqlDescribeQueryParams: 1`. Por exemplo, para `WHERE empresa = :empresa`,
+inclua `"params": {"empresa": 1}` dentro de `command.params`. O agente
+valida as referências e descreve a projeção sem executar a consulta.
+Agentes anteriores podem recusar parâmetros. Não há `options`, linhas ou
+stream. O objeto `result` contém `contractVersion: 1` e `column_metadata`
 com 1 a 1024 colunas em ordem. Cada coluna tem `name` e `ordinal` iniciado em 1.
 O tipo ODBC, quando enviado na descrição, exige o par `odbc_type` e
 `type_system` (`odbc` ou `odbc_fast`). O agente pode incluir `native_type`,
@@ -894,7 +901,13 @@ Na leitura protegida, o agente devolve um resultado materializado com
 `multi_result` ou `prefer_db_streaming`. Para a execução convencional, omita
 `read_only`. O valor `false` é inválido.
 
-Se faltar capacidade, o hub responde `CAPABILITY_UNAVAILABLE` antes do despacho
+Para paginar no SQL Anywhere ou SQL Server, negocie também
+`sqlGuardedPagination: 1` e ordene por uma única chave projetada, única e
+não nula. A bridge mantém a paginação anterior do PostgreSQL.
+[Datasets](../integrations/datasets.md#consumo-pelas-integrações) exige a
+extensão de paginação e `sourceIdentity: 1` em todos os bancos.
+
+Se faltar a capacidade básica do método, o hub responde `CAPABILITY_UNAVAILABLE` antes do despacho
 (HTTP 409 no REST). Verifique também o erro JSON-RPC dentro de uma resposta
 HTTP 200. O relay não reutiliza respostas em cache para esses pedidos.
 Não reenvie por falta de ACK, não repita sem a proteção e não substitua

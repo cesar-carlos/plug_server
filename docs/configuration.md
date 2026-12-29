@@ -17,6 +17,7 @@ segredos fora do controle de versão.
 | `NODE_ENV` | Use `development` para execução local e `test` para testes. |
 | `DATABASE_URL` | Obrigatória na validação do ambiente. Verifique o destino antes de executar migrações. |
 | `CONTAINER_PERSISTENCE_MODE` | Em `auto`, usa memória em testes e Prisma nos demais ambientes. |
+| `DATASET_READ_TOKENS_JSON` | `[]` desativa Datasets. Requer Prisma e [tokens de leitura por agente, Client e fonte](integrations/datasets.md#segurança-e-fontes). |
 | `CONTAINER_EMAIL_SENDER_MODE` | Em `auto`, usa `noop` em testes e SMTP nos demais ambientes. Com `noop`, nenhum e-mail de aprovação é enviado. |
 | `SWAGGER_ENABLED` | O padrão `true` habilita `/docs/`, `/docs.json` e `/openapi.json`. |
 

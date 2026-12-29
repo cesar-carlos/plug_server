@@ -1,14 +1,15 @@
 # Datasets do plug_server
 
+Para consultar o que foi entregue na revisão 6 e o que falta homologar, veja o
+[plano de Datasets e as evidências](plano_datasets.md).
+
 ## Escopo e arquitetura
 
-A revisão 6 orienta esta primeira entrega de leitura. A análise de `24e7251`
-encontrou a autorização de Client em `client_agent_accesses`, o administrador
-em `requirePrincipalAuthAndFreshActiveAccount` e a bridge genérica
-em `executeAuthorizedAgentCommand`. Faltavam o catálogo de leituras aprovadas
-e a publicação por integração. O contrato local 2.6.0 acrescenta essa API
-ao processo Express existente, com o mesmo Prisma e o mesmo PostgreSQL do hub.
-A montagem HTTP e a descrição OpenAPI independem de ativação.
+O contrato REST 2.6.0 permite importar leituras aprovadas de várias fontes
+pelo mesmo servidor Express. O hub mantém o catálogo, as credenciais e as
+permissões no PostgreSQL existente, via Prisma. A origem de cada leitura é
+o banco acessado pelo agente. As rotas aparecem no OpenAPI mesmo quando
+o módulo está desativado.
 
 ```text
 Admin com JWT ──> /admin/datasets ──> Prisma ──> definições, publicações, chaves, concessões, auditoria
@@ -25,6 +26,12 @@ central durante a espera. O agente valida origem, token, política e proteções
 do banco. O conector Power Query, o servidor MCP consumidor, as permissões de
 escrita e as sessões transacionais ficam fora desta entrega. Nenhum RPC novo.
 
+O administrador usa a autenticação do hub. O consumidor precisa de uma
+credencial de integração e de um vínculo ativo em `client_agent_accesses`.
+O hub usa `dispatchLocalDataset` para reutilizar a fila e o transporte da
+bridge com uma verificação de acesso após a espera. A chave da integração
+não autoriza `POST /api/v1/agents/commands`.
+
 | Onde procurar | Responsabilidade |
 | --- | --- |
 | [Rotas](../../src/presentation/http/routes/datasets.routes.ts), [validação](../../src/presentation/http/validators/datasets.validator.ts) e [OpenAPI](../../src/presentation/docs/swagger/dataset_paths.ts) | Contratos HTTP, identidade e limites |
@@ -39,8 +46,9 @@ Por padrão `DATASET_READ_TOKENS_JSON=[]` mantém o módulo indisponível (503).
 A persistência precisa ser Prisma. Injete no ambiente protegido um array de
 objetos com `agentId`, `clientId`, `ownerId`, `identityHash` e `token`. Os três
 IDs são UUIDs. O hash contém 64 dígitos hexadecimais minúsculos. A combinação
-agente, Client e fonte seleciona um token exclusivo de leitura. Repetições de
-identidade ou token impedem a inicialização. Rotação da configuração requer
+agente, Client e fonte seleciona um token exclusivo de leitura. A configuração
+aceita até mil combinações. Repetir a combinação ou reutilizar o mesmo token
+impede a inicialização. Rotação da configuração requer
 recarga do processo. A revogação de uma publicação, chave ou concessão é
 consultada diretamente no banco. Use HTTPS e WSS. Nunca use um token técnico
 com poderes de escrita. Provisione leitor restrito no agente e no banco.
@@ -119,6 +127,7 @@ recusa seletores de integração no corpo e cabeçalhos de substituição.
 Os envelopes seguem `success`, `data` ou `error` e `requestId`.
 
 1. `GET /datasets/agents` lista agentes elegíveis com sessão local pronta.
+   Retorna `items` e `total` sem paginação. Não envie parâmetros de consulta.
 2. `GET /datasets?agentId=<UUID>&page=1&pageSize=50` lista os datasets do
    agente com paginação de até 100 por página. Uma chave pode ter várias
    fontes e agentes. Acima de mil concessões publicadas a leitura é recusada.
@@ -168,23 +177,25 @@ Revogar impede novas leituras, sem apagar cópias já importadas.
 
 ## Validação e reversão
 
-Use PostgreSQL local descartável, banco exclusivo `datasets_test` em
+### Migração e validação
+
+Siga o [roteiro de migração conforme o histórico da base](../api/management_migrations.md#escolher-o-caminho).
+Na transição H01/H02, conclua a contração antes de aplicar
+`20261228163000_dataset_catalog` com `npm run db:migrate:deploy`.
+A migração cria `datasets`, `dataset_publications`, `dataset_credentials` e
+`dataset_grants`, sem publicar modelos nem conceder acesso. A ativação
+depende também da [configuração de leitura](#segurança-e-fontes).
+
+Para reproduzir o teste, use PostgreSQL local descartável, banco exclusivo `datasets_test` em
 `127.0.0.1`, `DATABASE_URL` apontando para ele, `NODE_ENV=test`,
 `CONTAINER_PERSISTENCE_MODE=prisma` e `CONTAINER_EMAIL_SENDER_MODE=noop`.
 Execute `npm run db:migrate:deploy` e
 `npx vitest run --config tests/config/vitest.datasets.config.mjs`.
 O [teste integrado](../../tests/integration/datasets.postgres.ts) usa HTTP,
-Prisma e Socket.IO reais no loopback com agente simulado. Ele verifica 2.501
-chaves, lotes 1.000/1.000/501, R$ 25.010,00, período vazio, páginas exatas,
-recusa de outro cliente, isolamento API/MCP, falha RPC, agente offline e
-revogação entre páginas e na fila. [Controles unitários](../../tests/unit/application/datasets/)
-cobrem datas, duplicações, schema, vazamento, expiração e resultado incerto.
+Prisma e Socket.IO reais em loopback com agente simulado. Confira os
+[resultados e limites do ensaio](plano_datasets.md#conciliação-de-vendas).
 
-Amostras sintéticas gravadas pelo dispatcher do agente em PostgreSQL e SQL
-Server passaram no validador de páginas. SQL Anywhere foi simulado com
-`dialect=sybase`. Ainda dependem de homologação a fonte SQL Anywhere real,
-os modelos físicos aprovados do ERP e o caminho completo com consumidores
-externos. Não houve instalação ou validação no Desktop ou gateway.
+### Suspensão e reversão
 
 Para suspender, desative o dataset ou retire a publicação afetada. Preserve
 a auditoria. Em rollback do backend mantenha as quatro tabelas aditivas

@@ -28,6 +28,7 @@ são opcionais e não autorizam a execução de SQL.
 | Canal do consumidor | Quando usar | Entrega |
 | --- | --- | --- |
 | [REST](api/api_rest_bridge.md) | Integração HTTP simples | `POST /api/v1/agents/commands` agrega o resultado SQL em um único JSON. |
+| [Datasets REST](integrations/datasets.md) | Importação de leituras aprovadas por Power BI, Excel, API externa ou servidor MCP | `POST /api/v1/datasets/{id}/execute` devolve uma página por vez. Exige credencial própria e publicação por canal. Desativado por padrão. |
 | [Relay Socket.IO](socket/socket_relay_protocol.md) | Fluxo contínuo, controle de leitura ou isolamento por conversa | Eventos `relay:*` em `/consumers`, com `PayloadFrame` e `conversationId`. |
 | [Socket.IO legado](socket/socket_client_sdk.md) | Manutenção de clientes que usam `agents:command` | Eventos `agents:*` em `/consumers`, com JSON lógico. |
 
