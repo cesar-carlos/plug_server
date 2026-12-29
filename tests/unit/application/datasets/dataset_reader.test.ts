@@ -4,6 +4,7 @@ import {
   type DatasetBridge,
 } from "../../../../src/application/datasets/dataset_reader";
 import { DatasetCursors } from "../../../../src/application/datasets/dataset_cursors";
+import { readCommand } from "../../../../src/application/datasets/dataset_templates";
 import type { ReadGrant } from "../../../../src/domain/ports/dataset.port";
 import { AgentResponseInterruptedError } from "../../../../src/shared/errors/agent_disconnected_before_dispatch.error";
 import { parseDatasetTokens } from "../../../../src/shared/config/dataset_tokens";
@@ -29,6 +30,28 @@ const request = {
   pagination: { pageSize: 1 },
 };
 const session = { hash: "hash", grants: [grant] };
+
+it.each([
+  { template: "vendas-v1", pageSize: 1000 },
+  { template: "vendas-v1", pageSize: 37 },
+  { template: "estoque-v1", pageSize: 1 },
+] as const)(
+  "uses pageSize=$pageSize as max_rows for $template on the first page and continuation",
+  ({ template, pageSize }) => {
+    const source = { ...grant, template };
+    const input = { ...request, pagination: { pageSize } };
+    const first = readCommand(source, input, "fixture", "first");
+    const next = readCommand(source, input, "fixture", "next", "agent-cursor");
+    if (first.method !== "sql.execute" || next.method !== "sql.execute") {
+      throw new Error("Expected single SQL reads");
+    }
+    expect([first.params.options, next.params.options]).toStrictEqual([
+      { read_only: true, max_rows: pageSize, page: 1, page_size: pageSize },
+      { read_only: true, max_rows: pageSize, cursor: "agent-cursor" },
+    ]);
+  },
+);
+
 it("does not replay an interrupted read or expose details", async () => {
   const dispatch = vi
     .fn<DatasetBridge["dispatch"]>()

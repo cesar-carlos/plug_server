@@ -30,6 +30,7 @@ it.each([{ page: 1, page_size: 50 }, { cursor: "opaque" }])(
     assertDatasetCapabilities({ extensions: { ...extensions, sqlGuardedPagination: 1 } });
     assertCommandTransport(request, { extensions });
     assertCommandTransport(request, { extensions: { ...extensions, sqlGuardedPagination: 1 } });
+    expect(request).not.toHaveProperty("params.options.max_rows");
     assertCommandTransport(command(page), { extensions: { sourceIdentity: 1 } });
     assertCommandTransport(command({ read_only: true }), { extensions });
   },

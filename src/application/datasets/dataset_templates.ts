@@ -92,6 +92,8 @@ export function readCommand(
       },
       options: {
         read_only: true,
+        // The agent checks the materialization budget separately from pagination, even with a cursor.
+        max_rows: request.pagination.pageSize,
         ...(cursor ? { cursor } : { page: 1, page_size: request.pagination.pageSize }),
       },
     },

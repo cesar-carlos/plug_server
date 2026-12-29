@@ -904,8 +904,10 @@ Na leitura protegida, o agente devolve um resultado materializado com
 Para paginar no SQL Anywhere ou SQL Server, negocie também
 `sqlGuardedPagination: 1` e ordene por uma única chave projetada, única e
 não nula. A bridge mantém a paginação anterior do PostgreSQL.
-[Datasets](../integrations/datasets.md#consumo-pelas-integrações) exige a
-extensão de paginação e `sourceIdentity: 1` em todos os bancos.
+[Datasets](../integrations/datasets.md#limite-de-linhas-por-página) exige a
+extensão de paginação e `sourceIdentity: 1` em todos os bancos. Nesse módulo
+o hub define `options.max_rows` pelo tamanho da página, inclusive com cursor.
+Na bridge genérica o campo continua opcional.
 
 Se faltar a capacidade básica do método, o hub responde `CAPABILITY_UNAVAILABLE` antes do despacho
 (HTTP 409 no REST). Verifique também o erro JSON-RPC dentro de uma resposta

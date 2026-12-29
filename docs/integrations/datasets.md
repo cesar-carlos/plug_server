@@ -155,11 +155,27 @@ filtros, a chave, o agente, o dataset e o tamanho da página. Troque apenas
 A leitura exige `sqlReadOnly: 1`, `sourceIdentity: 1` e
 `sqlGuardedPagination: 1` do agente autenticado. O hub envia
 `sql.execute` individual com ID, parâmetros nomeados, `expectedSource` e
-`read_only: true`. Começa por `page=1` e `page_size`, depois usa apenas
-`cursor` como paginação. Revalida após a fila e antes da resposta. O cursor
-externo é opaco, de uso único, vinculado à chave, fonte, versão, filtros,
-escopo e ordenação. Exige afinidade com a réplica do agente. Expira em cinco
-minutos e se perde ao reiniciar. Há até 512 continuações por processo,
+`read_only: true`. O servidor revalida o acesso após a fila e antes da resposta.
+
+### Limite de linhas por página
+
+O consumidor define `pagination.pageSize` entre 1 e 1.000. O hub usa esse valor
+validado em `options.max_rows` em **todas** as chamadas ao agente. Na primeira,
+envia também `page=1` e `page_size`. Nas continuações, o cursor do agente
+substitui `page` e `page_size`. Para uma página de 250 linhas, por exemplo,
+`max_rows` permanece 250 até o fim da extração, mesmo se a última página
+contiver apenas uma linha.
+
+O agente verifica o limite de materialização antes de acessar o banco. Sem
+`max_rows`, uma sessão com streaming pode herdar um limite de transporte alto
+e recusar até uma página pequena com `SQL_READ_ONLY_UNAVAILABLE` (HTTP 422
+em Datasets). O ajuste é interno a Datasets. Enviar `max_rows` no corpo HTTP
+retorna 400. Mudar `pageSize` ao usar um cursor retorna 410 sem despacho.
+
+O cursor externo é opaco, de uso único, vinculado à chave, fonte, versão,
+filtros, tamanho da página, escopo e ordenação. Exige afinidade com a réplica
+do agente. Expira em cinco minutos e se perde ao reiniciar.
+Há até 512 continuações por processo,
 mil páginas por extração, mil linhas e 1 MiB de linhas por página, duas
 leituras simultâneas por Client e processo, com espera de RPC de 30 segundos.
 

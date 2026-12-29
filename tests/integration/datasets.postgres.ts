@@ -30,6 +30,7 @@ const agentId = randomUUID();
 const identityHash = "a".repeat(64);
 const parameters = { CodEmpresa: 1, DataInicial: "2026-12-01", DataFinal: "2027-01-01" };
 const pagination = { pageSize: 1000 };
+const stockPageSize = 2;
 const query = { agentId, parameters, pagination };
 const credentials = "/api/v1/admin/datasets/credentials";
 const datasets = "/api/v1/datasets";
@@ -106,6 +107,13 @@ it("authorizes explicit publications independently and reconciles Vendas over th
     filial: 3,
     data_venda: "2026-12-01T00:00:00.000",
     valor_total: "10.00",
+  }));
+  const stockSource = [1, 2, 3].map((id) => ({
+    id,
+    empresa: 1,
+    filial: 3,
+    data_movimento: "2026-12-02",
+    quantidade: 9,
   }));
   const post = (path: string, key: string, body: object): request.Test =>
     request(base).post(path).set("Authorization", key).send(body);
@@ -189,7 +197,9 @@ it("authorizes explicit publications independently and reconciles Vendas over th
       });
       if (!stock) expect(client_token).toBe(readToken);
       expect(sql).toMatch(/ORDER BY id$/);
-      if (failure) {
+      const pageSize = stock ? stockPageSize : pagination.pageSize;
+      // A guarded read must not inherit the negotiated 50,000-row materialization budget.
+      if (failure || options.max_rows !== pageSize) {
         socket.emit(
           "rpc:response",
           encodePayloadFrame({
@@ -204,13 +214,15 @@ it("authorizes explicit publications independently and reconciles Vendas over th
       expect(
         options.cursor
           ? options.page === undefined && options.page_size === undefined
-          : options.page === 1 && options.page_size === 1000,
+          : options.page === 1 && options.page_size === pageSize,
       ).toBe(true);
-      const rows = stock
-        ? [{ id: 1, empresa: 1, filial: 3, data_movimento: "2026-12-02", quantidade: 9 }]
-        : source.slice((page - 1) * 1000, Math.min(page * 1000, limit));
+      const end = stock ? stockSource.length : limit;
+      const rows = (stock ? stockSource : source).slice(
+        (page - 1) * pageSize,
+        Math.min(page * pageSize, end),
+      );
       sizes.push(rows.length);
-      const more = !stock && page * 1000 < limit;
+      const more = page * pageSize < end;
       const cursor = randomUUID();
       if (more) markers.set(cursor, page + 1);
       socket.emit(
@@ -224,7 +236,7 @@ it("authorizes explicit publications independently and reconciles Vendas over th
             truncated: false,
             pagination: {
               page,
-              page_size: 1000,
+              page_size: pageSize,
               returned_rows: rows.length,
               has_next_page: more,
               has_previous_page: page > 1,
@@ -244,7 +256,12 @@ it("authorizes explicit publications independently and reconciles Vendas over th
           protocols: ["jsonrpc-v2"],
           encodings: ["json"],
           compressions: ["none"],
-          extensions: { sqlReadOnly: 1, sqlGuardedPagination: 1, sourceIdentity: 1 },
+          extensions: {
+            sqlReadOnly: 1,
+            sqlGuardedPagination: 1,
+            sourceIdentity: 1,
+            streamingResults: true,
+          },
         },
       }),
     );
@@ -304,6 +321,10 @@ it("authorizes explicit publications independently and reconciles Vendas over th
     await get(datasets + "/vendas", api.key).expect(200);
     await post(url, bi.key, query).set("X-Integration", "mcp").expect(400);
     await post(url, bi.key, { ...query, sql: "DELETE FROM test" }).expect(400);
+    await post(url, bi.key, { ...query, pagination: { pageSize: 1001 } }).expect(400);
+    await post(url, bi.key, { ...query, pagination: { ...pagination, max_rows: 50000 } }).expect(
+      400,
+    );
     await post(url, bi.key, { ...query, parameters: { ...parameters, CodFilial: 4 } }).expect(403);
     await post(url, bi.key, { ...query, agentId: randomUUID() }).expect(403);
     await post("/api/v1/agents/commands", bi.key, {}).expect(401);
@@ -366,7 +387,20 @@ it("authorizes explicit publications independently and reconciles Vendas over th
     await change(publish("mcp"), "estoque");
     expect((await get(datasets, mcp.key)).body.data.total).toBe(2);
     expect((await get(datasets, api.key)).body.data.total).toBe(1);
-    await post(datasets + "/estoque/execute", mcp.key, query).expect(200);
+    const stockUrl = datasets + "/estoque/execute";
+    const stockQuery = { ...query, pagination: { pageSize: stockPageSize } };
+    const stockFirst = await post(stockUrl, mcp.key, stockQuery).expect(200);
+    expect(stockFirst.body.data.rows).toEqual(stockSource.slice(0, stockPageSize));
+    const stockCursor = stockFirst.body.data.pagination.nextCursor as string;
+    const sentBeforeResize = sent;
+    await post(stockUrl, mcp.key, next(stockCursor)).expect(410);
+    expect(sent).toBe(sentBeforeResize);
+    const stockLast = await post(stockUrl, mcp.key, {
+      ...stockQuery,
+      pagination: { pageSize: stockPageSize, cursor: stockCursor },
+    }).expect(200);
+    expect(stockLast.body.data.rows).toEqual(stockSource.slice(stockPageSize));
+    expect(stockLast.body.data.pagination).toEqual({ hasMore: false, nextCursor: null });
     const oldMax = env.socketRestAgentMaxInflight;
     overrideEnv("socketRestAgentMaxInflight", 1);
     const release = await acquireRestAgentDispatchSlot(agentId);

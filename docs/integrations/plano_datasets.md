@@ -14,7 +14,7 @@ a numeração mais detalhada do plano de integração Power BI.
 | --- | --- | --- |
 | 1. Diagnóstico em paralelo | 0 e parte da 1 | Concluído para o hub. Em `24e7251` já existiam autenticação, vínculo Client × agente e despacho de RPC. Faltavam catálogo e publicação por integração. |
 | 2. Implementação após o driver e o agente | Parte da 1 e fase 2 | Backend concluído. [`59fb51c`](https://github.com/cesar-carlos/plug_server/commit/59fb51cc5ac99b37d82e99765fc6d69c8e480467) adicionou Datasets e REST 2.6.0. [`15e8d24`](https://github.com/cesar-carlos/plug_server/commit/15e8d2450cb2625cbbd8d464c8bfce03cf2b1f37) corrigiu a transição de banco. |
-| 3. Homologação ponta a ponta | 3 e 4 | Parcial. A API foi testada com dados sintéticos. Faltam a fonte SQL Anywhere real e a importação pelos consumidores. |
+| 3. Homologação ponta a ponta | 3 e 4 | Vendas passou pela [API até o SQL Anywhere 16](#vendas-no-sql-anywhere-16) com dados sintéticos e ajustes locais no hub e no agente. Faltam a validação de negócio do ERP e a importação pelos consumidores. |
 
 O escopo aprovado cobre o servidor, testes e documentação. O conector Power
 Query, o pacote `.mez` e o gateway pertencem à integração externa. Mutações,
@@ -56,6 +56,57 @@ incluindo `expectedSource`, datas locais à meia-noite e decimais em texto.
 As duas amostras finais reproduziram as mesmas chaves e o mesmo total.
 Para repetir o teste do hub, siga [migração e validação](datasets.md#migração-e-validação).
 
+### Regressão do limite de linhas
+
+Em `0d57480`, com streaming negociado, o agente podia avaliar o teto de
+transporte de 50.000 linhas contra o limite padrão de materialização de
+10.000, mesmo para uma página de 1.000. A recusa ocorria antes da conexão
+ODBC e chegava ao consumidor como HTTP 422. Datasets agora envia
+[`max_rows` em todas as páginas](datasets.md#limite-de-linhas-por-página).
+
+Os [testes do comando](../../tests/unit/application/datasets/dataset_reader.test.ts)
+verificam a primeira página e o cursor de Vendas e Estoque. O teste integrado
+com agente simulado reproduziu o 422 antes do ajuste. Depois, conferiu
+Vendas em três páginas e Estoque em páginas de duas e uma linha. Também
+recusou a troca de tamanho antes do despacho e aceitou o mesmo cursor
+com o tamanho original.
+
+### Vendas no SQL Anywhere 16
+
+Em 29/12/2026, o hub local sobre `0d57480` com a correção acima recebeu
+requisições HTTP e encaminhou as leituras por Socket.IO ao agente Dart com
+`odbc_fast` 5.3.1 e SQL Anywhere 16.0.0.2043 de 64 bits. O agente usou
+também a correção local da consulta de permissões em
+`SYS.SYSTABLEPERM.stable_id`. A base de vendas era sintética e estável.
+O PostgreSQL descartável do hub recebeu as 52 migrações e persistiu as
+concessões e 21 eventos administrativos de Datasets.
+
+- **Conciliação.** As 2.501 vendas autorizadas somaram R$ 25.010,00. As
+  chaves ordenadas, datas e valores coincidiram com a referência tanto em
+  três páginas (1.000, 1.000, 501) quanto em onze (dez de 250 e uma de 1).
+  Nenhum dos quatro registros de controle entrou na extração.
+- **Acesso.** Das 220 requisições HTTP, 191 tiveram sucesso e 29 foram
+  recusadas como previsto (400, 401, 403 ou 410). A suspensão do Power BI
+  manteve o acesso pelo canal Excel. A republicação invalidou o cursor
+  anterior. Os canais foram exercitados pela API.
+- **Transporte.** Com teto negociado de 50.000, o agente recebeu 149
+  leituras com `max_rows=1000` e 11 com `max_rows=250`. Foram 53 inícios
+  e 107 continuações, com 160 IDs distintos, sem erro, reenvio ou fila
+  pendente. O agente confirmou 160 rollbacks e 160 conexões fechadas.
+
+Depois do aquecimento, cada medição local reuniu 20 extrações completas de
+três páginas, com 50.020 linhas e 4.158.540 bytes de respostas JSON por
+medição. O p95 da extração inclui a leitura das três páginas pela API.
+
+| Extrações simultâneas | p95 por página | p95 por extração | Vazão total |
+| --- | ---: | ---: | ---: |
+| 1 | 109,50 ms | 319,10 ms | 8.881 linhas/s |
+| 2 | 169,31 ms | 422,71 ms | 12.668 linhas/s |
+
+O hub chegou a dois pedidos em voo. O agente mediu no máximo uma conexão
+ODBC simultânea. Os tempos descrevem esse ensaio em loopback. A homologação
+de Estoque com o driver real e a capacidade em produção continuam em aberto.
+
 ## Evidências da revisão
 
 - A [primeira CI](https://github.com/cesar-carlos/plug_server/actions/runs/52391146913)
@@ -78,17 +129,17 @@ Para repetir o teste do hub, siga [migração e validação](datasets.md#migraç
 
 ## O que falta para homologar
 
-1. **SQL Anywhere primeiro.** Validar as projeções e regras do ERP com o
-   responsável pela fonte. Usar agente real, identidade verificada e credencial
-   somente leitura em base autorizada de teste. Repetir a conciliação com
-   vendas de outra filial e nas duas bordas do período. Exigir zero linhas
-   indevidas e conferir as chaves, além da soma.
+1. **ERP no SQL Anywhere.** Validar as projeções e regras de Vendas e Estoque
+   com o responsável pela fonte. Repetir em uma base de teste autorizada do
+   ERP com identidade verificada e credencial somente leitura. Conferir
+   chaves, totais, filiais e as duas bordas do período.
 2. **Várias fontes e identidades.** Repetir o fluxo com agentes e bancos
-   distintos, rotação e expiração de chaves. Durante a suspensão do Power BI,
-   comprovar a continuidade do Excel. Verificar os consumidores API e MCP.
+   distintos, rotação e expiração de chaves. Verificar os consumidores
+   externos de API e MCP.
 3. **Consistência e carga.** Alterar uma venda entre páginas e medir o efeito.
    O cursor não congela os dados. Validar uma fonte estável antes de conciliar
-   valores financeiros. Medir tempo, bytes, memória e fila sob concorrência.
+   valores financeiros. Repetir as medições com volume, rede e concorrência
+   representativos do piloto.
 4. **Consumidores e operação.** Quando o conector estiver disponível, conferir
    a mesma referência no Desktop e no gateway, inclusive após reinício e falha
    no meio da carga. Preservar a última importação válida. Ensaiar

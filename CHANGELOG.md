@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- [Datasets](docs/integrations/datasets.md#limite-de-linhas-por-página) limita `max_rows` ao tamanho de cada página, inclusive nas continuações. Isso evita recusas de leitura por um limite de transporte maior que o permitido para materialização. A API pública e a bridge genérica permanecem iguais.
+
 - REST 2.6.0 adiciona [Datasets de leitura](docs/integrations/datasets.md) com credenciais por integração, cadastro e revogação por fonte. O módulo começa desativado. A bridge preserva os pedidos antigos e informa capacidades opcionais de paginação protegida e descrição parametrizada.
 
 - O [benchmark REST v18](docs/performance/rest_benchmark_diagnostics.md) verifica as amostras e todas as respostas, registra p99 e GC e permite uma confirmação automática de instabilidade. O limite de p95 continua em 5% e resultados inconclusivos bloqueiam a aprovação.
