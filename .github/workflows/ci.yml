@@ -411,11 +411,11 @@ jobs:
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci
-          POSTGRES_DB: datasets_template
+          POSTGRES_DB: datasets_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U ci -d datasets_template"
+          --health-cmd "pg_isready -U ci -d datasets_test"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
@@ -424,9 +424,8 @@ jobs:
       CONTAINER_PERSISTENCE_MODE: prisma
       CONTAINER_EMAIL_SENDER_MODE: noop
       DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/datasets_test
-      PGHOST: 127.0.0.1
-      PGUSER: ci
-      PGPASSWORD: ci
+      DATASET_BENCH_ISOLATED: "true"
+      DATASET_BASE_SHA: ${{ github.event.before }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -441,36 +440,23 @@ jobs:
       - name: Prepare identical workload and empty migrated database
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C datasets-base rev-parse HEAD)" = "$DATASET_BASE_SHA"
           npm --prefix datasets-base ci --prefer-offline
           npm --prefix datasets-base run db:generate
-          cp tests/helpers/dataset_grants.ts datasets-base/tests/helpers/
-          cp tests/performance/{datasets.bench,dataset_bench_report,dataset_bench_workload}.ts datasets-base/tests/performance/
-          cp tests/config/vitest.datasets-perf.config.mjs datasets-base/tests/config/
-          DATABASE_URL=postgresql://ci:ci@127.0.0.1:5432/datasets_template npm run db:migrate:deploy
-          mkdir -p tmp/datasets-bench
-          git -C datasets-base rev-parse HEAD > tmp/datasets-bench/base.sha
-          git rev-parse HEAD > tmp/datasets-bench/head.sha
-      - name: Measure previous main
-        working-directory: datasets-base
-        run: |
-          set -euo pipefail
-          createdb -T datasets_template datasets_test
-          export DATASETS_BENCH_REPORT_PATH="$GITHUB_WORKSPACE/tmp/datasets-bench/base.json"
-          node node_modules/vitest/vitest.mjs run --config tests/config/vitest.datasets-perf.config.mjs
-      - name: Compare Vendas and Estoque on a fresh clone
-        run: |
-          set -euo pipefail
-          psql -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE datasets_test RENAME TO datasets_base_result'
-          createdb -T datasets_template datasets_test
-          export DATASETS_BENCH_BASELINE_PATH="$GITHUB_WORKSPACE/tmp/datasets-bench/base.json"
-          export DATASETS_BENCH_REPORT_PATH="$GITHUB_WORKSPACE/tmp/datasets-bench/head.json"
-          npm run test:perf:datasets
-      - name: Preserve both Datasets reports
+          cp tests/performance/dataset*.ts tests/performance/rest_api_bench_coordination.ts datasets-base/tests/performance/
+          cp tests/config/vitest.datasets*-perf.config.mjs datasets-base/tests/config/
+          cp tests/helpers/{dataset_grants,test_server,override_env}.ts datasets-base/tests/helpers/
+          cp tests/setup/vitest.{rate_limits,uploads_dir}.ts datasets-base/tests/setup/
+          npm run db:migrate:deploy
+      - name: Compare interleaved extractions with unchanged p95 and throughput limits
+        run: node --import tsx tests/performance/run_dataset_comparison.mjs --base datasets-base --gate
+      - name: Preserve paired Datasets evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: datasets-bench
-          path: tmp/datasets-bench/
+          path: tmp/datasets-bench/*/*.json
           if-no-files-found: error
 
   rest-api-bench-group:

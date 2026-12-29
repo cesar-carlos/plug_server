@@ -264,7 +264,7 @@ importação válida. Uma nova leitura exige autorização vigente.
 
 ### Benchmark de Datasets
 
-Com a mesma configuração de teste acima, use um banco descartável recém-migrado
+Para uma verificação curta com a configuração de teste acima, use um banco descartável recém-migrado
 e uma URL sem parâmetros. Execute `npm run test:perf:datasets` isoladamente.
 O ensaio cria contas, chaves e publicações sintéticas nesse banco. Descarte
 o banco após a medição e use um clone limpo para cada repetição.
@@ -298,14 +298,18 @@ comparação nos envios à `main`.
 
 O [workflow de diagnóstico](../../.github/workflows/datasets-shadow.yml) roda
 separadamente nos envios à `main`. A decisão oficial continua em `Datasets bench`.
-Ambos usam a [mesma carga](../../tests/performance/dataset_bench_workload.ts).
-Só o diagnóstico registra tempos por página e altera o desenho experimental.
+Ambos usam a [mesma carga](../../tests/performance/dataset_bench_workload.ts)
+e registram os tempos por página. A comparação obrigatória usa quatro pares
+A/B entre a revisão anterior e a nova. O diagnóstico intercala mais quatro
+pares A/A da revisão anterior para estimar a variação com código idêntico.
 
 1. Cada par usa processos independentes e dois clones novos do banco modelo.
-   São quatro pares A/A da revisão anterior e quatro A/B entre anterior e nova.
-   A [ordem](../../tests/performance/dataset_bench_schedule.ts) alterna os lados
-   e coloca cada perfil uma vez em cada posição, na mesma posição dentro do par.
-   Cada perfil tem 32 aquecimentos e 96 extrações medidas. Preserve os picos.
+   Em Linux, `taskset` fixa os dois processos na mesma CPU lógica permitida.
+   O executor confere a afinidade efetiva e a [ordem](../../tests/performance/dataset_bench_schedule.ts)
+   dos blocos de 16 extrações. Os lados alternam a prioridade a cada bloco.
+   A espera pela vez fica fora da medição. Cada perfil ocupa cada posição uma
+   vez nos quatro pares e usa 64 aquecimentos e 288 extrações medidas por lado
+   em cada par. Não descarte os picos.
 2. Compare a página inicial e a continuação. `initial`, `before` e `after` medem
    as consultas de permissão no ingresso, antes do despacho e após a resposta.
    `postgres` mede o tempo com conexão alocada **dentro** dessas consultas.
@@ -314,13 +318,19 @@ Só o diagnóstico registra tempos por página e altera o desenho experimental.
    resposta. Essas janelas incluem trabalho local. Evite somar os percentis ou
    interpretar sobreposição com GC como prova de causa.
 3. O [comparador](../../tests/performance/dataset_bench_decision.ts) calcula
-   por perfil a razão candidata/base do p95 e da vazão em cada par. Para cada
-   métrica, o maior fator A/A em qualquer direção amplia o intervalo A/B.
-   Divide-se o mínimo por esse fator e multiplica-se o máximo por ele. É uma
-   faixa empírica de variação, sem nível de confiança estatística atribuído.
-   O controle precisa ser estável e a faixa completa deve respeitar p95 ≤ 105%
-   e vazão ≥ 85%. Uma faixa inteiramente em violação com controle estável
-   reprova. Evidência ambígua ou controle instável gera `inconclusive`.
+   por perfil o p95 e a vazão das 1.152 extrações de cada revisão, além da
+   mediana das quatro razões candidata/base por par. Para aprovar, os dois
+   sinais devem respeitar **p95 ≤ 105% da base e vazão ≥ 85%**. Cada par
+   também deve manter o piso de vazão. Uma violação isolada do p95 de um
+   processo fica registrada e suas amostras continuam no cálculo conjunto.
+   Se os dois sinais ultrapassarem o limite de p95, ou a vazão conjunta
+   ficar abaixo do piso, a comparação obrigatória reprova. Divergência de
+   p95 ou queda de vazão isolada gera `inconclusive`.
+   No diagnóstico, o maior desvio A/A entre os dois sinais, em qualquer
+   direção, amplia a faixa A/B de cada métrica. Divide-se o menor sinal por
+   esse fator e multiplica-se o maior por ele. É uma faixa empírica, sem
+   nível de confiança estatística atribuído. Um controle instável impede
+   aprovação. Não há compensação entre perfis.
 4. Só uma decisão inconclusiva permite uma confirmação completa. Ela pode
    confirmar falha ou manter o bloqueio. Uma segunda rodada favorável isolada
    não aprova. Falha de integridade, interrupção ou amostras faltantes deixam
@@ -340,16 +350,61 @@ Configure `NODE_ENV=test`, `CONTAINER_PERSISTENCE_MODE=prisma`,
 `CONTAINER_EMAIL_SENDER_MODE=noop` e `DATASET_BENCH_ISOLATED=true`.
 
 ```sh
+node --import tsx tests/performance/run_dataset_comparison.mjs --base ../referencia --gate
 node --import tsx tests/performance/run_dataset_comparison.mjs --base ../referencia
 ```
 
-Consulte `tmp/datasets-shadow/<uuid>/decision.json` junto com `plan.json`,
-`history.json`, `round-*.json`, `controls-*.json` e os relatórios individuais.
-Cada tentativa tem IDs próprios. O artefato inclui apenas JSON. Compare fases
-e dispersão dentro da mesma máquina. Antes de trocar o critério oficial,
-valide a estabilidade dos controles e a sensibilidade por perfil em Linux.
+O primeiro comando grava em `tmp/datasets-bench/<uuid>/` e o segundo em
+`tmp/datasets-shadow/<uuid>/`. Consulte `decision.json` junto com `plan.json`,
+`history.json`, `turns-*.json`, `round-*.json`, `controls-*.json` e os relatórios
+individuais. Cada tentativa tem IDs próprios. O artefato inclui apenas JSON.
+Compare fases e dispersão dentro da mesma máquina. Uma confirmação favorável
+não substitui o resultado final de `decision.json`.
 
-##### Ensaio de estabilidade de 29/12/2026
+##### Controle em Linux de 29/12/2026
+
+Na [CI de `390e833`](https://github.com/cesar-carlos/plug_server/actions/runs/52619396350/job/162829734929),
+Estoque/250 variou de 11,816 para 13,264 ms (+12,25%) sem mudança no código
+da aplicação. No [diagnóstico anterior](https://github.com/cesar-carlos/plug_server/actions/runs/52619396556),
+um par de código idêntico chegou a +22,3%. O p95 de apenas 48 extrações
+correspondia ao terceiro maior tempo. Dois processos medidos em sequência
+podiam observar condições diferentes ao longo do ensaio.
+
+Reprodução em Linux x64 local (Docker sobre WSL2), Node 26.15.1 e PostgreSQL
+16.13 descartável, com a aplicação de `390e833` nos dois lados. A medição
+curta anterior ultrapassou 5% em 4 das 16 comparações individuais. Com blocos
+intercalados e sem afinidade de CPU, Vendas/250 ficou inconclusivo mesmo após a
+confirmação favorável. Com afinidade verificada, a comparação obrigatória
+passou em uma rodada com 9.216 extrações medidas e 24 controles corretos.
+
+| Perfil | p95 base (ms) | p95 candidata (ms) | Variação do p95 | Variação de vazão |
+| --- | ---: | ---: | ---: | ---: |
+| Vendas/250 | 11,786 | 12,095 | +2,63% | +0,78% |
+| Estoque/250 | 11,880 | 12,201 | +2,70% | −1,25% |
+| Vendas/1.000 | 17,551 | 17,506 | −0,26% | −0,08% |
+| Estoque/1.000 | 18,467 | 17,933 | −2,89% | +2,68% |
+
+Dois p95 individuais ainda excederam 5%. As medições desses processos foram
+incluídas integralmente. O ensaio compara a estabilidade de instrumentos
+com amostragens diferentes. Não mede ganho da aplicação nem substitui a
+validação do novo protocolo nos executores do GitHub.
+
+O diagnóstico separado foi inconclusivo nas duas rodadas. A primeira
+registrou +2,78% em Estoque/250 e −4,61% no respectivo controle A/A,
+com limite superior empírico de +7,74%. Na confirmação, os quatro perfis
+tiveram incerteza. A duração de um par chegou a 58 s, ante 36 s nos
+primeiros pares. Os 48 controles sintéticos das duas rodadas funcionaram.
+Não use essas rodadas para concluir que uma revisão ficou mais lenta ou
+mais rápida. Investigue a variação no executor antes de atribuí-la ao hub.
+
+Um ensaio adicional sobre cópias dos tempos da comparação obrigatória
+aplicou atraso apenas a partir do p95 de cada lado, por perfil. Todos os
+24 casos de 0%, +4% e +5% passaram. Os 24 casos de +5,1%, +8% e +10%
+ficaram inconclusivos e bloquearam a aprovação por divergência entre
+o p95 conjunto e a mediana dos pares. Os testes de [regressão](../../tests/unit/performance/dataset_bench_linux.test.ts)
+cobrem desvios concentrados e a divergência inversa.
+
+##### Ensaio de estabilidade de 29/12/2026 com o protocolo anterior
 
 O diagnóstico local comparou `9abae0a` com `fbde3f4` no Windows x64, Node
 26.15.1 e PostgreSQL 16.15 descartável. As duas rodadas foram inconclusivas.
@@ -368,7 +423,7 @@ Cada mediana resume quatro processos. Em Estoque/250, um par A/A variou
 depois da extração da carga compartilhada, com a aplicação fixa em `fbde3f4`,
 o critério oficial reprovou Estoque/250 (13,05 → 14,50 ms, +11,05%).
 São experimentos distintos. A dispersão impede concluir ganho ou atribuir
-a variação ao HTTP 429. Mantenha o critério oficial e investigue em Linux.
+a variação ao HTTP 429. Esse resultado motivou a investigação em Linux.
 
 #### Medição local de 29/12/2026
 

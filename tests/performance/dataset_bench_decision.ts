@@ -1,5 +1,5 @@
 import { percentile } from "../../src/shared/utils/percentile";
-import { datasetSchedule, shadowWarmups } from "./dataset_bench_schedule";
+import { datasetSchedule, shadowWarmups, shadowSamples } from "./dataset_bench_schedule";
 import { datasetProfiles } from "./dataset_bench_report";
 import { readDatasetRound, type ShadowProfile } from "./dataset_bench_evidence";
 
@@ -42,7 +42,21 @@ interface Observation extends Ratio {
 }
 interface Assessment {
   status: Status;
-  profiles: (Result & { dataset: string; pageSize: number; observations: Observation[] })[];
+  profiles: (Result & {
+    dataset: string;
+    pageSize: number;
+    observations: Observation[];
+    pooled: Distribution;
+    control?: Distribution;
+  })[];
+}
+
+interface Distribution extends Ratio {
+  samples: number;
+  baseP95: number;
+  headP95: number;
+  baseRate: number;
+  headRate: number;
 }
 
 function sample(profile: ShadowProfile): Measurements {
@@ -83,29 +97,51 @@ interface Ratio {
   rate: number;
 }
 
-// Empirical range, not a confidence interval. Identical-source noise can only
-// widen the observed range. Never average away a violation in another process.
-export function classifyProfile(control: Ratio[], change: Ratio[]): Result {
-  if (
-    [control, change].some(
-      (group) =>
-        group.length !== 4 ||
-        group.some((r) => ![r.latency, r.rate].every((x) => Number.isFinite(x) && x > 0)),
+// The pooled distribution retains every observation, including stalls. The
+// second signal is paired by process so a single noisy trial cannot decide p95.
+function center(ratios: Ratio[], key: keyof Ratio): number {
+  const sorted = ratios.map((r) => r[key]).sort((a, b) => a - b);
+  return (sorted[1]! + sorted[2]!) / 2;
+}
+
+export function classifyProfile(
+  control: Ratio[] | undefined,
+  change: Ratio[],
+  pooled?: Ratio,
+  aa?: Ratio,
+): Result {
+  for (const group of [change, ...(control ? [control] : [])]) {
+    if (
+      group.length !== 4 ||
+      group.some((r) => ![r.latency, r.rate].every((n) => Number.isFinite(n) && n > 0))
     )
-  )
-    throw new Error("Invalid paired ratios");
+      throw new Error("Invalid paired ratios");
+  }
   const range = (key: keyof Ratio): Range => {
-    const noise = Math.max(...control.flatMap((r) => [r[key], 1 / r[key]]));
-    const values = change.map((r) => r[key]);
-    return { noise, lower: Math.min(...values) / noise, upper: Math.max(...values) * noise };
+    const mid = center(change, key);
+    const raw = pooled?.[key] ?? mid;
+    const reference = control ? center(control, key) : 1;
+    const calibration = aa?.[key] ?? reference;
+    const noise = Math.max(reference, 1 / reference, calibration, 1 / calibration);
+    return { noise, lower: Math.min(mid, raw) / noise, upper: Math.max(mid, raw) * noise };
   };
-  const latency = range("latency");
-  const rate = range("rate");
+  const latency = range("latency"),
+    rate = range("rate");
   const stable = latency.noise <= latencyLimit && 1 / rate.noise >= rateFloor;
   let status: Status = "inconclusive";
   if (stable) {
-    if (latency.lower > latencyLimit || rate.upper < rateFloor) status = "failed";
-    else if (latency.upper <= latencyLimit && rate.lower >= rateFloor) status = "passed";
+    if (
+      latency.lower > latencyLimit ||
+      rate.upper < rateFloor ||
+      (pooled && pooled.rate < rateFloor)
+    )
+      status = "failed";
+    else if (
+      latency.upper <= latencyLimit &&
+      rate.lower >= rateFloor &&
+      change.every((c) => c.rate >= rateFloor)
+    )
+      status = "passed";
   }
   return { latency, rate, stable, status };
 }
@@ -121,9 +157,60 @@ function relative(head: number, base: number, limit: number): number {
   return head > boundary ? limit * (1 + Number.EPSILON) : limit * (1 - Number.EPSILON);
 }
 
-export function assessDatasetRound(input: unknown, seen = new Set<string>()): Assessment {
-  const pairs = readDatasetRound(input, seen);
-  const schedule = datasetSchedule();
+function distribution(base: number[][], head: number[][], pageSize: number): Distribution {
+  const stats = (sets: number[][]): { p95: number; rate: number } => {
+    if (
+      sets.length !== 4 ||
+      sets.some(
+        (values) =>
+          values.length !== shadowSamples || values.some((v) => !Number.isFinite(v) || v <= 0),
+      )
+    )
+      throw new Error("Missing or invalid paired samples");
+    const values = sets.flat();
+    const total = sets.map((s) => s.reduce((sum, x) => sum + x, 0)).reduce((sum, t) => sum + t, 0);
+    const rate = (values.length * 2 * pageSize * 1000) / total;
+    if (!Number.isFinite(rate) || rate <= 0) throw new Error("Invalid extraction rate");
+    return { p95: percentile(values, 95), rate };
+  };
+  const a = stats(base),
+    b = stats(head);
+  return {
+    samples: shadowSamples * 4,
+    baseP95: a.p95,
+    headP95: b.p95,
+    baseRate: a.rate,
+    headRate: b.rate,
+    latency: relative(b.p95, a.p95, latencyLimit),
+    rate: relative(b.rate, a.rate, rateFloor),
+  };
+}
+export function compareDistributions(
+  base: number[][],
+  head: number[][],
+  pageSize = 250,
+  calibration?: { ratios: Ratio[]; pooled: Distribution },
+): { pooled: Distribution } & Result {
+  const pooled = distribution(base, head, pageSize);
+  const ratios = base.map((times, i) => {
+    const target = head[i]!;
+    const speed = (v: number[]): number =>
+      (v.length * 2 * pageSize * 1000) / v.reduce((s, n) => s + n, 0);
+    return {
+      latency: relative(percentile(target, 95), percentile(times, 95), latencyLimit),
+      rate: relative(speed(target), speed(times), rateFloor),
+    };
+  });
+  return { pooled, ...classifyProfile(calibration?.ratios, ratios, pooled, calibration?.pooled) };
+}
+
+export function assessDatasetRound(
+  input: unknown,
+  seen = new Set<string>(),
+  official = false,
+): Assessment {
+  const pairs = readDatasetRound(input, seen, official);
+  const schedule = datasetSchedule().filter((p) => !official || p.group === "change");
   const profiles = datasetProfiles.map(({ dataset, pageSize }, index) => {
     const observations = pairs.map((p, i) => {
       const position = schedule[i]!.order.indexOf(index);
@@ -137,11 +224,24 @@ export function assessDatasetRound(input: unknown, seen = new Set<string>()): As
         rate: relative(head.rate, base.rate, rateFloor),
       };
     });
-    const ranges = classifyProfile(
-      observations.filter((o) => o.group === "control"),
-      observations.filter((o) => o.group === "change"),
+    const collect = (group: "change" | "control", side: "base" | "head"): number[][] =>
+      pairs.flatMap((p, i) =>
+        schedule[i]!.group === group
+          ? [p[side].profiles[schedule[i]!.order.indexOf(index)]!.extractionMs]
+          : [],
+      );
+    const control = official
+      ? undefined
+      : distribution(collect("control", "base"), collect("control", "head"), pageSize);
+    const ranges = compareDistributions(
+      collect("change", "base"),
+      collect("change", "head"),
+      pageSize,
+      control
+        ? { ratios: observations.filter((o) => o.group === "control"), pooled: control }
+        : undefined,
     );
-    return { dataset, pageSize, observations, ...ranges };
+    return { dataset, pageSize, observations, ...(control ? { control } : {}), ...ranges };
   });
   const status: Status = profiles.some((p) => p.status === "failed")
     ? "failed"

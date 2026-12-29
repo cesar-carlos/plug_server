@@ -8,8 +8,13 @@ const modes = { equal: 1, within: 1.04, over: 1.051, eight: 1.08, ten: 1.1, stal
 
 // Keep the measured distribution, including its slowest samples. Inject delay in
 // a single profile on a copy. Reconcile the corresponding page for each sample.
-export function injectDelay(pairs: ShadowPair[], target: number, mode: Mode): ShadowPair[] {
-  const schedule = datasetSchedule();
+export function injectDelay(
+  pairs: ShadowPair[],
+  target: number,
+  mode: Mode,
+  official = false,
+): ShadowPair[] {
+  const schedule = datasetSchedule().filter((p) => !official || p.group === "change");
   const copy = structuredClone(pairs);
   for (const [i, pair] of copy.entries()) {
     pair.head.profiles = structuredClone(pair.base.profiles);
@@ -29,11 +34,16 @@ export function injectDelay(pairs: ShadowPair[], target: number, mode: Mode): Sh
 
 export function verifyControls(
   pairs: ShadowPair[],
+  official = false,
 ): { mode: Mode; target: string; status: string }[] {
   const checks = [];
   for (const [index, { dataset, pageSize }] of datasetProfiles.entries()) {
     for (const mode of Object.keys(modes) as Mode[]) {
-      const result = assessDatasetRound(injectDelay(pairs, index, mode));
+      const result = assessDatasetRound(
+        injectDelay(pairs, index, mode, official),
+        new Set(),
+        official,
+      );
       const expected = mode === "equal" || mode === "within" ? "passed" : "failed";
       if (
         result.status !== expected ||

@@ -11,7 +11,7 @@ concurrency:
   group: datasets-shadow-${{ github.ref }}
   cancel-in-progress: true
 
-# Independent diagnostic. The required CI still runs its original Datasets gate.
+# The independent diagnostic additionally measures identical-source controls.
 jobs:
   comparison:
     name: Paired Datasets measurements
@@ -55,7 +55,7 @@ jobs:
           test "$(git -C datasets-base rev-parse HEAD)" = "$DATASET_BASE_SHA"
           npm --prefix datasets-base ci --prefer-offline
           npm --prefix datasets-base run db:generate
-          cp tests/performance/dataset*.ts datasets-base/tests/performance/
+          cp tests/performance/dataset*.ts tests/performance/rest_api_bench_coordination.ts datasets-base/tests/performance/
           cp tests/config/vitest.datasets*-perf.config.mjs datasets-base/tests/config/
           cp tests/helpers/{dataset_grants,test_server,override_env}.ts datasets-base/tests/helpers/
           cp tests/setup/vitest.{rate_limits,uploads_dir}.ts datasets-base/tests/setup/

@@ -138,6 +138,7 @@ export async function measure(
   probe?: DatasetProbe,
   warmups = defaultWarmups,
   samples = defaultSamples,
+  turns?: { size: number; next: () => Promise<void> },
 ): Promise<DatasetBenchReport["profiles"][number]> {
   const { dataset, pageSize } = profile;
   const { agentId, token, jwt, credential } = await seed(profile);
@@ -241,6 +242,7 @@ export async function measure(
     const extractionMs: number[] = [];
     let rows = 0;
     for (let index = 0; index < warmups + samples; index++) {
+      if (turns && index % turns.size === 0) await turns.next();
       const start = performance.now();
       probe?.start(start);
       const first = await read();
@@ -260,6 +262,8 @@ export async function measure(
       assert.equal(ids.size, (index + 1) * 2);
       if (index >= warmups) extractionMs.push(elapsed);
     }
+    // Do not seed the next profile while the other process is still timing this one.
+    if (turns) await turns.next();
     return { ...profile, extractionMs, rows, dispatches: ids.size - warmups * 2 };
   } finally {
     socket.disconnect();

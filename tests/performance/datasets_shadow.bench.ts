@@ -6,7 +6,14 @@ import { overrideEnv } from "../helpers/override_env";
 import { createTestServer } from "../helpers/test_server";
 import { measure } from "./dataset_bench_workload";
 import { datasetProfiles } from "./dataset_bench_report";
-import { shadowWarmups, shadowSamples, datasetSchedule } from "./dataset_bench_schedule";
+import {
+  shadowWarmups,
+  shadowSamples,
+  datasetSchedule,
+  datasetStages,
+  blockSize,
+} from "./dataset_bench_schedule";
+import { createRestBenchTurnWaiter, readRestBenchCpuAffinity } from "./rest_api_bench_coordination";
 import { observeGrants } from "./dataset_bench_probe";
 
 it("records both verified pages with all three live permission checks", async () => {
@@ -14,6 +21,12 @@ it("records both verified pages with all three live permission checks", async ()
   const pair = datasetSchedule()[Number(process.env.DATASET_PAIR)];
   const run = process.env.DATASET_TRIAL;
   if (!path || !pair || !run) throw new Error("Missing shadow destination or schedule");
+  if (!process.env.REST_BENCH_COORDINATOR_URL)
+    throw new Error("Paired measurement requires a coordinator");
+  const wait = createRestBenchTurnWaiter();
+  const stages = datasetStages(pair.order);
+  let stage = 0;
+  const turns = { size: blockSize, next: (): Promise<void> => wait(stages[stage++]!) };
   const previous = env.datasetTokens;
   const server = await createTestServer();
   const profiles = [];
@@ -27,7 +40,14 @@ it("records both verified pages with all three live permission checks", async ()
       const profile = datasetProfiles[index]!;
       const probe = await observeGrants();
       try {
-        const result = await measure(server.getUrl(), profile, probe, shadowWarmups, shadowSamples);
+        const result = await measure(
+          server.getUrl(),
+          profile,
+          probe,
+          shadowWarmups,
+          shadowSamples,
+          turns,
+        );
         await new Promise<void>((done) => setImmediate(done));
         const pages = probe.pages;
         const windows = probe.windows.map(([start, end]) =>
@@ -42,6 +62,7 @@ it("records both verified pages with all three live permission checks", async ()
         probe.close();
       }
     }
+    await wait("complete");
   } finally {
     observer.disconnect();
     overrideEnv("datasetTokens", previous);
@@ -51,6 +72,7 @@ it("records both verified pages with all three live permission checks", async ()
     path,
     JSON.stringify({
       run,
+      affinity: process.platform === "linux" ? readRestBenchCpuAffinity() : "unbound",
       node: process.version,
       platform: process.platform,
       arch: process.arch,

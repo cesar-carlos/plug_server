@@ -29,6 +29,7 @@ const profileSchema = z
   });
 const trial = z.strictObject({
   run: z.uuid(),
+  affinity: process.platform === "linux" ? z.string().regex(/^\d+$/) : z.literal("unbound"),
   node: z.literal(process.version),
   platform: z.literal(process.platform),
   arch: z.literal(process.arch),
@@ -40,12 +41,18 @@ const pair = z.strictObject({ base: trial, head: trial });
 export type ShadowPair = z.infer<typeof pair>;
 export type ShadowProfile = z.infer<typeof profileSchema>;
 
-export function readDatasetRound(input: unknown, seen: Set<string>): ShadowPair[] {
-  const schedule = datasetSchedule();
+export function readDatasetRound(
+  input: unknown,
+  seen: Set<string>,
+  official = false,
+): ShadowPair[] {
+  const schedule = datasetSchedule().filter((p) => !official || p.group === "change");
   const pairs = z.array(pair).length(schedule.length).parse(input);
   for (const [i, p] of pairs.entries())
     for (const report of [p.base, p.head]) {
       if (seen.has(report.run)) throw new Error("Reused trial");
+      if (report.affinity !== pairs[0]!.base.affinity)
+        throw new Error("Workers ran on different CPUs");
       seen.add(report.run);
       for (const [j, profile] of report.profiles.entries()) {
         const expected = datasetProfiles[schedule[i]!.order[j]!]!;

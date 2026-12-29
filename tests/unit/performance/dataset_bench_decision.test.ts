@@ -17,6 +17,7 @@ import { datasetProfiles } from "../../performance/dataset_bench_report";
 function trial(order: number[]): ShadowPair["base"] {
   return {
     run: randomUUID(),
+    affinity: process.platform === "linux" ? "0" : "unbound",
     node: process.version,
     platform: process.platform,
     arch: process.arch,
@@ -62,7 +63,7 @@ it.each([
       const p = pair[side].profiles.find((v) => v.dataset === "vendas" && v.pageSize === 250)!;
       const candidate = side === "head" && datasetSchedule()[i]!.group === "change";
       p.extractionMs = p.extractionMs.map((_, n) =>
-        candidate && (ms === 15.33 || n === shadowSamples - 1) ? last : ms,
+        candidate && (ms === 15.33 || n % 96 === 95) ? last : ms,
       );
       p.pages = p.pages.map((_, n) => ({
         page: (p.extractionMs[Math.floor(n / 2) - shadowWarmups] ?? ms) / 2,
@@ -96,6 +97,16 @@ it("blocks contradictory evidence, including a three-to-one vote with noisy cont
   expect(() => classifyProfile([], ratios())).toThrow();
   expect(() => classifyProfile(ratios(), ratios(NaN))).toThrow();
 });
+it("requires exactly the four matched revision pairs in the official gate", () => {
+  const schedule = datasetSchedule();
+  const pairs = round().filter((_, i) => schedule[i]!.group === "change");
+  expect(assessDatasetRound(pairs, new Set(), true).status).toBe("passed");
+  expect(verifyControls(pairs, true)).toHaveLength(24);
+  expect(() => assessDatasetRound(round(), new Set(), true)).toThrow();
+  expect(() => assessDatasetRound(pairs.slice(1), new Set(), true)).toThrow();
+  pairs[1]!.head.affinity = "1";
+  expect(() => assessDatasetRound(pairs, new Set(), true)).toThrow();
+}, 15000);
 it("never accepts an incomplete, corrupt, duplicated or misplaced trial", () => {
   const data = round(),
     seen = new Set<string>();

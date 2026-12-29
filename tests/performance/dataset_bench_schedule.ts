@@ -1,5 +1,30 @@
-export const shadowWarmups = 32;
-export const shadowSamples = 96;
+export const shadowWarmups = 64;
+export const shadowSamples = 288;
+export const blockSize = 16;
+
+export function datasetStages(order: number[]): string[] {
+  const blocks = (shadowWarmups + shadowSamples) / blockSize;
+  return order.flatMap((profile) =>
+    Array.from({ length: blocks + 1 }, (_, i) => "profile:" + (profile * (blocks + 1) + i)),
+  );
+}
+
+export function verifyTurns(
+  pair: Pair,
+  turns: readonly { label: string; stage: string; completedAt?: string | undefined }[],
+): void {
+  const stages = datasetStages(pair.order);
+  if (
+    turns.length !== 2 * stages.length ||
+    turns.some((turn, i) => {
+      const stage = Math.floor(i / 2);
+      const firstBase = Boolean(stage % 2) === pair.reverse;
+      const expected = firstBase === (i % 2 === 0) ? "base" : "head";
+      return turn.stage !== stages[stage] || turn.label !== expected || !turn.completedAt;
+    })
+  )
+    throw new Error("Missing or unexpected dataset measurement turns");
+}
 
 interface Pair {
   group: "control" | "change";
