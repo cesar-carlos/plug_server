@@ -10,12 +10,19 @@ import {
 } from "../../performance/dataset_bench_decision";
 import {
   datasetSchedule,
+  preparationSamples,
   shadowSamples,
   shadowWarmups,
 } from "../../performance/dataset_bench_schedule";
 import { datasetProfiles } from "../../performance/dataset_bench_report";
 
-function trial(order: number[]): ShadowPair["base"] {
+function trial(order: number[], official: boolean): ShadowPair["base"] {
+  const preparation = datasetProfiles.map((p) => ({
+    ...p,
+    dispatches: preparationSamples * 2,
+    rows: preparationSamples * 2 * p.pageSize,
+    extractionMs: Array.from({ length: preparationSamples }, () => 100),
+  }));
   return {
     run: randomUUID(),
     affinity: process.platform === "linux" ? "0" : "unbound",
@@ -24,6 +31,7 @@ function trial(order: number[]): ShadowPair["base"] {
     arch: process.arch,
     warmups: shadowWarmups,
     samples: shadowSamples,
+    ...(official ? {} : { preparation }),
     profiles: order.map((index) => {
       const profile = datasetProfiles[index]!;
       return {
@@ -45,8 +53,11 @@ function trial(order: number[]): ShadowPair["base"] {
     }),
   };
 }
-function round(): ShadowPair[] {
-  return datasetSchedule().map((s) => ({ base: trial(s.order), head: trial(s.order) }));
+function round(official = false): ShadowPair[] {
+  return datasetSchedule().map((s) => ({
+    base: trial(s.order, official),
+    head: trial(s.order, official),
+  }));
 }
 const ratios = (latency = 1, rate = 1): { latency: number; rate: number }[] =>
   Array.from({ length: 4 }, () => ({ latency, rate }));
@@ -100,7 +111,7 @@ it("blocks contradictory evidence, including a three-to-one vote with noisy cont
 });
 it("requires exactly the four matched revision pairs in the official gate", () => {
   const schedule = datasetSchedule();
-  const pairs = round()
+  const pairs = round(true)
     .slice(0, 8)
     .filter((_, i) => schedule[i]!.group === "change");
   expect(assessDatasetRound(pairs, new Set(), true).status).toBe("passed");
@@ -110,6 +121,35 @@ it("requires exactly the four matched revision pairs in the official gate", () =
   pairs[1]!.head.affinity = "1";
   expect(() => assessDatasetRound(pairs, new Set(), true)).toThrow();
 }, 15000);
+it("should reject an unprimed diagnostic even with perfectly equal timed samples", () => {
+  const data = round();
+  delete data[0]!.head.preparation;
+  expect(() => assessDatasetRound(data)).toThrow(/preparation/);
+});
+
+it("should keep the Estoque/250 panel breach visible after priming both revisions", () => {
+  const data = round();
+  const schedule = datasetSchedule();
+  for (const [i, pair] of data.entries()) {
+    // A slow preparation must not inflate the reference p95.
+    pair.base.preparation![1]!.extractionMs.fill(500);
+    if (schedule[i]!.group !== "change") continue;
+    const stock = pair.head.profiles[schedule[i]!.order.indexOf(1)]!;
+    const delay = i < 8 ? 5.46 : 0.71;
+    for (let k = 0; k < Math.ceil(shadowSamples * 0.06); k++) {
+      stock.extractionMs[k] = 100 + delay;
+      stock.pages[(shadowWarmups + k) * 2]!.page += delay;
+    }
+  }
+  const result = assessDatasetRound(data);
+  const stock = result.profiles[1]!;
+  expect(stock.pooled.baseP95).toBe(100);
+  expect(stock.pooled.headP95).toBeCloseTo(100.71);
+  expect(stock.panels?.map((p) => p.status)).toEqual(["failed", "passed"]);
+  expect(stock.status).toBe("inconclusive");
+  expect(result.status).toBe("inconclusive");
+});
+
 it("never accepts an incomplete, corrupt, duplicated or misplaced trial", () => {
   const data = round(),
     seen = new Set<string>();
@@ -117,6 +157,10 @@ it("never accepts an incomplete, corrupt, duplicated or misplaced trial", () => 
   expect(() => assessDatasetRound(data, seen)).toThrow();
   expect(() => assessDatasetRound(data.slice(1))).toThrow();
   for (const corrupt of [
+    (r: ReturnType<typeof trial>) => r.preparation!.reverse(),
+    (r: ReturnType<typeof trial>) => r.preparation![1]!.extractionMs.pop(),
+    (r: ReturnType<typeof trial>) => r.preparation![1]!.dispatches--,
+    (r: ReturnType<typeof trial>) => r.preparation![1]!.rows--,
     (r: ReturnType<typeof trial>) => r.profiles.reverse(),
     (r: ReturnType<typeof trial>) => r.profiles[0]!.dispatches--,
     (r: ReturnType<typeof trial>) => (r.profiles[0]!.extractionMs[1] = 105),

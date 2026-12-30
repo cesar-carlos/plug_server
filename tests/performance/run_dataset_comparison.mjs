@@ -15,6 +15,7 @@ import {
   blockSize,
   datasetSchedule,
   measurementPairs,
+  preparationSamples,
   validateTemplate,
   verifyTurns,
 } from "./dataset_bench_schedule.ts";
@@ -97,6 +98,7 @@ save("plan", {
   harness,
   official,
   blockSize: blockSize(mode),
+  preparationPerProfile: official ? 0 : preparationSamples,
   postgresCpu: postgresCpu ?? "unverified",
   sources,
   schedule,

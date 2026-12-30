@@ -1,5 +1,10 @@
+import { datasetProfiles } from "./dataset_bench_report";
+
 export const shadowWarmups = 64;
 export const shadowSamples = 288;
+// Prime the four agents once per diagnostic process. Including the subsequent
+// warmup and samples this uses 864 pages per agent, below the 960-page budget.
+export const preparationSamples = 80;
 type Mode = "gate" | "diagnostic";
 
 export function blockSize(mode: Mode): number {
@@ -8,9 +13,12 @@ export function blockSize(mode: Mode): number {
 
 export function datasetStages(order: number[], mode: Mode = "gate"): string[] {
   const blocks = (shadowWarmups + shadowSamples) / blockSize(mode);
-  return order.flatMap((profile) =>
+  const timed = order.flatMap((profile) =>
     Array.from({ length: blocks + 1 }, (_, i) => "profile:" + (profile * (blocks + 1) + i)),
   );
+  if (mode === "gate") return timed;
+  const preparation = datasetProfiles.length * (preparationSamples / blockSize(mode) + 1);
+  return [...Array.from({ length: preparation }, (_, i) => "prime:" + i), ...timed];
 }
 
 export function verifyTurns(

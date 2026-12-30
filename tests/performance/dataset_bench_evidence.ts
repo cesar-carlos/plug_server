@@ -1,17 +1,46 @@
 import { z } from "zod";
 import { datasetProfiles } from "./dataset_bench_report";
 import { pageSchema } from "./dataset_bench_phases";
-import { measurementPairs, shadowSamples, shadowWarmups } from "./dataset_bench_schedule";
+import {
+  measurementPairs,
+  preparationSamples,
+  shadowSamples,
+  shadowWarmups,
+} from "./dataset_bench_schedule";
 
 const pageCount = 2 * (shadowWarmups + shadowSamples);
+const workload = {
+  dataset: z.string(),
+  pageSize: z.number().int().positive(),
+  grants: z.number().int().positive(),
+  rows: z.number().int().positive(),
+};
+const durations = z.array(z.number().positive().finite());
+const preparation = z
+  .array(
+    z.strictObject({
+      ...workload,
+      dispatches: z.literal(preparationSamples * 2),
+      extractionMs: durations.length(preparationSamples),
+    }),
+  )
+  .length(datasetProfiles.length)
+  .refine((results) =>
+    datasetProfiles.every((expected, i) => {
+      const p = results[i];
+      return (
+        p?.dataset === expected.dataset &&
+        p.pageSize === expected.pageSize &&
+        p.grants === expected.grants &&
+        p.rows === p.pageSize * p.dispatches
+      );
+    }),
+  );
 const profileSchema = z
   .strictObject({
-    dataset: z.string(),
-    pageSize: z.number().int().positive(),
-    grants: z.number().int().positive(),
+    ...workload,
     dispatches: z.literal(shadowSamples * 2),
-    rows: z.number().int().positive(),
-    extractionMs: z.array(z.number().positive().finite()).length(shadowSamples),
+    extractionMs: durations.length(shadowSamples),
     pages: z.array(pageSchema).length(pageCount),
     gcMs: z.array(z.number().finite().nonnegative()).length(pageCount),
   })
@@ -35,6 +64,7 @@ const trial = z.strictObject({
   arch: z.literal(process.arch),
   warmups: z.literal(shadowWarmups),
   samples: z.literal(shadowSamples),
+  preparation: preparation.optional(),
   profiles: z.array(profileSchema).length(datasetProfiles.length),
 });
 const pair = z.strictObject({ base: trial, head: trial });
@@ -50,6 +80,9 @@ export function readDatasetRound(
   const pairs = z.array(pair).length(schedule.length).parse(input);
   for (const [i, p] of pairs.entries())
     for (const report of [p.base, p.head]) {
+      const prepared = report.preparation !== undefined;
+      if (official ? prepared : !prepared)
+        throw new Error("Unexpected dataset preparation for benchmark mode");
       if (seen.has(report.run)) throw new Error("Reused trial");
       if (report.affinity !== pairs[0]!.base.affinity)
         throw new Error("Workers ran on different CPUs");

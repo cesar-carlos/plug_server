@@ -2,16 +2,42 @@ import { expect, it } from "vitest";
 import {
   datasetSchedule,
   datasetStages,
+  preparationSamples,
   verifyTurns,
   shadowSamples,
   shadowWarmups,
 } from "../../performance/dataset_bench_schedule";
 import { compareDistributions } from "../../performance/dataset_bench_decision";
 
+it("should prime all four workloads before timing even when Estoque/250 opens the pair", () => {
+  const pair = datasetSchedule().find((p) => p.order[0] === 1)!;
+  const stages = datasetStages(pair.order, "diagnostic");
+  const firstProfile = stages.findIndex((stage) => stage.startsWith("profile:"));
+  // Four agents, each with 80 two-page extractions in blocks of four and a barrier.
+  expect(firstProfile).toBe(4 * (80 / 4 + 1));
+  expect((preparationSamples + shadowWarmups + shadowSamples) * 2).toBeLessThanOrEqual(960);
+  const preparation = stages.slice(0, firstProfile);
+  for (const p of datasetSchedule()) {
+    expect(datasetStages(p.order, "diagnostic").slice(0, firstProfile)).toEqual(preparation);
+    expect(datasetStages(p.order, "gate").some((s) => s.startsWith("prime:"))).toBe(false);
+  }
+  const turns = stages.flatMap((stage, i) =>
+    (Boolean(i % 2) === pair.reverse ? ["base", "head"] : ["head", "base"]).map((label) => ({
+      label,
+      stage,
+      completedAt: "done",
+    })),
+  );
+  expect(() => verifyTurns(pair, turns, "diagnostic")).not.toThrow();
+  expect(() => verifyTurns(pair, turns.slice(firstProfile * 2), "diagnostic")).toThrow();
+});
+
 it("shortens the diagnostic alternating window while preserving every extraction and the gate", () => {
   const pair = datasetSchedule()[0]!;
   const steps = datasetStages(pair.order, "diagnostic");
-  expect(steps).toHaveLength(4 * ((shadowSamples + shadowWarmups) / 4 + 1));
+  expect(steps.filter((s) => s.startsWith("profile:"))).toHaveLength(
+    4 * ((shadowSamples + shadowWarmups) / 4 + 1),
+  );
   expect(new Set(steps).size).toBe(steps.length);
   const legacy = datasetStages(pair.order);
   expect(legacy).toHaveLength(92);

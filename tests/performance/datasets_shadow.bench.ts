@@ -4,10 +4,11 @@ import { it } from "vitest";
 import { env } from "../../src/shared/config/env";
 import { overrideEnv } from "../helpers/override_env";
 import { createTestServer } from "../helpers/test_server";
-import { measure } from "./dataset_bench_workload";
+import { measure, prepareDiagnostic } from "./dataset_bench_workload";
 import { datasetProfiles } from "./dataset_bench_report";
 import {
   shadowWarmups,
+  preparationSamples,
   shadowSamples,
   datasetSchedule,
   datasetStages,
@@ -32,24 +33,43 @@ it("records both verified pages with all three live permission checks", async ()
   const previous = env.datasetTokens;
   const server = await createTestServer();
   const profiles = [];
+  const preparation = [];
   const gc: { at: number; duration: number }[] = [];
   const observer = new PerformanceObserver((list) => {
     for (const e of list.getEntries()) gc.push({ at: e.startTime, duration: e.duration });
   });
   observer.observe({ entryTypes: ["gc"] });
   try {
+    const fixtures = mode === "diagnostic" ? await prepareDiagnostic() : undefined;
+    if (fixtures) {
+      for (const [index, profile] of datasetProfiles.entries()) {
+        const probe = await observeGrants();
+        try {
+          preparation.push(
+            await measure(server.getUrl(), profile, {
+              fixture: fixtures[index]!,
+              probe,
+              warmups: 0,
+              samples: preparationSamples,
+              turns,
+            }),
+          );
+        } finally {
+          probe.close();
+        }
+      }
+    }
     for (const index of pair.order) {
       const profile = datasetProfiles[index]!;
       const probe = await observeGrants();
       try {
-        const result = await measure(
-          server.getUrl(),
-          profile,
+        const result = await measure(server.getUrl(), profile, {
+          ...(fixtures ? { fixture: fixtures[index]! } : {}),
           probe,
-          shadowWarmups,
-          shadowSamples,
+          warmups: shadowWarmups,
+          samples: shadowSamples,
           turns,
-        );
+        });
         await new Promise<void>((done) => setImmediate(done));
         const pages = probe.pages;
         const windows = probe.windows.map(([start, end]) =>
@@ -78,6 +98,7 @@ it("records both verified pages with all three live permission checks", async ()
       node: process.version,
       platform: process.platform,
       arch: process.arch,
+      ...(mode === "diagnostic" ? { preparation } : {}),
       profiles,
       warmups: shadowWarmups,
       samples: shadowSamples,

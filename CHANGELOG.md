@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- O [diagnóstico de Datasets](docs/integrations/datasets.md#diagnóstico-pareado-de-datasets) prepara os quatro perfis antes da medição para reduzir a influência da ordem em Estoque/250. Os dois ensaios pareados isolam o tempo de conexão de cada verificação de permissão. Os critérios de aprovação e os limites de p95 e vazão permanecem iguais.
+
 - A CI amplia de 128 para 512 os fluxos medidos por repetição no [benchmark Socket](docs/performance/performance_hub_agent.md) de loopback sem atraso. A comparação mantém os mesmos limites nas duas revisões.
 
 - REST 2.7.0 permite distinguir o [vínculo atual do histórico de aprovação](docs/api/management_mcp.md#pedidos-de-acesso-no-console). O primeiro pedido pode recusar reenvios implícitos. Reenvio e reabertura aceitam a situação e a revisão esperadas. A caixa do proprietário localiza um pedido pelo ID em qualquer página.

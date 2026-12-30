@@ -316,14 +316,31 @@ As duas séries são obrigatórias e formam uma só rodada de diagnóstico.
    por lado em cada par. Não descarte os picos.
    No diagnóstico do GitHub, o PostgreSQL descartável usa outra CPU lógica,
    de preferência em outro núcleo. O workflow confere a afinidade do banco
-   antes e depois. Após carregar cada perfil, os dois ensaios pareados executam
-   `ANALYZE` nas nove tabelas de autorização e verificam as estimativas antes
-   de aquecer. Isso reduz o risco de o PostgreSQL atualizar as estatísticas
-   de apenas um clone durante o ensaio. As consultas de autorização continuam
-   dentro do tempo medido.
+   antes e depois. A comparação obrigatória carrega um perfil por vez e
+   executa `ANALYZE` nas nove tabelas de autorização antes de cada aquecimento.
+   O diagnóstico carrega os quatro perfis na ordem do catálogo, executa
+   `ANALYZE` e confere as estimativas e as 402 concessões do clone antes de
+   começar. Cada agente simulado mantém uma ou 200 concessões, conforme o perfil.
+   As consultas de autorização continuam dentro do tempo medido.
+
+   Somente o diagnóstico faz uma passagem inicial de 80 extrações por
+   perfil em ordem fixa, com os mesmos agentes da medição. Cada processo
+   completa 320 extrações antes de começar a sequência rotativa. Com os
+   64 aquecimentos e as 288 medições, cada agente usa 864 das 960 páginas
+   permitidas por minuto. Os turnos `prime:*` e os tempos em `preparation`
+   ficam separados da medição. Ao reutilizar o agente, o ensaio espera o Hub
+   retirar o registro anterior. Recusa de registro interrompe a coleta sem
+   reenvio. A coleta exige a passagem completa nos dois lados e não remove
+   nenhuma extração da série medida.
 2. Compare a página inicial e a continuação. `initial`, `before` e `after` medem
    as consultas de permissão no ingresso, antes do despacho e após a resposta.
    `postgres` mede o tempo com conexão alocada **dentro** dessas consultas.
+   O [medidor](../../tests/performance/dataset_bench_probe.ts) associa o
+   pedido de conexão à consulta de permissão e confere a identidade do
+   cliente na devolução ao pool. Uma conexão de outra tarefa não entra
+   nesse tempo. Sua eventual interferência no tempo total permanece.
+   Uma conexão sem devolução ou duas conexões simultâneas na mesma
+   verificação invalidam a coleta.
    `outbound` vai do fim da segunda consulta à recepção pelo agente simulado.
    `inbound` vai daí até o início da terceira consulta e inclui verificação de
    resposta. Essas janelas incluem trabalho local. Evite somar os percentis ou
@@ -384,6 +401,50 @@ dentro do contêiner e informe o número em `DATASET_POSTGRES_CPU`. A variável
 sozinha não fixa a CPU. No plano, `affinity` representa os processos Node,
 `blockSize` indica o tamanho do bloco e `postgresCpu` fica como `unverified`
 quando a CPU do banco não foi informada.
+
+##### Estoque/250 na revisão `6efff91`
+
+No [diagnóstico do GitHub](https://github.com/cesar-carlos/plug_server/actions/runs/52803793085),
+as revisões tinham a mesma impressão digital da aplicação. O p95 de
+Estoque/250 variou +5,46% na primeira série e +0,71% na segunda. A mediana
+dos pares da primeira série também ultrapassou o limite (+5,55%). O p95
+conjunto (+2,42%) e a confirmação favorável não anulam o resultado
+`inconclusive`.
+
+Nas duas rodadas, quando Estoque/250 abria o processo, o p95 das primeiras
+96 extrações medidas foi 12,51 ms e o das últimas 96 foi 9,58 ms. Nas demais
+posições, os valores foram 10,07 e 10,11 ms. A ordem também determinava
+quantas concessões já estavam no banco. A preparação em ordem fixa separa
+a partida do processo da medição e mantém a mesma população nos clones.
+O [teste de regressão](../../tests/unit/performance/dataset_bench_decision.test.ts)
+preserva o bloqueio quando apenas uma das séries passa.
+
+Na reprodução local, o medidor anterior também interrompeu uma coleta
+com `Overlapping pool usage` ao observar conexões concorrentes do pool
+inteiro. Os [testes do medidor](../../tests/unit/performance/dataset_bench_probe.test.ts)
+reproduzem a entrega de uma conexão em fila e a liberação de outro cliente.
+Essa falha local é distinta da divergência entre as duas séries completas
+no GitHub.
+
+Com a correção, o comando de diagnóstico acima completou a rodada e a
+confirmação em Linux x64 sobre WSL2, Node 26.15.1 na CPU 0 e PostgreSQL
+16.13 descartável na CPU 2. Os dois lados usaram a aplicação de `6efff91`,
+idêntica à de `258fe30` para os arquivos verificados. Os 32 pares somaram
+73.728 extrações medidas e 48 controles sintéticos com os resultados
+esperados. Coletas interrompidas durante o desenvolvimento ficaram de fora.
+
+| Estoque/250 | p95 base → candidata | Variação do p95 conjunto | Variação da vazão | 1ª série, p95 conjunto / mediana dos pares | 2ª série, p95 conjunto / mediana dos pares |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rodada inicial | 28,533 → 30,368 ms | +6,43% | −1,47% | +8,72% / +2,99% | +1,95% / +4,57% |
+| Confirmação | 37,786 → 36,945 ms | −2,22% | +0,43% | +3,05% / +5,72% | −2,11% / −1,00% |
+
+A primeira série excedeu 5% em um dos dois sinais nas duas rodadas.
+Nos pares A/A, a variação individual de p95 em Estoque/250 foi de −14,89%
+a +11,16%. O diagnóstico permaneceu `inconclusive`. A coleta local levou
+cerca de 47 minutos e não demonstra que as duas rodadas cabem nos 30 minutos
+do workflow. A próxima validação deve medir a duração e a dispersão em
+um executor Linux sem carga concorrente. Preserve os limites, os dois
+painéis e a confirmação única.
 
 ##### Diagnóstico paralelo de 30/12/2026
 

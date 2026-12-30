@@ -14,6 +14,7 @@ import { bridgeSingleCommandSchema } from "../../src/shared/validators/agent_com
 import { addDatasetGrants } from "../helpers/dataset_grants";
 import { overrideEnv } from "../helpers/override_env";
 import {
+  datasetProfiles,
   samples as defaultSamples,
   warmups as defaultWarmups,
   type DatasetBenchReport,
@@ -39,12 +40,15 @@ const parameters = { CodEmpresa: 1, DataInicial: "2026-12-01", DataFinal: "2027-
 const identityHash = "a".repeat(64);
 const email = (): string => randomUUID() + "@example.test";
 
-async function seed({ dataset, grants }: DatasetProfile): Promise<{
+interface Fixture {
   agentId: string;
   token: string;
   jwt: string;
   credential: string;
-}> {
+  tokens: ReturnType<typeof parseDatasetTokens>;
+}
+
+async function seed({ dataset, grants }: DatasetProfile): Promise<Fixture> {
   const agentId = randomUUID();
   const owner = await db.user.create({
     data: { email: email(), role: "user", status: "active", passwordHash: "fixture" },
@@ -108,11 +112,8 @@ async function seed({ dataset, grants }: DatasetProfile): Promise<{
       grants - 1,
     );
   const token = randomUUID();
-  overrideEnv(
-    "datasetTokens",
-    parseDatasetTokens(
-      JSON.stringify([{ agentId, ownerId: owner.id, clientId, identityHash, token }]),
-    ),
+  const tokens = parseDatasetTokens(
+    JSON.stringify([{ agentId, ownerId: owner.id, clientId, identityHash, token }]),
   );
   const jwt = signAccessToken({
     sub: owner.id,
@@ -124,7 +125,7 @@ async function seed({ dataset, grants }: DatasetProfile): Promise<{
     agent_id: agentId,
     installation_version: 0,
   });
-  return { agentId, token, jwt, credential };
+  return { agentId, token, jwt, credential, tokens };
 }
 
 export interface DatasetProbe {
@@ -135,35 +136,49 @@ export interface DatasetProbe {
 
 // Small synthetic tables are scanned completely by ANALYZE. Check the actual
 // clone, including grants added since the previous profile, before timing.
-async function verifyPlannerStatistics(): Promise<void> {
-  const rows = await db.$queryRaw<{ ready: boolean }[]>`
+async function analyzeFixtures(expectedGrants?: number): Promise<void> {
+  await db.$executeRaw`ANALYZE users, agents, agent_identities, clients,
+    client_agent_accesses, dataset_credentials, datasets, dataset_publications, dataset_grants`;
+  const rows = await db.$queryRaw<{ ready: boolean; grants: number }[]>`
     SELECT count(*) = 9 AND bool_and(reltuples > 0)
       AND min(reltuples) FILTER (WHERE relname = 'dataset_grants')
-        = (SELECT count(*) FROM dataset_grants) AS ready
+        = (SELECT count(*) FROM dataset_grants) AS ready,
+      (SELECT count(*)::int FROM dataset_grants) AS grants
     FROM pg_class
     WHERE oid IN ('users'::regclass, 'agents'::regclass, 'agent_identities'::regclass,
       'clients'::regclass, 'client_agent_accesses'::regclass, 'dataset_credentials'::regclass,
       'datasets'::regclass, 'dataset_publications'::regclass, 'dataset_grants'::regclass)`;
   assert.equal(rows[0]?.ready, true, "Missing or stale dataset planner statistics before warmup");
+  if (expectedGrants !== undefined)
+    assert.equal(rows[0]?.grants, expectedGrants, "Incomplete diagnostic grant population");
+}
+
+// Keep the clone contents independent of which workload is timed first.
+export async function prepareDiagnostic(): Promise<Fixture[]> {
+  const fixtures: Fixture[] = [];
+  for (const profile of datasetProfiles) fixtures.push(await seed(profile));
+  await analyzeFixtures(datasetProfiles.reduce((sum, p) => sum + p.grants, 0));
+  return fixtures;
+}
+
+interface MeasurementOptions {
+  fixture?: Fixture;
+  probe?: DatasetProbe;
+  warmups?: number;
+  samples?: number;
+  turns?: { size: number; next: () => Promise<void> };
 }
 
 export async function measure(
   base: string,
   profile: DatasetProfile,
-  probe?: DatasetProbe,
-  warmups = defaultWarmups,
-  samples = defaultSamples,
-  turns?: { size: number; next: () => Promise<void> },
+  options: MeasurementOptions = {},
 ): Promise<DatasetBenchReport["profiles"][number]> {
   const { dataset, pageSize } = profile;
-  const { agentId, token, jwt, credential } = await seed(profile);
-  if (turns) {
-    // Clones accumulate different grant counts as the profiles rotate. Avoid
-    // racing autoanalyze on just one side of a pair during the timed blocks.
-    await db.$executeRaw`ANALYZE users, agents, agent_identities, clients,
-      client_agent_accesses, dataset_credentials, datasets, dataset_publications, dataset_grants`;
-    await verifyPlannerStatistics();
-  }
+  const { fixture, probe, warmups = defaultWarmups, samples = defaultSamples, turns } = options;
+  const { agentId, token, jwt, credential, tokens } = fixture ?? (await seed(profile));
+  overrideEnv("datasetTokens", tokens);
+  if (turns && !fixture) await analyzeFixtures();
   const pages = [0, 1].map((index) =>
     Array.from({ length: pageSize }, (_, offset) => ({
       id: index * pageSize + offset + 1,
@@ -183,8 +198,21 @@ export async function measure(
   });
   const wait = (event: string): Promise<void> =>
     new Promise((resolve, reject) => {
-      socket.once(event, () => resolve());
-      socket.once("connect_error", reject);
+      const ready = (): void => finish();
+      const failure = (): void => finish("Dataset agent connection failed");
+      const rejected = (): void => finish("Dataset agent registration rejected");
+      function finish(error?: string): void {
+        socket.off(event, ready);
+        socket.off("connect_error", failure);
+        socket.off("disconnect", failure);
+        socket.off("agent:register_error", rejected);
+        if (error) reject(new Error(error));
+        else resolve();
+      }
+      socket.once(event, ready);
+      socket.once("connect_error", failure);
+      socket.once("disconnect", failure);
+      socket.once("agent:register_error", rejected);
     });
   const ids = new Set<string>();
   let native: string | undefined;
@@ -231,6 +259,9 @@ export async function measure(
     });
   });
   try {
+    // The last primed agent can be first in the timed rotation. Client-side
+    // disconnect returns before the hub removes its previous registration.
+    if (fixture) await expect.poll(() => agentRegistry.isRegistered(agentId)).toBe(false);
     const ready = wait("connection:ready");
     socket.connect();
     await ready;
