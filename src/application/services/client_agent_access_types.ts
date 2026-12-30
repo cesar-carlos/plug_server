@@ -51,6 +51,7 @@ export interface ApprovedClientAgentListPage {
 }
 
 export interface ClientAgentAccessRequestListFilter {
+  readonly agentId?: string;
   readonly status?: "pending" | "approved" | "rejected" | "expired" | "revoked";
   readonly search?: string;
   readonly page?: number;
@@ -58,7 +59,7 @@ export interface ClientAgentAccessRequestListFilter {
 }
 
 export interface OwnerClientAccessRequestListFilter extends ClientAgentAccessRequestListFilter {
-  readonly agentId?: string;
+  readonly requestId?: string;
   readonly clientId?: string;
 }
 
@@ -68,6 +69,23 @@ export interface ClientAgentAccessRequestPage {
   readonly page: number;
   readonly pageSize: number;
 }
+
+export interface ClientRequestState extends ClientAgentAccessRequestRecord {
+  readonly hasAccess: boolean;
+  readonly retryAfter: Date | null;
+  readonly canReopen: boolean;
+}
+export interface ClientRequestsWithAccess extends ClientAgentAccessRequestPage {
+  readonly items: ClientRequestState[];
+}
+export type ClientRequestIntent =
+  | { action: "first" }
+  | {
+      action: "resend" | "reopen";
+      requestId: string;
+      expectedRevision: number;
+      expectedStatus: ClientAgentAccessRequestStatus;
+    };
 
 export interface OwnerManagedAgentClientRecord {
   readonly clientId: string;

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 
+import { trackPrismaTestPrincipal } from "../helpers/prisma_test_principal_cleanup";
 import { createApp } from "../../src/app";
 import { getTestNoopEmailSender, getTestRepositoryAccess } from "../../src/shared/di/container";
 import { registerOwnerSession } from "./helpers/client_sessions";
@@ -54,6 +55,7 @@ describe("User client governance API", () => {
         lastName: "Client",
       });
     expect(registerClient.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: registerClient.body.client.id as string });
     await approveClientRegistrationByToken(app, registerClient.body.approvalToken as string);
     const loginClient = await request(app)
       .post("/api/v1/client-auth/login")
@@ -94,6 +96,7 @@ describe("User client governance API", () => {
         lastName: "Detail",
       });
     expect(registerClient.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: registerClient.body.client.id as string });
     await approveClientRegistrationByToken(app, registerClient.body.approvalToken as string);
 
     const detailResponse = await request(app)
@@ -127,6 +130,7 @@ describe("User client governance API", () => {
         lastName: "Approve",
       });
     expect(pendingClient.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: pendingClient.body.client.id as string });
 
     const approveRes = await request(app)
       .post(`/api/v1/me/clients/${pendingClient.body.client.id as string}/registration/approve`)
@@ -144,6 +148,7 @@ describe("User client governance API", () => {
         lastName: "Reject",
       });
     expect(rejectTarget.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: rejectTarget.body.client.id as string });
 
     const rejectRes = await request(app)
       .post(`/api/v1/me/clients/${rejectTarget.body.client.id as string}/registration/reject`)
@@ -170,9 +175,11 @@ describe("User client governance API", () => {
         lastName: "PublicToken",
       });
     expect(registerClient.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: registerClient.body.client.id as string });
 
     const clientId = registerClient.body.client.id as string;
     const expiredToken = registerClient.body.approvalToken as string;
+    await repositories.clientRegistrationApprovalToken.deleteById(expiredToken);
     await repositories.clientRegistrationApprovalToken.save({
       id: expiredToken,
       clientId,
@@ -204,6 +211,7 @@ describe("User client governance API", () => {
         lastName: "Approved",
       });
     expect(registerClient.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: registerClient.body.client.id as string });
     await approveClientRegistrationByToken(app, registerClient.body.approvalToken as string);
 
     const approveAgain = await request(app)
@@ -231,6 +239,7 @@ describe("User client governance API", () => {
         lastName: "Managed",
       });
     expect(registerClient.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: registerClient.body.client.id as string });
 
     const updateStatus = await request(app)
       .patch(`/api/v1/me/clients/${registerClient.body.client.id as string}/status`)
@@ -258,6 +267,7 @@ describe("User client governance API", () => {
         lastName: "Managed",
       });
     expect(registerClient.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: registerClient.body.client.id as string });
 
     const rejectRegistration = await request(app)
       .post("/api/v1/client-auth/registration/reject")
@@ -314,6 +324,7 @@ describe("User client governance API", () => {
           lastName: "Paged",
         });
       expect(registerClient.status).toBe(201);
+      trackPrismaTestPrincipal({ clientId: registerClient.body.client.id as string });
       await approveClientRegistrationByToken(app, registerClient.body.approvalToken as string);
       if (status === "blocked") {
         const blockResponse = await request(app)
@@ -365,6 +376,7 @@ describe("User client governance API", () => {
         lastName: "Target",
       });
     expect(registerClient.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: registerClient.body.client.id as string });
     await approveClientRegistrationByToken(app, registerClient.body.approvalToken as string);
     const clientLogin = await request(app)
       .post("/api/v1/client-auth/login")
@@ -377,7 +389,7 @@ describe("User client governance API", () => {
 
     const agent = await seedAgent({
       name: "Owner Managed Agent",
-      cnpjCpf: `owner-managed-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(owner.userId, agent.agentId);
 
@@ -468,6 +480,7 @@ describe("User client governance API", () => {
         lastName: "Target",
       });
     expect(registerClient.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: registerClient.body.client.id as string });
     await approveClientRegistrationByToken(app, registerClient.body.approvalToken as string);
     const clientLogin = await request(app)
       .post("/api/v1/client-auth/login")
@@ -480,7 +493,7 @@ describe("User client governance API", () => {
 
     const agent = await seedAgent({
       name: "Reject Test Agent",
-      cnpjCpf: `reject-agent-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(owner.userId, agent.agentId);
 
@@ -551,6 +564,7 @@ describe("User client governance API", () => {
         lastName: "Managed",
       });
     expect(registerClient.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: registerClient.body.client.id as string });
     await approveClientRegistrationByToken(app, registerClient.body.approvalToken as string);
 
     const clientLogin = await request(app)
@@ -593,6 +607,7 @@ describe("User client governance API", () => {
         lastName: "Target",
       });
     expect(registerClient.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: registerClient.body.client.id as string });
     await approveClientRegistrationByToken(app, registerClient.body.approvalToken as string);
     const clientLogin = await request(app)
       .post("/api/v1/client-auth/login")
@@ -606,7 +621,7 @@ describe("User client governance API", () => {
 
     const agent = await seedAgent({
       name: "Revocation Agent",
-      cnpjCpf: `revoke-agent-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(owner.userId, agent.agentId);
 
@@ -666,6 +681,7 @@ describe("User client governance API", () => {
         lastName: "Viewer",
       });
     expect(firstClientRegister.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: firstClientRegister.body.client.id as string });
     await approveClientRegistrationByToken(app, firstClientRegister.body.approvalToken as string);
     const firstClientLogin = await request(app)
       .post("/api/v1/client-auth/login")
@@ -685,6 +701,7 @@ describe("User client governance API", () => {
         lastName: "Viewer",
       });
     expect(secondClientRegister.status).toBe(201);
+    trackPrismaTestPrincipal({ clientId: secondClientRegister.body.client.id as string });
     await approveClientRegistrationByToken(app, secondClientRegister.body.approvalToken as string);
     const secondClientLogin = await request(app)
       .post("/api/v1/client-auth/login")
@@ -696,7 +713,7 @@ describe("User client governance API", () => {
 
     const agent = await seedAgent({
       name: `Paged Agent ${suffix}`,
-      cnpjCpf: `paged-agent-${suffix}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(owner.userId, agent.agentId);
 

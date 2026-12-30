@@ -44,6 +44,7 @@ export const userSetClientStatusBodySchema = z.object({
 export type UserSetClientStatusBody = z.infer<typeof userSetClientStatusBodySchema>;
 
 export const userListClientAccessRequestsQuerySchema = z.object({
+  requestId: uuidSchema.optional(),
   status: z.enum(["pending", "approved", "rejected", "expired", "revoked"]).optional(),
   search: z.string().max(120).optional(),
   agentId: uuidSchema.optional(),

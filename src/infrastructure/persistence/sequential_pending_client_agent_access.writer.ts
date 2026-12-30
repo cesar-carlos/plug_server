@@ -23,7 +23,7 @@ export class SequentialPendingClientAgentAccessWriter implements IPendingClientA
     items: ReadonlyArray<PendingClientAgentAccessWriteItem>,
   ): Promise<void> {
     const keys = items
-      .filter((item) => item.delegated)
+      .filter((item) => item.delegated || item.expectedPrior !== undefined)
       .map(({ request }) => request.clientId + ":" + request.agentId);
     if (keys.some((key) => this.activePairs.has(key))) throw conflict("Access request unavailable");
     for (const key of keys) this.activePairs.add(key);
@@ -41,12 +41,22 @@ export class SequentialPendingClientAgentAccessWriter implements IPendingClientA
       }
       return left.request.agentId.localeCompare(right.request.agentId);
     });
-    for (const { request, token, attempt, notificationIntent, delegated } of ordered) {
+    for (const {
+      request,
+      token,
+      attempt,
+      notificationIntent,
+      delegated,
+      expectedPrior,
+    } of ordered) {
       const existing = await this.clientAgentAccessRequestRepository.findByClientAndAgent(
         request.clientId,
         request.agentId,
       );
-      if (delegated && !matchesAccessSnapshot(delegated.prior, existing))
+      if (
+        (delegated && !matchesAccessSnapshot(delegated.prior, existing)) ||
+        (expectedPrior !== undefined && !matchesAccessSnapshot(expectedPrior, existing))
+      )
         throw conflict("Access request unavailable");
       // Keep the first id for the (clientId, agentId) pair under concurrent creates.
       const persisted =

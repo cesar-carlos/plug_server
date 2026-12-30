@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 
+import type { ClientRequestState } from "../../../application/services/client_agent_access_types";
 import { withRequestCancellation } from "../helpers/request_cancellation";
 import { container } from "../../../shared/di/container";
 import { env } from "../../../shared/config/env";
@@ -18,6 +19,8 @@ import type {
   ClientAgentIdParam,
   ClientAccessRejectBody,
   ClientAccessReviewTokenQuery,
+  RequestAgentIds,
+  RetryAccessBody,
   ClientAgentIdsBody,
   ClientAgentTokenBody,
   ClientListAgentAccessRequestsQuery,
@@ -155,10 +158,12 @@ export const requestMyClientAgents = async (
   next: NextFunction,
 ): Promise<void> => {
   const authClient = getAuthClient(response);
-  const body = getValidated<ClientAgentIdsBody>(response, "body");
+  const body = getValidated<RequestAgentIds>(response, "body");
   const result = await container.clientAgentAccessRequestService.requestAccess(
     authClient.sub,
     body.agentIds,
+    undefined,
+    body.firstOnly ? { action: "first" } : undefined,
   );
   if (!result.ok) {
     next(result.error);
@@ -212,6 +217,7 @@ export const listMyClientAgentAccessRequests = async (
   const pageResult = await container.clientAgentAccessRequestService.listRequestsPage(
     authClient.sub,
     {
+      ...(query.agentId ? { agentId: query.agentId } : {}),
       ...(query.status !== undefined ? { status: query.status } : {}),
       ...(query.search !== undefined ? { search: query.search } : {}),
       ...(query.page !== undefined ? { page: query.page } : {}),
@@ -237,6 +243,7 @@ export const retryMyClientAgentAccessRequest = async (
   const result = await container.clientAgentAccessRequestService.retryRequestByClient(
     authClient.sub,
     requestId,
+    getValidated<RetryAccessBody>(response, "body"),
   );
   if (!result.ok) {
     next(result.error);
@@ -397,22 +404,12 @@ export const clientAccessStatus = async (
   response.status(200).json(result.value);
 };
 
-const toClientAgentAccessRequestDto = (request: {
-  id: string;
-  revision: number;
-  publicRef: string;
-  roundId: string;
-  clientId: string;
-  agentId: string;
-  agentName?: string;
-  status: "pending" | "approved" | "rejected" | "expired" | "revoked";
-  retryCount: number;
-  requestedAt: Date;
-  decidedAt?: Date;
-  decisionReason?: string;
-  createdAt: Date;
-  updatedAt: Date;
-}): {
+const toClientAgentAccessRequestDto = (
+  request: ClientRequestState,
+): {
+  hasAccess: boolean;
+  retryAfter: string | null;
+  canReopen: boolean;
   id: string;
   revision: number;
   publicRef: string;
@@ -429,6 +426,9 @@ const toClientAgentAccessRequestDto = (request: {
   updatedAt: string;
 } => ({
   id: request.id,
+  hasAccess: request.hasAccess,
+  retryAfter: request.retryAfter?.toISOString() ?? null,
+  canReopen: request.canReopen,
   revision: request.revision,
   publicRef: request.publicRef,
   roundId: request.roundId,

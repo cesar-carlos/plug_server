@@ -586,6 +586,7 @@ export class ClientAgentAccessDecisionService {
     const page = Math.max(1, filter?.page ?? 1);
     const pageSize = Math.max(1, Math.min(100, filter?.pageSize ?? 20));
     const result = await this.clientAgentAccessRequestRepository.listByOwnerPage(ownerUserId, {
+      ...(filter?.requestId ? { requestId: filter.requestId } : {}),
       ...(filter?.status !== undefined ? { status: filter.status } : {}),
       ...(filter?.search !== undefined ? { search: filter.search } : {}),
       ...(filter?.agentId !== undefined ? { agentId: filter.agentId } : {}),

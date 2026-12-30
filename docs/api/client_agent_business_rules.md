@@ -102,7 +102,8 @@ Regras:
 - cada `agentId` deve existir no catalogo
 - para cada `agentId`, o servidor resolve o owner via `AgentIdentity`
 - se acesso ja existe em `ClientAgentAccess`, marca como `alreadyApproved` (nao envia email)
-- se nao existe linha em `ClientAgentAccess`, cria ou reabre pedido `ClientAgentAccessRequest` com status `pending` (inclui `approved` sem linha de acesso, `rejected`, `expired`, `revoked`, etc.)
+- com `firstOnly: true`, o primeiro pedido cria somente pares sem histórico. Um pedido existente sem vínculo gera 409, inclusive se surgir entre leitura e gravação. Um vínculo vigente retorna `alreadyApproved`
+- sem `firstOnly`, se nao existe linha em `ClientAgentAccess`, cria ou reabre pedido `ClientAgentAccessRequest` com status `pending` (inclui `approved` sem linha de acesso, `rejected`, `expired`, `revoked`, etc.)
 - gera token de aprovacao e notifica o owner do agente quando o fluxo entra em `pending`; em producao, quando o outbox de email esta habilitado, as notificacoes sao enfileiradas para evitar bloquear o request HTTP com N envios SMTP
 - resposta JSON inclui `requested`, `alreadyApproved`, `newRequests`, `reopened`, `debounced` (este ultimo quando um segundo `POST` chega ainda `pending` dentro da janela `CLIENT_AGENT_ACCESS_REQUEST_EMAIL_DEBOUNCE_MS` — sem novo email)
 - listagens de pedidos usam paginação/filtros no repositório para evitar carregar todo o histórico em memória antes de paginar
@@ -149,7 +150,9 @@ Endpoints:
 
 Regras:
 
-- retry reabre apenas pedidos com status `rejected`, `expired` ou `revoked`; `pending` permanece idempotente/debounced e `approved` so retorna `alreadyApproved` enquanto o acesso real existir
+- um pedido de acesso sem vínculo pode reabrir a partir de `rejected`, `expired`, `revoked` ou `approved`, respeitando a cota. Com vínculo vigente, `approved` retorna `alreadyApproved`
+- no console, o corpo de `/retry` leva em conjunto `agentId`, `action`, `expectedStatus` e `expectedRevision`. A ação `resend` vale para `pending`. A ação `reopen` exige um estado elegível. O servidor confere titularidade, situação e revisão. Em conflito (409), releia o pedido antes de uma nova decisão
+- dentro do intervalo, `debounced` preserva a pendência sem aviso. Fora dele, o reenvio com prova atualiza a revisão e mantém a rodada e a cota de reabertura. O corpo vazio segue disponível para clientes legados
 - cadastros publicos (`User` e `Client`) respondem genericamente com `202` para contas inexistentes, senha incorreta ou status nao elegivel
 - retry de `Client` exige `ownerEmail`, email/senha do client e owner ativo; reabre `rejected -> pending` ou reenvia aprovacao para `pending` com link publico expirado
 - retry de acesso `Client -> Agent` exige JWT de `Client` ativo e ownership do pedido pelo client autenticado
@@ -165,7 +168,7 @@ Regras:
 
 - remove vinculos existentes em `ClientAgentAccess` para os `agentIds` informados
 - se existir `ClientAgentAccessRequest` com status `approved` para o mesmo par cliente+agente, o pedido passa a `revoked` com motivo `client_revoked_access` (alinhado com o estado real de acesso)
-- para voltar a ter o agente na lista, o cliente usa `POST /api/v1/client/me/agents` de novo, o que reabre `pending` e reenvia email ao owner ate nova aprovacao
+- para voltar a solicitar o agente, confira o vínculo e use a reabertura explícita em `/retry`. O acesso exige nova aprovação
 - nao altera ownership do agente
 - operacao idempotente para itens ja removidos
 - quando a revogacao acontece e o `Client` tem socket ativo em `/consumers`, o hub encerra a sessao com `app:error.code = "AGENT_ACCESS_REVOKED"`; isto reduz a janela em que uma sessao antiga continuaria viva apenas confiando no guard por evento
@@ -195,8 +198,9 @@ Endpoint:
 Regras:
 
 - a listagem retorna os pedidos do `Client` com `status`, `retryCount`, timestamps (`requestedAt`, `createdAt`, `updatedAt`) e `decisionReason` quando houver
-- a listagem pode incluir o nome do agente para facilitar acompanhamento
-- a listagem suporta filtros por `status`, busca por `search` e paginacao com `page` e `pageSize`
+- a listagem pode incluir o nome do agente. Aceita `agentId` exato, `status`, `search`, `page` e `pageSize` (1 a 100). A ordenação é por `requestedAt DESC, id DESC`
+- `hasAccess` indica a existência do vínculo na leitura da página. Para cadastrar a base, conferir também o agente ativo e a autorização atual da conta
+- `retryAfter` informa em ISO 8601 o início da janela de reenvio de um pedido pendente sem vínculo. Nos demais casos é nulo. `canReopen` considera a situação, a ausência de vínculo e a cota. A gravação revalida o pedido e o agente
 
 ### 3.6 Governanca do `User` sobre `Client`s
 
@@ -220,6 +224,7 @@ Regras:
 - Para cadastros pendentes, use a aprovação ou a rejeição do cadastro. Para rejeitados, siga o fluxo de nova solicitação.
 - `POST /api/v1/me/clients/{clientId}/registration/approve|reject` decide cadastros `pending` do owner autenticado mesmo quando o link publico por email expirou
 - o owner possui inbox autenticada para listar pedidos de acesso aos seus agentes e decidir por `requestId`
+- `requestId` filtra o pedido exato dentro dos agentes do proprietário atual, antes da contagem e da paginação. A caixa usa `requestedAt DESC, id DESC`. Para decidir, releia por ID mesmo se o pedido apareceu após a centésima posição
 - a listagem `GET /api/v1/me/client-access-requests` inclui `clientEmail` e `clientName` do solicitante (alem de `agentName`, `retryCount` e timestamps ISO)
 - mutacoes de decisao autenticadas que enviam email (`registration/approve|reject`, `client-access-requests/.../approve|reject`) tem rate limit por `JWT sub` (`REST_ME_CLIENT_DECISION_RATE_LIMIT_*`)
 - o owner pode listar quais `Clients` estao aprovados para um agente especifico seu

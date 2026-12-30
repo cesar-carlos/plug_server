@@ -53,7 +53,7 @@ export class PrismaClientAgentAccessRequestRepository implements IClientAgentAcc
   async listByClientId(clientId: string): Promise<ClientAgentAccessRequest[]> {
     const rows = await prismaClient.clientAgentAccessRequest.findMany({
       where: { clientId },
-      orderBy: { requestedAt: "desc" },
+      orderBy: [{ requestedAt: "desc" }, { id: "desc" }],
     });
     return rows.map((item) => this.toDomain(item));
   }
@@ -69,7 +69,7 @@ export class PrismaClientAgentAccessRequestRepository implements IClientAgentAcc
           },
         },
       },
-      orderBy: { requestedAt: "desc" },
+      orderBy: [{ requestedAt: "desc" }, { id: "desc" }],
     });
     return rows.map((item) => this.toDomain(item));
   }
@@ -79,6 +79,7 @@ export class PrismaClientAgentAccessRequestRepository implements IClientAgentAcc
     filter: {
       readonly status?: ClientAgentAccessRequestStatus;
       readonly search?: string;
+      readonly agentId?: string;
       readonly page: number;
       readonly pageSize: number;
     },
@@ -89,6 +90,7 @@ export class PrismaClientAgentAccessRequestRepository implements IClientAgentAcc
     const search = filter.search?.trim();
     const where = {
       clientId,
+      ...(filter.agentId ? { agentId: filter.agentId } : {}),
       ...(filter.status !== undefined
         ? { status: filter.status as PrismaClientAgentAccessRequestStatus }
         : {}),
@@ -106,7 +108,7 @@ export class PrismaClientAgentAccessRequestRepository implements IClientAgentAcc
       prismaClient.clientAgentAccessRequest.findMany({
         where,
         include: { agent: { select: { name: true } } },
-        orderBy: { requestedAt: "desc" },
+        orderBy: [{ requestedAt: "desc" }, { id: "desc" }],
         skip: (filter.page - 1) * filter.pageSize,
         take: filter.pageSize,
       }),
@@ -126,6 +128,7 @@ export class PrismaClientAgentAccessRequestRepository implements IClientAgentAcc
       readonly search?: string;
       readonly agentId?: string;
       readonly clientId?: string;
+      readonly requestId?: string;
       readonly page: number;
       readonly pageSize: number;
     },
@@ -141,6 +144,7 @@ export class PrismaClientAgentAccessRequestRepository implements IClientAgentAcc
   }> {
     const search = filter.search?.trim();
     const where = {
+      ...(filter.requestId ? { id: filter.requestId } : {}),
       agent: {
         agentIdentities: {
           some: {
@@ -174,7 +178,7 @@ export class PrismaClientAgentAccessRequestRepository implements IClientAgentAcc
           agent: { select: { name: true } },
           client: { select: { email: true, name: true, lastName: true } },
         },
-        orderBy: { requestedAt: "desc" },
+        orderBy: [{ requestedAt: "desc" }, { id: "desc" }],
         skip: (filter.page - 1) * filter.pageSize,
         take: filter.pageSize,
       }),

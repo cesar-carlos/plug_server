@@ -1,8 +1,12 @@
+import type { IAgentIdentityRepository } from "../../domain/repositories/agent_identity.repository.interface";
 import { ClientAgentAccessRequest } from "../../domain/entities/client_agent_access_request.entity";
 import type { ClientAgentAccessRequestStatus } from "../../domain/entities/client_agent_access_request.entity";
 import type { IClientAgentAccessRequestRepository } from "../../domain/repositories/client_agent_access_request.repository.interface";
 
 export class InMemoryClientAgentAccessRequestRepository implements IClientAgentAccessRequestRepository {
+  constructor(
+    private readonly identities?: Pick<IAgentIdentityRepository, "findOwnerUserIdsByAgentIds">,
+  ) {}
   private readonly store = new Map<string, ClientAgentAccessRequest>();
 
   async findById(id: string): Promise<ClientAgentAccessRequest | null> {
@@ -47,14 +51,21 @@ export class InMemoryClientAgentAccessRequestRepository implements IClientAgentA
   async listByClientId(clientId: string): Promise<ClientAgentAccessRequest[]> {
     return [...this.store.values()]
       .filter((request) => request.clientId === clientId)
-      .sort((a, b) => b.requestedAt.getTime() - a.requestedAt.getTime());
+      .sort(
+        (a, b) => b.requestedAt.getTime() - a.requestedAt.getTime() || b.id.localeCompare(a.id),
+      );
   }
 
   async listByOwnerUserId(ownerUserId: string): Promise<ClientAgentAccessRequest[]> {
-    void ownerUserId;
-    return [...this.store.values()].sort(
-      (a, b) => b.requestedAt.getTime() - a.requestedAt.getTime(),
+    const items = [...this.store.values()];
+    const owners = await this.identities?.findOwnerUserIdsByAgentIds(
+      items.map((item) => item.agentId),
     );
+    return items
+      .filter((item) => !owners || owners.get(item.agentId) === ownerUserId)
+      .sort(
+        (a, b) => b.requestedAt.getTime() - a.requestedAt.getTime() || b.id.localeCompare(a.id),
+      );
   }
 
   async listByClientPage(
@@ -62,11 +73,13 @@ export class InMemoryClientAgentAccessRequestRepository implements IClientAgentA
     filter: {
       readonly status?: ClientAgentAccessRequestStatus;
       readonly search?: string;
+      readonly agentId?: string;
       readonly page: number;
       readonly pageSize: number;
     },
   ): Promise<{ readonly items: ClientAgentAccessRequest[]; readonly total: number }> {
     let items = await this.listByClientId(clientId);
+    if (filter.agentId) items = items.filter((row) => row.agentId === filter.agentId);
     if (filter.status !== undefined) {
       items = items.filter((request) => request.status === filter.status);
     }
@@ -86,14 +99,13 @@ export class InMemoryClientAgentAccessRequestRepository implements IClientAgentA
       readonly search?: string;
       readonly agentId?: string;
       readonly clientId?: string;
+      readonly requestId?: string;
       readonly page: number;
       readonly pageSize: number;
     },
   ): Promise<{ readonly items: ClientAgentAccessRequest[]; readonly total: number }> {
-    void ownerUserId;
-    let items = [...this.store.values()].sort(
-      (a, b) => b.requestedAt.getTime() - a.requestedAt.getTime(),
-    );
+    let items = await this.listByOwnerUserId(ownerUserId);
+    if (filter.requestId) items = items.filter((row) => row.id === filter.requestId);
     if (filter.status !== undefined) {
       items = items.filter((request) => request.status === filter.status);
     }

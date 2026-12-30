@@ -157,6 +157,53 @@ describe("PrismaPendingClientAgentAccessWriter", () => {
       ]),
     ).rejects.toMatchObject({ statusCode: 403 });
   });
+  it("serializes concurrent first requests and refuses a stale console resend", async () => {
+    const owner = await createUser();
+    const client = await createClient(owner.id);
+    const { agentId } = await createAgent();
+    await prismaClient.agentIdentity.create({ data: { agentId, userId: owner.id } });
+    const first = ClientAgentAccessRequest.create({ clientId: client.id, agentId, retryCount: 0 });
+    const write = (
+      request: ClientAgentAccessRequest,
+      expectedPrior: ClientAgentAccessRequest | null,
+    ): Promise<void> =>
+      writer.writePendingRequests([
+        {
+          request,
+          expectedOwnerId: owner.id,
+          expectedPrior,
+          token: {
+            id: generateOpaqueClientAccessToken(),
+            requestId: request.id,
+            roundId: request.roundId,
+            createdAt: new Date(),
+            expiresAt: new Date(Date.now() + 60000),
+          },
+        },
+      ]);
+    const results = await Promise.allSettled([write(first, null), write(first, null)]);
+    expect(results.map((row) => row.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(results.find((row) => row.status === "rejected")?.reason).toMatchObject({
+      statusCode: 409,
+    });
+    const next = new ClientAgentAccessRequest({
+      ...first,
+      revision: first.revision + 1,
+      requestedAt: new Date(),
+    });
+    await write(next, first);
+    await expect(write(next, first)).rejects.toMatchObject({ statusCode: 409 });
+    await prismaClient.clientAgentAccessRequest.update({
+      where: { id: first.id },
+      data: { status: "rejected", decidedAt: new Date() },
+    });
+    await expect(write(next, next)).rejects.toMatchObject({ statusCode: 409 });
+    const stored = await prismaClient.clientAgentAccessRequest.findUnique({
+      where: { id: first.id },
+    });
+    expect(stored).toMatchObject({ status: "rejected", revision: next.revision });
+  });
+
   it("writes request and token in a single transaction", async () => {
     const owner = await createUser();
     const client = await createClient(owner.id);

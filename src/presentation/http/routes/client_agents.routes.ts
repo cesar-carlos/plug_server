@@ -29,6 +29,8 @@ import {
   clientAgentAccessRequestIdParamSchema,
   clientAgentIdParamSchema,
   clientAccessReviewTokenQuerySchema,
+  requestAgentIdsSchema,
+  retryAccessBodySchema,
   clientAgentIdsBodySchema,
   clientAgentTokenBodySchema,
   clientListAgentAccessRequestsQuerySchema,
@@ -197,6 +199,7 @@ clientAgentsRouter.delete(
  *                 minItems: 1
  *                 maxItems: 100
  *                 items: { type: string, format: uuid }
+ *               firstOnly: {type: boolean, description: "Reject existing requests instead of reopening or resending them."}
  *     responses:
  *       200:
  *         description: Access request processing result
@@ -246,7 +249,7 @@ clientAgentsRouter.post(
   "/client/me/agents",
   ...requireClientAuthAndFreshActiveAccount,
   clientMeAgentsPostRateLimit,
-  validateRequest({ body: clientAgentIdsBodySchema }),
+  validateRequest({ body: requestAgentIdsSchema }),
   asyncHandler(requestMyClientAgents),
 );
 /**
@@ -290,6 +293,9 @@ clientAgentsRouter.delete(
  *     security:
  *       - bearerAuth: []
  *     parameters:
+ *       - in: query
+ *         name: agentId
+ *         schema: {type: string, format: uuid}
  *       - in: query
  *         name: status
  *         schema:
@@ -349,6 +355,20 @@ clientAgentsRouter.get(
  * /client/me/agent-access-requests/{requestId}/retry:
  *   post:
  *     summary: Retry a client-to-agent access request
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             oneOf:
+ *               - {type: object, maxProperties: 0}
+ *               - type: object
+ *                 required: [agentId, action, expectedRevision, expectedStatus]
+ *                 additionalProperties: false
+ *                 properties:
+ *                   agentId: {type: string, format: uuid}
+ *                   action: {type: string, enum: [resend, reopen]}
+ *                   expectedStatus: {type: string, enum: [pending, approved, rejected, revoked, expired]}
+ *                   expectedRevision: {type: integer, minimum: 1}
  *     description: Reopens an eligible access request for the authenticated client and emails a new approval link to the agent owner. `pending` requests are idempotent and may return `debounced` instead of sending a new email.
  *     tags: [Client Agent Access]
  *     security:
@@ -399,7 +419,7 @@ clientAgentsRouter.post(
   "/client/me/agent-access-requests/:requestId/retry",
   ...requireClientAuthAndFreshActiveAccount,
   clientMeAgentsPostRateLimit,
-  validateRequest({ params: clientAgentAccessRequestIdParamSchema }),
+  validateRequest({ params: clientAgentAccessRequestIdParamSchema, body: retryAccessBodySchema }),
   asyncHandler(retryMyClientAgentAccessRequest),
 );
 

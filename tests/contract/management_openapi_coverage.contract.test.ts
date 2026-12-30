@@ -68,7 +68,7 @@ it("management projection lists every OpenAPI operation and does not replace the
     contractVersion: string;
     paths: Record<string, unknown>;
   };
-  expect(execution.contractVersion).toBe("2.6.0");
+  expect(execution.contractVersion).toBe("2.7.0");
   expect(spec).toHaveProperty("x-rest-contract-version", execution.contractVersion);
   expect(Object.keys(execution.paths).length).toBe(11);
 });
@@ -136,3 +136,38 @@ it.each(["a".repeat(40), "invalid/revision", "f".repeat(41)])(
     }
   },
 );
+
+it("documents the Client grant fields and the filters for both request lists", () => {
+  const { spec } = buildSwaggerSpec();
+  const paths = ["/client/me/agent-access-requests", "/me/client-access-requests"];
+  for (const [idx, key] of ["agentId", "requestId"].entries()) {
+    expect(spec).toHaveProperty(
+      ["paths", paths[idx]!, "get", "parameters"],
+      expect.arrayContaining([expect.objectContaining({ in: "query", name: key })]),
+    );
+  }
+  for (const key of ["revision", "roundId", "publicRef", "hasAccess", "retryAfter", "canReopen"]) {
+    expect(spec).toHaveProperty([
+      "components",
+      "schemas",
+      "ClientAgentAccessRequestRecord",
+      "properties",
+      key,
+    ]);
+  }
+  expect(spec).toHaveProperty(
+    [
+      "paths",
+      "/client/me/agent-access-requests/{requestId}/retry",
+      "post",
+      "requestBody",
+      "content",
+      "application/json",
+      "schema",
+      "oneOf",
+      1,
+      "required",
+    ],
+    expect.arrayContaining(["agentId", "action", "expectedStatus", "expectedRevision"]),
+  );
+});

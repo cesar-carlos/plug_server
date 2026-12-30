@@ -274,6 +274,25 @@ export const agentCatalogSchemas = {
     ],
     description: "A client-to-agent access request with its current status and retry counter.",
     properties: {
+      revision: { type: "integer", minimum: 1 },
+      publicRef: { type: "string" },
+      roundId: { type: "string" },
+      hasAccess: {
+        type: "boolean",
+        description:
+          "Client list only. Current grant for this pair, independent of request history.",
+      },
+      retryAfter: {
+        type: "string",
+        format: "date-time",
+        nullable: true,
+        description: "Client list only. Earliest resend time for pending requests.",
+      },
+      canReopen: {
+        type: "boolean",
+        description:
+          "Client list only. The server rechecks status, grant and retry limit on submission.",
+      },
       id: { type: "string", format: "uuid" },
       clientId: { type: "string", format: "uuid" },
       agentId: { type: "string", format: "uuid" },

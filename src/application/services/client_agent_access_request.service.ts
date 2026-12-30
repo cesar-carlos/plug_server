@@ -39,6 +39,8 @@ import {
   toRequestRecord,
 } from "./client_agent_access_request_records";
 import type {
+  ClientRequestIntent,
+  ClientRequestsWithAccess,
   ClientAgentAccessRequestListFilter,
   ClientAgentAccessRequestPage,
   ClientAgentAccessRequestRecord,
@@ -70,6 +72,38 @@ export class ClientAgentAccessRequestService {
   async listRequestsPage(
     clientId: string,
     filter?: ClientAgentAccessRequestListFilter,
+  ): Promise<ClientRequestsWithAccess> {
+    const result = await this.requestPage(clientId, filter);
+    const ids = result.items.map((row) => row.agentId);
+    const grants = new Set(
+      ids.length
+        ? await this.clientAgentAccessRepository.listAccessAgentIdsForClientIn(clientId, ids)
+        : [],
+    );
+    const limit = env.clientAgentAccessMaxRetries;
+    return {
+      ...result,
+      items: result.items.map((row) => {
+        const hasAccess = grants.has(row.agentId);
+        return {
+          ...row,
+          hasAccess,
+          retryAfter:
+            row.status === "pending" && !hasAccess
+              ? new Date(row.requestedAt.getTime() + env.clientAgentAccessRequestEmailDebounceMs)
+              : null,
+          canReopen:
+            !hasAccess &&
+            (row.status === "approved" || isClientAccessRequestRetryEligible(row.status)) &&
+            (limit === 0 || row.retryCount < limit),
+        };
+      }),
+    };
+  }
+
+  private async requestPage(
+    clientId: string,
+    filter?: ClientAgentAccessRequestListFilter,
   ): Promise<ClientAgentAccessRequestPage> {
     const page = Math.max(1, filter?.page ?? 1);
     const pageSize = Math.max(1, filter?.pageSize ?? 20);
@@ -79,6 +113,7 @@ export class ClientAgentAccessRequestService {
     }
 
     const result = await this.clientAgentAccessRequestRepository.listByClientPage(clientId, {
+      ...(filter?.agentId ? { agentId: filter.agentId } : {}),
       ...(filter?.status !== undefined ? { status: filter.status } : {}),
       ...(filter?.search !== undefined ? { search: filter.search } : {}),
       page,
@@ -102,6 +137,7 @@ export class ClientAgentAccessRequestService {
       grantId: string;
       revalidate: () => Promise<void>;
     },
+    intent?: ClientRequestIntent,
   ): Promise<Result<ClientAgentAccessRequestResult>> {
     if (delegated && (agentIds.length !== 1 || agentIds[0] !== delegated.command.agentId))
       throw forbidden();
@@ -192,6 +228,19 @@ export class ClientAgentAccessRequestService {
       }
 
       const existing = requestsByAgent.get(agentId);
+      if (intent) {
+        const valid =
+          intent.action === "first"
+            ? !existing
+            : existing?.id === intent.requestId &&
+              existing.revision === intent.expectedRevision &&
+              existing.status === intent.expectedStatus &&
+              (intent.action === "resend"
+                ? existing.status === "pending"
+                : existing.status === "approved" ||
+                  isClientAccessRequestRetryEligible(existing.status));
+        if (!valid) return err(conflict("Access request changed"));
+      }
       if (delegated) {
         const c = delegated.command;
         const valid =
@@ -235,7 +284,7 @@ export class ClientAgentAccessRequestService {
         if (existing.status === "pending") {
           request = new ClientAgentAccessRequest({
             ...existing,
-            ...(delegated ? { revision: existing.revision + 1 } : {}),
+            ...(delegated || intent ? { revision: existing.revision + 1 } : {}),
             status: "pending",
             requestedAt: new Date(),
             updatedAt: new Date(),
@@ -256,7 +305,7 @@ export class ClientAgentAccessRequestService {
       }
 
       const token = this.newApprovalToken(request.id, request.roundId);
-      const intent = newAccessNotificationIntent(request, fromStatus, "pending");
+      const notification = newAccessNotificationIntent(request, fromStatus, "pending");
       const attempt = newAccessAttempt({
         principalType: "client",
         clientId,
@@ -265,7 +314,7 @@ export class ClientAgentAccessRequestService {
         requestId: request.id,
         expectedRevision: request.revision,
       });
-      pendingRows.push({ request, token, owner, agentId, intent, attempt });
+      pendingRows.push({ request, token, owner, agentId, intent: notification, attempt });
     }
 
     if (pendingRows.length === 0) {
@@ -295,6 +344,7 @@ export class ClientAgentAccessRequestService {
     await this.pendingAccessWriter.writePendingRequests(
       pendingRows.map((row) => ({
         expectedOwnerId: row.owner.id,
+        ...(intent ? { expectedPrior: requestsByAgent.get(row.agentId) ?? null } : {}),
         request: row.request,
         token: row.token,
         attempt: row.attempt,
@@ -324,7 +374,7 @@ export class ClientAgentAccessRequestService {
       if (
         current === null ||
         current.roundId !== row.request.roundId ||
-        (delegated && current.revision !== row.request.revision) ||
+        ((delegated || intent) && current.revision !== row.request.revision) ||
         current.status !== "pending"
       ) {
         continue;
@@ -380,12 +430,25 @@ export class ClientAgentAccessRequestService {
   async retryRequestByClient(
     clientId: string,
     requestId: string,
+    proof?: {
+      agentId: string;
+      action: "resend" | "reopen";
+      expectedRevision: number;
+      expectedStatus: ClientAgentAccessRequestStatus;
+    },
   ): Promise<Result<ClientAgentAccessRequestResult>> {
     const request = await this.clientAgentAccessRequestRepository.findById(requestId);
     if (!request || request.clientId !== clientId) {
       return err(notFound("Access request"));
     }
 
+    if (
+      proof &&
+      (proof.agentId !== request.agentId ||
+        proof.expectedRevision !== request.revision ||
+        proof.expectedStatus !== request.status)
+    )
+      return err(conflict("Access request changed"));
     if (request.status === "approved") {
       const hasAccess = await this.clientAgentAccessRepository.hasAccess(clientId, request.agentId);
       if (hasAccess) {
@@ -409,7 +472,19 @@ export class ClientAgentAccessRequestService {
       return err(conflict("Access request cannot be retried from its current status"));
     }
 
-    return this.requestAccess(clientId, [request.agentId]);
+    return this.requestAccess(
+      clientId,
+      [request.agentId],
+      undefined,
+      proof
+        ? {
+            action: proof.action,
+            requestId,
+            expectedRevision: proof.expectedRevision,
+            expectedStatus: proof.expectedStatus,
+          }
+        : undefined,
+    );
   }
 
   async removeApprovedAccess(clientId: string, agentIds: string[]): Promise<Result<void>> {

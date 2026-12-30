@@ -45,6 +45,7 @@ export const filterRequestRecords = (
   filter?: ClientAgentAccessRequestListFilter,
 ): ClientAgentAccessRequestRecord[] => {
   let filtered = items;
+  if (filter?.agentId) filtered = filtered.filter((row) => row.agentId === filter.agentId);
   if (filter?.status !== undefined) {
     filtered = filtered.filter((request) => request.status === filter.status);
   }

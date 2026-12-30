@@ -40,7 +40,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Approval Target",
-      cnpjCpf: `client-request-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -61,7 +61,7 @@ describe("Client agent access API", () => {
     const { clientId, ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Already Approved Agent",
-      cnpjCpf: `client-already-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
     await repositories.clientAgentAccess.addAccess(clientId, agent.agentId);
@@ -140,18 +140,18 @@ describe("Client agent access API", () => {
     const approved = await seedAgent({
       name: "Approved Agent",
       tradeName: "Approved Trade",
-      cnpjCpf: `client-approved-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
       email: "approved@test.com",
       notes: "approved profile",
     });
     const inactive = await seedAgent({
       name: "Inactive Approved Agent",
-      cnpjCpf: `client-inactive-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
       status: "inactive",
     });
     const unapproved = await seedAgent({
       name: "Unapproved Agent",
-      cnpjCpf: `client-unapproved-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
 
     await repositories.clientAgentAccess.addAccess(clientId, approved.agentId);
@@ -189,11 +189,11 @@ describe("Client agent access API", () => {
 
   it("GET /api/v1/client/me/agents supports search, status and pagination", async () => {
     const { clientId, clientAccessToken } = await registerOwnerAndClient();
-    const alpha = await seedAgent({ name: "Alpha Market", cnpjCpf: `client-alpha-${Date.now()}` });
-    const beta = await seedAgent({ name: "Beta Office", cnpjCpf: `client-beta-${Date.now()}` });
+    const alpha = await seedAgent({ name: "Alpha Market", document: randomUUID().slice(0, 18) });
+    const beta = await seedAgent({ name: "Beta Office", document: randomUUID().slice(0, 18) });
     const inactive = await seedAgent({
       name: "Alpha Inactive",
-      cnpjCpf: `client-alpha-inactive-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
       status: "inactive",
     });
 
@@ -226,12 +226,12 @@ describe("Client agent access API", () => {
     const approved = await seedAgent({
       name: "Approved Single Agent",
       tradeName: "Single Trade",
-      cnpjCpf: `client-single-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
       status: "inactive",
     });
     const unapproved = await seedAgent({
       name: "Forbidden Agent",
-      cnpjCpf: `client-forbidden-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
 
     await repositories.clientAgentAccess.addAccess(clientId, approved.agentId);
@@ -263,15 +263,15 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const alpha = await seedAgent({
       name: "Alpha Request Agent",
-      cnpjCpf: `request-alpha-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     const beta = await seedAgent({
       name: "Beta Request Agent",
-      cnpjCpf: `request-beta-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     const gamma = await seedAgent({
       name: "Gamma Request Agent",
-      cnpjCpf: `request-gamma-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, alpha.agentId);
     await seedAgentBinding(ownerUserId, beta.agentId);
@@ -320,7 +320,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Token Review Agent",
-      cnpjCpf: `token-review-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -368,7 +368,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Form Html Expire Agent",
-      cnpjCpf: `form-html-expire-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -383,8 +383,10 @@ describe("Client agent access API", () => {
     expect(typeof token).toBe("string");
     const storedToken = await repositories.clientAgentAccessApprovalToken.findById(token!);
     expect(storedToken).not.toBeNull();
+    await repositories.clientAgentAccessApprovalToken.deleteById(token!);
     await repositories.clientAgentAccessApprovalToken.save({
       ...storedToken!,
+      createdAt: new Date(Date.now() - 120_000),
       expiresAt: new Date(Date.now() - 60_000),
     });
 
@@ -403,7 +405,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Token Approve Agent",
-      cnpjCpf: `token-approve-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -447,7 +449,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Origin Null Approve Agent",
-      cnpjCpf: `token-approve-origin-null-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -492,7 +494,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Origin Null Reject Agent",
-      cnpjCpf: `token-reject-origin-null-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -537,7 +539,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Token Approve Failure Agent",
-      cnpjCpf: `token-approve-failure-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -593,7 +595,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Token Blocked Client Agent",
-      cnpjCpf: `token-blocked-client-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -621,7 +623,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Token Inactive Agent",
-      cnpjCpf: `token-inactive-agent-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -632,7 +634,7 @@ describe("Client agent access API", () => {
       .send({ agentIds: [agent.agentId] });
     expect(requestAccess.status).toBe(200);
 
-    await repositories.agent.save(agent.deactivate());
+    await repositories.agent.update(agent.deactivate());
 
     const token = emailSender.clientAccessRequestsToOwner[sentBefore]?.approvalToken;
     const approveResponse = await request(app)
@@ -647,7 +649,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Token Expired Agent",
-      cnpjCpf: `token-expired-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -663,8 +665,10 @@ describe("Client agent access API", () => {
 
     const storedToken = await repositories.clientAgentAccessApprovalToken.findById(token!);
     expect(storedToken).not.toBeNull();
+    await repositories.clientAgentAccessApprovalToken.deleteById(token!);
     await repositories.clientAgentAccessApprovalToken.save({
       ...storedToken!,
+      createdAt: new Date(Date.now() - 120_000),
       expiresAt: new Date(Date.now() - 60_000),
     });
 
@@ -704,7 +708,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Token Reject Agent",
-      cnpjCpf: `token-reject-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -748,7 +752,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Retry Access Agent",
-      cnpjCpf: `retry-access-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -805,7 +809,7 @@ describe("Client agent access API", () => {
       const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
       const agent = await seedAgent({
         name: "Retry Debounce Agent",
-        cnpjCpf: `retry-debounce-${Date.now()}`,
+        document: randomUUID().slice(0, 18),
       });
       await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -842,7 +846,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Token Single Use Agent",
-      cnpjCpf: `token-single-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -872,7 +876,7 @@ describe("Client agent access API", () => {
     const { ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Token Concurrent Agent",
-      cnpjCpf: `token-concurrent-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -906,9 +910,9 @@ describe("Client agent access API", () => {
     const { clientId, clientAccessToken } = await registerOwnerAndClient();
     const alpha = await seedAgent({
       name: "Delete Alpha",
-      cnpjCpf: `client-delete-a-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
-    const beta = await seedAgent({ name: "Delete Beta", cnpjCpf: `client-delete-b-${Date.now()}` });
+    const beta = await seedAgent({ name: "Delete Beta", document: randomUUID().slice(0, 18) });
 
     await repositories.clientAgentAccess.addAccess(clientId, alpha.agentId);
     await repositories.clientAgentAccess.addAccess(clientId, beta.agentId);
@@ -938,7 +942,7 @@ describe("Client agent access API", () => {
     const { clientId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Path Delete Agent",
-      cnpjCpf: `client-path-del-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await repositories.clientAgentAccess.addAccess(clientId, agent.agentId);
 
@@ -959,7 +963,7 @@ describe("Client agent access API", () => {
     const { clientId, ownerUserId, clientAccessToken } = await registerOwnerAndClient();
     const agent = await seedAgent({
       name: "Max Retry Agent",
-      cnpjCpf: `max-retry-${Date.now()}`,
+      document: randomUUID().slice(0, 18),
     });
     await seedAgentBinding(ownerUserId, agent.agentId);
 
@@ -975,7 +979,9 @@ describe("Client agent access API", () => {
       status: "rejected",
       retryCount: maxRetries,
     });
-    await repositories.clientAgentAccessRequest.save(existing);
+    await repositories.clientAgentAccessRequest.save(
+      new ClientAgentAccessRequest({ ...existing, decidedAt: new Date() }),
+    );
 
     const attempt = await request(app)
       .post("/api/v1/client/me/agents")
@@ -985,4 +991,167 @@ describe("Client agent access API", () => {
     expect(attempt.status).toBe(409);
     expect(attempt.body.code).toBe("CONFLICT");
   });
+});
+
+it("distinguishes a historical approval from a live grant, filters by pair and protects retries", async () => {
+  const { ownerUserId, clientAccessToken, ownerAccessToken } = await registerOwnerAndClient();
+  const agent = await seedAgent({ name: "Access pagination" });
+  const agentId = agent.agentId;
+  await seedAgentBinding(ownerUserId, agentId);
+  const auth = "Bearer " + clientAccessToken;
+  const path = "/api/v1/client/me/agent-access-requests";
+  const list = (id: string): request.Test =>
+    request(app).get(path).query({ agentId: id }).set("Authorization", auth).expect(200);
+  const first = (): request.Test =>
+    request(app)
+      .post("/api/v1/client/me/agents")
+      .set("Authorization", auth)
+      .send({ agentIds: [agentId], firstOnly: true });
+  await first().expect(200);
+  const pending = (await list(agentId)).body.requests[0];
+  expect(pending).toMatchObject({
+    status: "pending",
+    hasAccess: false,
+    canReopen: false,
+    retryAfter: expect.any(String),
+  });
+  expect((await list(randomUUID())).body.total).toBe(0);
+  await first().expect(409);
+  const ownerPath = "/api/v1/me/client-access-requests";
+  const inbox = (requestId: string): request.Test =>
+    request(app)
+      .get(ownerPath)
+      .query({ requestId, pageSize: 1 })
+      .set("Authorization", "Bearer " + ownerAccessToken)
+      .expect(200);
+  expect((await inbox(randomUUID())).body.total).toBe(0);
+  expect((await inbox(pending.id)).body.requests[0].id).toBe(pending.id);
+  const other = await registerOwnerAndClient();
+  const hidden = await request(app)
+    .get(ownerPath)
+    .query({ requestId: pending.id })
+    .set("Authorization", "Bearer " + other.ownerAccessToken)
+    .expect(200);
+  expect(hidden.body).toMatchObject({ total: 0, count: 0, requests: [] });
+  const retry = (
+    action: string,
+    expectedRevision: number,
+    expectedStatus = "pending",
+  ): request.Test =>
+    request(app)
+      .post(path + "/" + pending.id + "/retry")
+      .set("Authorization", auth)
+      .send({ action, expectedRevision, agentId, expectedStatus });
+  await retry("reopen", pending.revision).expect(409);
+  await retry("resend", pending.revision + 1).expect(409);
+  await request(app)
+    .post(ownerPath + "/" + pending.id + "/approve")
+    .set("Authorization", "Bearer " + ownerAccessToken)
+    .send({ attemptId: randomUUID(), expectedRevision: pending.revision })
+    .expect(200);
+  const approved = (await list(agentId)).body.requests[0];
+  expect(approved).toMatchObject({
+    hasAccess: true,
+    canReopen: false,
+    retryAfter: null,
+    status: "approved",
+  });
+  await request(app)
+    .delete("/api/v1/client/me/agents/" + agentId)
+    .set("Authorization", auth)
+    .expect(200);
+  const revoked = (await list(agentId)).body.requests[0];
+  expect(revoked).toMatchObject({ hasAccess: false, canReopen: true, status: "revoked" });
+  await retry("reopen", approved.revision, approved.status).expect(409);
+  await retry("reopen", revoked.revision, revoked.status).expect(200);
+  await retry("reopen", revoked.revision, revoked.status).expect(409);
+  expect((await list(agentId)).body.requests[0]).toMatchObject({
+    status: "pending",
+    retryCount: 1,
+    hasAccess: false,
+  });
+});
+
+it("revalidates the pending revision after a notice without spending the reopening quota", async () => {
+  const { ownerUserId, clientId, clientAccessToken } = await registerOwnerAndClient();
+  const { agentId } = await seedAgent({ name: "Notice revision" });
+  await seedAgentBinding(ownerUserId, agentId);
+  const row = ClientAgentAccessRequest.create({
+    clientId,
+    agentId,
+    status: "pending",
+    retryCount: 0,
+  });
+  const requestedAt = new Date(Date.now() - env.clientAgentAccessRequestEmailDebounceMs - 10_000);
+  await repositories.clientAgentAccessRequest.save(
+    new ClientAgentAccessRequest({ ...row, requestedAt }),
+  );
+  const url = "/api/v1/client/me/agent-access-requests/" + row.id + "/retry";
+  const body = {
+    agentId,
+    action: "resend",
+    expectedStatus: "pending",
+    expectedRevision: row.revision,
+  };
+  const send = (payload: object): request.Test =>
+    request(app)
+      .post(url)
+      .set("Authorization", "Bearer " + clientAccessToken)
+      .send(payload);
+  const notices = emailSender.clientAccessRequestsToOwner.length;
+  await send({ action: "resend" }).expect(400);
+  await send({ ...body, agentId: randomUUID() }).expect(409);
+  await send(body).expect(200);
+  const refreshed = await repositories.clientAgentAccessRequest.findById(row.id);
+  expect(refreshed).toMatchObject({
+    roundId: row.roundId,
+    revision: row.revision + 1,
+    status: "pending",
+    retryCount: 0,
+  });
+  await send(body).expect(409);
+  expect(emailSender.clientAccessRequestsToOwner.length).toBe(notices + 1);
+});
+
+it("orders tied requests consistently on both pages and signals a historical approval without a grant", async () => {
+  const { ownerUserId, clientId, clientAccessToken, ownerAccessToken } =
+    await registerOwnerAndClient();
+  const requestedAt = new Date();
+  const ids: string[] = [];
+  for (let index = 0; index < 2; index++) {
+    const { agentId } = await seedAgent({ name: "Same time " + index });
+    await seedAgentBinding(ownerUserId, agentId);
+    const row = ClientAgentAccessRequest.create({
+      clientId,
+      agentId,
+      status: "approved",
+      retryCount: 0,
+    });
+    await repositories.clientAgentAccessRequest.save(
+      new ClientAgentAccessRequest({ ...row, requestedAt, decidedAt: requestedAt }),
+    );
+    ids.push(row.id);
+  }
+  ids.sort((a, b) => b.localeCompare(a));
+  for (const page of [1, 2]) {
+    const query = { page, pageSize: 1 };
+    const client = await request(app)
+      .get("/api/v1/client/me/agent-access-requests")
+      .query(query)
+      .set("Authorization", "Bearer " + clientAccessToken)
+      .expect(200);
+    const owner = await request(app)
+      .get("/api/v1/me/client-access-requests")
+      .query(query)
+      .set("Authorization", "Bearer " + ownerAccessToken)
+      .expect(200);
+    expect(client.body.requests[0]).toMatchObject({
+      id: ids[page - 1],
+      status: "approved",
+      hasAccess: false,
+      canReopen: true,
+      retryAfter: null,
+    });
+    expect(owner.body.requests[0].id).toBe(ids[page - 1]);
+  }
 });

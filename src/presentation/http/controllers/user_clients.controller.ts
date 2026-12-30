@@ -134,6 +134,7 @@ export const listMyClientAccessRequests = async (
   const result = await container.clientAgentAccessDecisionService.listRequestsByOwnerPage(
     authUser.sub,
     {
+      ...(query.requestId ? { requestId: query.requestId } : {}),
       ...(query.status !== undefined ? { status: query.status } : {}),
       ...(query.search !== undefined ? { search: query.search } : {}),
       ...(query.agentId !== undefined ? { agentId: query.agentId } : {}),

@@ -317,6 +317,9 @@ userClientsRouter.post(
  *       - bearerAuth: []
  *     parameters:
  *       - in: query
+ *         name: requestId
+ *         schema: {type: string, format: uuid}
+ *       - in: query
  *         name: status
  *         schema:
  *           type: string

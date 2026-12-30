@@ -11,6 +11,22 @@ export const clientAgentIdsBodySchema = z.object({
   agentIds: legacyArray(uuidSchema).min(1).max(100),
 });
 
+export const requestAgentIdsSchema = clientAgentIdsBodySchema.extend({
+  firstOnly: z.boolean().optional(),
+});
+export type RequestAgentIds = z.infer<typeof requestAgentIdsSchema>;
+export const retryAccessBodySchema = z
+  .union([
+    z.strictObject({
+      agentId: uuidSchema,
+      action: z.enum(["resend", "reopen"]),
+      expectedStatus: z.enum(["pending", "approved", "rejected", "revoked", "expired"]),
+      expectedRevision: z.number().int().positive(),
+    }),
+    z.strictObject({}).transform(() => undefined),
+  ])
+  .optional();
+export type RetryAccessBody = z.infer<typeof retryAccessBodySchema>;
 export type ClientAgentIdsBody = z.infer<typeof clientAgentIdsBodySchema>;
 
 export const clientAgentIdParamSchema = z.object({
@@ -36,6 +52,7 @@ export const clientListAgentsQuerySchema = z.object({
 export type ClientListAgentsQuery = z.infer<typeof clientListAgentsQuerySchema>;
 
 export const clientListAgentAccessRequestsQuerySchema = z.object({
+  agentId: uuidSchema.optional(),
   status: z.enum(["pending", "approved", "rejected", "expired", "revoked"]).optional(),
   search: z.string().max(120).optional(),
   page: z.coerce.number().int().min(1).optional(),

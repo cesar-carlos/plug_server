@@ -40,6 +40,7 @@ export class PrismaPendingClientAgentAccessWriter implements IPendingClientAgent
         notificationIntent,
         delegated,
         expectedOwnerId,
+        expectedPrior,
       } of ordered) {
         // MANAGEMENT_LOCK_ORDER: client → agent_identity → access_request → grant (delegated only) → attempt → intent
         await tx.$queryRaw`SELECT 1 FROM clients WHERE id = ${request.clientId} FOR UPDATE`;
@@ -98,6 +99,12 @@ export class PrismaPendingClientAgentAccessWriter implements IPendingClientAgent
             grant.credentialsAtIssue?.getTime() !== client.credentialsUpdatedAt.getTime()
           )
             throw forbidden();
+          if (owner?.userId !== delegated.ownerId || owner.agent.status !== "active")
+            throw conflict("Access request unavailable");
+        }
+        const guard = delegated ? delegated.prior : expectedPrior;
+        if (guard !== undefined) {
+          const { clientId, agentId } = request;
           const prior = await tx.clientAgentAccessRequest.findUnique({
             where: { clientId_agentId: { clientId, agentId } },
             select: { id: true, status: true, revision: true, requestedAt: true },
@@ -106,12 +113,7 @@ export class PrismaPendingClientAgentAccessWriter implements IPendingClientAgent
             where: { clientId, agentId },
             select: { agentId: true },
           });
-          if (
-            approved ||
-            owner?.userId !== delegated.ownerId ||
-            owner.agent.status !== "active" ||
-            !matchesAccessSnapshot(delegated.prior, prior)
-          )
+          if (approved || !matchesAccessSnapshot(guard, prior))
             throw conflict("Access request unavailable");
         }
         const upserted = await tx.clientAgentAccessRequest.upsert({

@@ -198,7 +198,7 @@ const clientAgentAccessRepository: IClientAgentAccessRepository = shouldUseInMem
   : new PrismaClientAgentAccessRepository();
 const clientAgentAccessRequestRepository: IClientAgentAccessRequestRepository =
   shouldUseInMemoryPersistence
-    ? new InMemoryClientAgentAccessRequestRepository()
+    ? new InMemoryClientAgentAccessRequestRepository(agentIdentityRepository)
     : new PrismaClientAgentAccessRequestRepository();
 const clientAgentAccessApprovalTokenRepository: IClientAgentAccessApprovalTokenRepository =
   shouldUseInMemoryPersistence

@@ -9,26 +9,39 @@ tem contrato e verificação próprios.
 
 | Superfície          | Arquivo                                                    | Prefixo                             | Ativação                              |
 | ------------------- | ---------------------------------------------------------- | ----------------------------------- | ------------------------------------- |
-| Execução Client     | `contracts/plug-mcp-rest-v2.json` (2.6.0)                  | `/api/v1`                           | Versão local com extensões negociadas |
+| Execução Client     | `contracts/plug-mcp-rest-v2.json` (2.7.0)                  | `/api/v1`                           | Versão local com extensões negociadas |
 | Gestão (projeção)   | `contracts/plug-mcp-management-v1.json` (0.1.0 provisório) | `/api/v1` + propostas `/management` | Ativação explícita por ambiente       |
 | Console MCP Cliente | —                                                          | `/api/admin`                        | Sessão Client existente               |
 | Console MCP Gestão  | —                                                          | `/api/gestao`                       | M02; P00 só nomeia a rota             |
 | MCP gestão          | —                                                          | `/mcp/gestao`, escopo `se7e:gestao` | M06                                   |
 
-O recorte REST 2.6.0 inclui [consultas protegidas](api_rest_bridge.md#consultas-protegidas) e mantém [ações e lotes protegidos](api_rest_bridge.md#proteções-de-ações-e-lotes-na-versão-230). O inventário V01 descreve as operações OpenAPI e os métodos RPC com a gestão desativada. A presença de uma rota na lista de propostas não garante sua ativação. A opção documentada em [concessões HTTP](management_grants.md) habilita as coleções Client e User e as leituras e solicitações de acesso delegadas. As demais rotas propostas permanecem ausentes.
+O recorte REST 2.7.0 inclui [consultas protegidas](api_rest_bridge.md#consultas-protegidas) e mantém [ações e lotes protegidos](api_rest_bridge.md#proteções-de-ações-e-lotes-na-versão-230). O inventário V01 descreve as operações OpenAPI e os métodos RPC com a gestão desativada. A presença de uma rota na lista de propostas não garante sua ativação. A opção documentada em [concessões HTTP](management_grants.md) habilita as coleções Client e User e as leituras e solicitações de acesso delegadas. As demais rotas propostas permanecem ausentes.
 
 Os [Datasets de leitura](../integrations/datasets.md) têm autorização própria por credencial de servidor MCP. Suas rotas aparecem no inventário OpenAPI e ficam fora do recorte de execução Client.
 
 ## Compatibilidade com o cliente anterior
 
 - `npm run contract:check` permanece no gerador de execução.
-- O inventário de gestão preserva os campos públicos do recorte de execução 2.6.0.
+- O inventário de gestão preserva os campos públicos do recorte de execução 2.7.0.
 - Cliente MCP antigo continua autenticando como Client nas rotas já recortadas.
 - Gestão User não usa o adapter de execução nem encaminha SQL.
 
 ## Primeira onda
 
 H01, M01, M02, W01, W02 e Q01 reutilizam login, refresh, logout e perfil já montados (`/client-auth/*` e `/auth/*`). Extensões HTTP novas pertencem a H02 e H03.
+
+## Pedidos de acesso no console
+
+As extensões REST de gestão estão no contrato provisório. Atualize o Hub antes do console. Mantenha os perfis Client e proprietário separados.
+
+| Operação | Uso pelo console                                                                                                             |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| H003     | Primeiro pedido com `agentIds` e `firstOnly: true`. Um pedido existente sem vínculo exige releitura.                         |
+| H004     | Consulta por `agentId` na conta autenticada. A resposta inclui `hasAccess`, `canReopen` e `retryAfter`.                      |
+| H005     | Reenvio ou reabertura com `agentId`, `action`, `expectedRevision` e `expectedStatus`. Uma divergência interrompe a operação. |
+| H015     | Consulta por `requestId` na caixa do proprietário atual antes de H016 ou H017.                                               |
+
+As duas listas usam páginas a partir de 1, até 100 itens por página, e desempate por ID. Uma falha de leitura não prova ausência de vínculo. Consulte as [regras de acesso](client_agent_business_rules.md#35-consultar-pedidos-de-acesso).
 
 ## Decisões por rodada
 

@@ -5,6 +5,8 @@ import type { ClientAgentAccessApprovalToken } from "../repositories/client_agen
 
 export type PendingClientAgentAccessWriteItem = {
   readonly expectedOwnerId?: string;
+  /** Guard first requests (null) and reviewed retries under the same pair lock. */
+  readonly expectedPrior?: ClientAgentAccessRequest | null;
   readonly delegated?: {
     readonly prior: ClientAgentAccessRequest | null;
     readonly grantId: string;

@@ -446,7 +446,7 @@ Com `SWAGGER_ENABLED=true`, use `GET /docs/` para navegar pelas rotas.
 
 ### Contrato versionado do plug_mcp
 
-O [contrato REST 2.6.0](../../contracts/plug-mcp-rest-v2.json) informa a versão em
+O [contrato REST 2.7.0](../../contracts/plug-mcp-rest-v2.json) informa a versão em
 `x-rest-contract-version` no OpenAPI. `info.version` identifica o pacote da API.
 Para identificar um build, defina `BUILD_REVISION` com o SHA Git de 40 caracteres
 hexadecimais minúsculos. O campo público `x-build-revision` é omitido sem valor válido.
@@ -468,6 +468,12 @@ PostgreSQL anterior. [Datasets](../integrations/datasets.md) exige a paginação
 protegida e mantém credenciais separadas. O resultado de `client_token.getPolicy`
 preserva `insert` quando explícito e sua ausência nas políticas antigas. O hub
 não deduz permissões de escrita a partir de `update`.
+
+A versão 2.7.0 acrescenta `firstOnly` ao pedido inicial e o filtro exato
+`agentId` à lista do Client. O histórico informa `revision`, `publicRef`,
+`roundId`, `hasAccess`, `canReopen` e `retryAfter`. O console também usa as
+[rotas de gestão](management_mcp.md#pedidos-de-acesso-no-console) para reenvio,
+reabertura e decisão pelo proprietário.
 
 Para `GET /me/agents`, `GET /users/{userId}/agents` e `GET /agents`, envie
 `page` e `pageSize` para obter os dois valores e `total` junto de `agents` e
@@ -540,7 +546,7 @@ vale apenas para o bridge de comandos (`POST /api/v1/agents/commands`).
 | Recurso do bridge                                               | REST `POST /agents/commands`  | Socket `agents:command`        | Socket `relay:*`                                                                         |
 | --------------------------------------------------------------- | ----------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------- |
 | `sql.execute`                                                   | Sim                           | Sim                            | Sim                                                                                      |
-| `sql.describeQuery` e `sql.execute` com `read_only: true`         | Individual, réplica local      | Individual, réplica local       | Individual com capacidade negociada                                                      |
+| `sql.describeQuery` e `sql.execute` com `read_only: true`       | Individual, réplica local     | Individual, réplica local      | Individual com capacidade negociada                                                      |
 | `sql.executeBatch`                                              | Sim                           | Sim                            | Sim, apenas request unico que pode chamar o metodo; nao batch JSON-RPC no envelope relay |
 | `sql.bulkInsert`                                                | Sim                           | Sim                            | Sim                                                                                      |
 | `sql.cancel`                                                    | Sim                           | Sim                            | Sim                                                                                      |
@@ -832,11 +838,11 @@ o banco escolhido e as permissões ao receber o pedido.
 Use a réplica da conexão do agente. Uma réplica antiga pode desconhecer a
 proteção, por isso o hub recusa encaminhar esses pedidos por Redis.
 
-| Banco | Descrição de consulta | Leitura protegida no agente |
-| --- | --- | --- |
+| Banco        | Descrição de consulta                                         | Leitura protegida no agente                                                                                      |
+| ------------ | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | SQL Anywhere | `sa_describe_query` e marcador de fonte provisionado pelo DBA | Conta de leitura dedicada, marcador e verificação da tabela. Homologação de Datasets com o driver real pendente. |
-| SQL Server | `sys.dm_exec_describe_first_result_set` | Conta de leitura dedicada e verificação dos privilégios efetivos sobre o banco e a tabela. |
-| PostgreSQL | Metadados da instrução preparada via ODBC | Verificação de `transaction_read_only` antes e depois da leitura na mesma sessão e rollback. |
+| SQL Server   | `sys.dm_exec_describe_first_result_set`                       | Conta de leitura dedicada e verificação dos privilégios efetivos sobre o banco e a tabela.                       |
+| PostgreSQL   | Metadados da instrução preparada via ODBC                     | Verificação de `transaction_read_only` antes e depois da leitura na mesma sessão e rollback.                     |
 
 As opções antigas `ENABLE_SQL_DESCRIBE_QUERY` e `ENABLE_SQL_READ_ONLY`
 inicializam, respectivamente, a descrição no SQL Server e a leitura no
@@ -962,7 +968,7 @@ O limite HTTP total continua a ser `REQUEST_BODY_LIMIT`; estes tetos evitam carg
 | `preserve_sql`        | boolean | nao         | exclusivo com paginacao            | Alias legado para `execution_mode: "preserve"`. Nao pode ser combinado com `page`, `page_size` ou `cursor`                                                                                                                                                                                                                                           |
 | `multi_result`        | boolean | nao         | exclusivo com paginacao e `params` | Habilita retorno de multiplos result sets                                                                                                                                                                                                                                                                                                            |
 | `prefer_db_streaming` | boolean | nao         | preferencia apenas                 | Preferencia para streaming direto do banco em `SELECT` elegivel; o hub valida e repassa, e a decisao final fica no runtime do agente. Sem este flag, um `SELECT` sem paginacao, cursor nem `multi_result` ainda pode ser promovido a chunks quando as linhas materializadas passam do menor entre 512 KiB e um quarto de `max_decoded_payload_bytes` |
-| `read_only` | boolean | não | somente `true`, pedido individual | Exige `sqlReadOnly: 1` e resultado materializado. Ver [consultas protegidas](#consultas-protegidas). |
+| `read_only`           | boolean | não         | somente `true`, pedido individual  | Exige `sqlReadOnly: 1` e resultado materializado. Ver [consultas protegidas](#consultas-protegidas).                                                                                                                                                                                                                                                 |
 
 Regras de combinacao:
 

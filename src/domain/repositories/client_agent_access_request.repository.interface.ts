@@ -18,6 +18,7 @@ export interface IClientAgentAccessRequestRepository {
     filter: {
       readonly status?: ClientAgentAccessRequestStatus;
       readonly search?: string;
+      readonly agentId?: string;
       readonly page: number;
       readonly pageSize: number;
     },
@@ -36,6 +37,7 @@ export interface IClientAgentAccessRequestRepository {
       readonly search?: string;
       readonly agentId?: string;
       readonly clientId?: string;
+      readonly requestId?: string;
       readonly page: number;
       readonly pageSize: number;
     },
