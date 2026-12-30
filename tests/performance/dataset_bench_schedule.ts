@@ -11,14 +11,43 @@ export function blockSize(mode: Mode): number {
   return mode === "diagnostic" ? 4 : 16;
 }
 
+// In each 32-extraction cycle, each starting side gets 16 extractions
+// and starts once per residue modulo four, independent of the GC phase.
+const stockCycle = [3, 3, 3, 4, 5, 5, 5, 4] as const;
+
+// Each key is the actual extraction offset. The final key is the barrier
+// before the next profile can start.
+export function datasetBlocks(
+  index: number,
+  mode: Mode,
+  phase: "prime" | "profile" = "profile",
+): ReadonlyMap<number, string> {
+  const count = phase === "prime" ? preparationSamples : shadowWarmups + shadowSamples;
+  const size = blockSize(mode);
+  const profile = datasetProfiles[index];
+  if (!profile) throw new Error("Unknown dataset profile");
+  const diagnostic = mode === "diagnostic" && phase === "profile";
+  const rotate = diagnostic && profile.dataset === "estoque" && profile.pageSize === 1000;
+  const turns = new Map<number, string>();
+  let step = 0;
+  for (let offset = 0; offset <= count;) {
+    // Bind diagnostic turns to extraction offsets, not just the number of blocks.
+    const id = diagnostic ? index * (count + 1) + offset : index * (count / size + 1) + turns.size;
+    turns.set(offset, phase + ":" + id);
+    offset += rotate && offset >= shadowWarmups ? stockCycle[step++ % stockCycle.length]! : size;
+  }
+  if (!turns.has(count) || turns.size !== count / size + 1)
+    throw new Error("Incomplete dataset block cycle");
+  return turns;
+}
+
 export function datasetStages(order: number[], mode: Mode = "gate"): string[] {
-  const blocks = (shadowWarmups + shadowSamples) / blockSize(mode);
-  const timed = order.flatMap((profile) =>
-    Array.from({ length: blocks + 1 }, (_, i) => "profile:" + (profile * (blocks + 1) + i)),
-  );
+  const timed = order.flatMap((index) => [...datasetBlocks(index, mode).values()]);
   if (mode === "gate") return timed;
-  const preparation = datasetProfiles.length * (preparationSamples / blockSize(mode) + 1);
-  return [...Array.from({ length: preparation }, (_, i) => "prime:" + i), ...timed];
+  const preparation = datasetProfiles.flatMap((_, index) => [
+    ...datasetBlocks(index, mode, "prime").values(),
+  ]);
+  return [...preparation, ...timed];
 }
 
 export function verifyTurns(

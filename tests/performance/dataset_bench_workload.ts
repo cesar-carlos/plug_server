@@ -166,7 +166,7 @@ interface MeasurementOptions {
   probe?: DatasetProbe;
   warmups?: number;
   samples?: number;
-  turns?: { size: number; next: () => Promise<void> };
+  turns?: { stages: ReadonlyMap<number, string>; wait: (stage: string) => Promise<void> };
 }
 
 export async function measure(
@@ -295,7 +295,8 @@ export async function measure(
     const extractionMs: number[] = [];
     let rows = 0;
     for (let index = 0; index < warmups + samples; index++) {
-      if (turns && index % turns.size === 0) await turns.next();
+      const stage = turns?.stages.get(index);
+      if (turns && stage !== undefined) await turns.wait(stage);
       const start = performance.now();
       probe?.start(start);
       const first = await read();
@@ -316,7 +317,11 @@ export async function measure(
       if (index >= warmups) extractionMs.push(elapsed);
     }
     // Do not seed the next profile while the other process is still timing this one.
-    if (turns) await turns.next();
+    if (turns) {
+      const barrier = turns.stages.get(warmups + samples);
+      assert.ok(barrier, "Missing dataset profile barrier");
+      await turns.wait(barrier);
+    }
     return { ...profile, extractionMs, rows, dispatches: ids.size - warmups * 2 };
   } finally {
     socket.disconnect();

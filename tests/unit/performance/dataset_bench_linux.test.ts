@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  datasetBlocks,
   datasetSchedule,
   datasetStages,
   preparationSamples,
@@ -8,6 +9,74 @@ import {
   shadowWarmups,
 } from "../../performance/dataset_bench_schedule";
 import { compareDistributions } from "../../performance/dataset_bench_decision";
+import { datasetProfiles } from "../../performance/dataset_bench_report";
+import { datasetFailureLocation } from "../../performance/dataset_bench_evidence";
+
+const stock = datasetProfiles.findIndex((p) => p.dataset === "estoque" && p.pageSize === 1000);
+
+it("retains only a known benchmark source location from a failed worker", () => {
+  expect(datasetFailureLocation("unrelated file.ts:10:2\nprivate text")).toBeUndefined();
+  expect(
+    datasetFailureLocation(
+      "private text\n ❯ measure /local/tests/performance/dataset_bench_workload.ts:\x1b[33m302:26\x1b[0m private text",
+    ),
+  ).toBe("dataset_bench_workload.ts:302:26");
+});
+
+it("keeps gate, preparation, warmup and all other diagnostic block boundaries fixed", () => {
+  const fixed = (size: number, total: number): number[] =>
+    Array.from({ length: total / size + 1 }, (_, i) => i * size);
+  for (const i of datasetProfiles.keys()) {
+    expect([...datasetBlocks(i, "gate").keys()]).toEqual(fixed(16, 352));
+    expect([...datasetBlocks(i, "diagnostic", "prime").keys()]).toEqual(fixed(4, 80));
+    const offsets = [...datasetBlocks(i, "diagnostic").keys()];
+    const end = i === stock ? 64 : 352;
+    expect(offsets.filter((n) => n <= end)).toEqual(fixed(4, end));
+  }
+});
+
+it("should not align every handoff with the same four-extraction GC phase in Estoque/1000", () => {
+  const starts = [...datasetBlocks(stock, "diagnostic").keys()]
+    .filter((i) => i >= shadowWarmups)
+    .map((i) => i - shadowWarmups);
+  expect(starts[0]).toBe(0);
+  expect(starts.at(-1)).toBe(288);
+  expect(starts).toHaveLength(73);
+  for (const side of [0, 1]) {
+    const handoffs = [0, 0, 0, 0];
+    const counts = [0, 0, 0, 0];
+    for (const [i, offset] of starts.slice(0, -1).entries()) {
+      if (i % 2 !== side) continue;
+      const end = starts[i + 1]!;
+      expect(end - offset).toBeGreaterThanOrEqual(3);
+      expect(end - offset).toBeLessThanOrEqual(5);
+      handoffs[offset % 4]!++;
+      for (let j = offset; j < end; j++) counts[j % 4]!++;
+    }
+    expect(handoffs).toEqual([9, 9, 9, 9]);
+    expect(counts).toEqual([36, 36, 36, 36]);
+  }
+});
+
+it("separates different GC phases from a sustained p95 regression in Estoque/1000", () => {
+  const starts = [...datasetBlocks(stock, "diagnostic").keys()].filter(
+    (i) => i >= shadowWarmups && i < shadowWarmups + shadowSamples,
+  );
+  // Simulate one pause every four extractions plus the cost of resuming second.
+  const panel = (side: number, delay = 1): number[][] =>
+    [0, 1, 1, 0].map((parity) => {
+      const resumed = new Set(starts.filter((_, i) => i % 2 === (parity + side) % 2));
+      return Array.from({ length: shadowSamples }, (_, i) => {
+        const gc = i % 4 === side ? 20 : 0;
+        return (100 + gc + (resumed.has(shadowWarmups + i) ? 10 : 0)) * delay;
+      });
+    });
+  const reference = panel(1);
+  const result = compareDistributions(reference, panel(0), 1000);
+  expect(result.pooled).toMatchObject({ baseP95: 120, headP95: 120, samples: 1152 });
+  expect(result.status).toBe("passed");
+  expect(compareDistributions(reference, panel(0, 1.051), 1000).status).toBe("failed");
+});
 
 it("should prime all four workloads before timing even when Estoque/250 opens the pair", () => {
   const pair = datasetSchedule().find((p) => p.order[0] === 1)!;
@@ -30,6 +99,11 @@ it("should prime all four workloads before timing even when Estoque/250 opens th
   );
   expect(() => verifyTurns(pair, turns, "diagnostic")).not.toThrow();
   expect(() => verifyTurns(pair, turns.slice(firstProfile * 2), "diagnostic")).toThrow();
+  const start = datasetBlocks(stock, "diagnostic").get(shadowWarmups)!;
+  const next = turns.findIndex((t) => t.stage === start) + 2;
+  const oldBoundary = "profile:" + (Number(start.split(":")[1]) + 4);
+  turns[next]!.stage = turns[next + 1]!.stage = oldBoundary;
+  expect(() => verifyTurns(pair, turns, "diagnostic")).toThrow();
 });
 
 it("shortens the diagnostic alternating window while preserving every extraction and the gate", () => {

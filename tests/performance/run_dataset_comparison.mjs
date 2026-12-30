@@ -13,12 +13,15 @@ import { cpus, freemem, loadavg, release } from "node:os";
 import pg from "pg";
 import {
   blockSize,
+  datasetBlocks,
   datasetSchedule,
   measurementPairs,
   preparationSamples,
   validateTemplate,
   verifyTurns,
 } from "./dataset_bench_schedule.ts";
+import { datasetProfiles } from "./dataset_bench_report.ts";
+import { datasetFailureLocation } from "./dataset_bench_evidence.ts";
 import { assessDatasetRound, confirmDatasetRound } from "./dataset_bench_decision.ts";
 import { verifyControls } from "./dataset_bench_controls.ts";
 
@@ -98,6 +101,11 @@ save("plan", {
   harness,
   official,
   blockSize: blockSize(mode),
+  ...(official
+    ? {}
+    : {
+        profileBlockOffsets: datasetProfiles.map((_, i) => [...datasetBlocks(i, mode).keys()]),
+      }),
   preparationPerProfile: official ? 0 : preparationSamples,
   postgresCpu: postgresCpu ?? "unverified",
   sources,
@@ -148,6 +156,16 @@ async function trial(root, index, side, coordinator, url, round) {
       },
     });
   } catch (error) {
+    if (!official) {
+      const last = coordinator.coordinator.turns.findLast((turn) => turn.label === side);
+      save("failure-" + run, {
+        round,
+        index,
+        side,
+        lastStage: last?.stage,
+        location: datasetFailureLocation(error.stderr ?? ""),
+      });
+    }
     throw new Error("Dataset worker " + run + " failed (exit " + error.code + ")");
   }
   const bytes = readFileSync(path);

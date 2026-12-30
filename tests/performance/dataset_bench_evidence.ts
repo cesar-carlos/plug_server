@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
 import { datasetProfiles } from "./dataset_bench_report";
 import { pageSchema } from "./dataset_bench_phases";
@@ -7,6 +8,13 @@ import {
   shadowSamples,
   shadowWarmups,
 } from "./dataset_bench_schedule";
+
+// Worker output can contain credentials. Only retain a known file, line and column.
+export function datasetFailureLocation(stderr: string): string | undefined {
+  const frame =
+    /tests\/performance\/(dataset(?:s_shadow\.bench|_bench_(?:workload|probe|phases|schedule))\.ts:\d{1,5}:\d{1,5})\b/;
+  return frame.exec(stripVTControlCharacters(stderr).replaceAll("\\", "/"))?.[1];
+}
 
 const pageCount = 2 * (shadowWarmups + shadowSamples);
 const workload = {

@@ -11,8 +11,7 @@ import {
   preparationSamples,
   shadowSamples,
   datasetSchedule,
-  datasetStages,
-  blockSize,
+  datasetBlocks,
 } from "./dataset_bench_schedule";
 import { createRestBenchTurnWaiter, readRestBenchCpuAffinity } from "./rest_api_bench_coordination";
 import { observeGrants } from "./dataset_bench_probe";
@@ -27,9 +26,6 @@ it("records both verified pages with all three live permission checks", async ()
   const wait = createRestBenchTurnWaiter();
   const mode = process.env.DATASET_BENCH_MODE;
   if (mode !== "gate" && mode !== "diagnostic") throw new Error("Missing dataset benchmark mode");
-  const stages = datasetStages(pair.order, mode);
-  let stage = 0;
-  const turns = { size: blockSize(mode), next: (): Promise<void> => wait(stages[stage++]!) };
   const previous = env.datasetTokens;
   const server = await createTestServer();
   const profiles = [];
@@ -51,7 +47,7 @@ it("records both verified pages with all three live permission checks", async ()
               probe,
               warmups: 0,
               samples: preparationSamples,
-              turns,
+              turns: { stages: datasetBlocks(index, mode, "prime"), wait },
             }),
           );
         } finally {
@@ -68,7 +64,7 @@ it("records both verified pages with all three live permission checks", async ()
           probe,
           warmups: shadowWarmups,
           samples: shadowSamples,
-          turns,
+          turns: { stages: datasetBlocks(index, mode), wait },
         });
         await new Promise<void>((done) => setImmediate(done));
         const pages = probe.pages;

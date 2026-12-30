@@ -309,8 +309,9 @@ As duas séries são obrigatórias e formam uma só rodada de diagnóstico.
 1. Cada par usa processos independentes e dois clones novos do banco modelo.
    Em Linux, `taskset` fixa os dois processos na mesma CPU lógica permitida.
    O executor confere a afinidade efetiva e a [ordem](../../tests/performance/dataset_bench_schedule.ts)
-   dos blocos. São 16 extrações por bloco na comparação obrigatória e quatro
-   no diagnóstico paralelo. Os lados alternam a prioridade a cada bloco.
+   dos blocos. São 16 extrações por bloco na comparação obrigatória. O
+   diagnóstico usa quatro, com uma exceção na medição de Estoque/1.000.
+   Os lados alternam a prioridade a cada bloco.
    A espera pela vez fica fora da medição. Cada perfil ocupa cada posição uma
    vez por grupo de quatro pares e usa 64 aquecimentos e 288 extrações medidas
    por lado em cada par. Não descarte os picos.
@@ -332,6 +333,14 @@ As duas séries são obrigatórias e formam uma só rodada de diagnóstico.
    retirar o registro anterior. Recusa de registro interrompe a coleta sem
    reenvio. A coleta exige a passagem completa nos dois lados e não remove
    nenhuma extração da série medida.
+
+   Em Estoque/1.000, após os 64 aquecimentos, o diagnóstico repete nove
+   vezes a sequência fixa de blocos `3, 3, 3, 4, 5, 5, 5, 4`. Cada ciclo
+   soma 32 extrações por lado. Em 16 delas a base começa, nas outras 16
+   a candidata começa. Cada lado retoma a CPU em segundo lugar nove vezes
+   em cada uma das quatro posições de um ciclo de quatro extrações.
+   Os 72 blocos medidos são idênticos em A/A e A/B. O agendamento independe
+   dos tempos e das coletas de memória observadas.
 2. Compare a página inicial e a continuação. `initial`, `before` e `after` medem
    as consultas de permissão no ingresso, antes do despacho e após a resposta.
    `postgres` mede o tempo com conexão alocada **dentro** dessas consultas.
@@ -389,7 +398,11 @@ node --import tsx tests/performance/run_dataset_comparison.mjs --base ../referen
 O primeiro comando grava em `tmp/datasets-bench/<uuid>/` e o segundo em
 `tmp/datasets-shadow/<uuid>/`. Consulte `decision.json` junto com `plan.json`,
 `history.json`, `turns-*.json`, `round-*.json`, `controls-*.json` e os relatórios
-individuais. Cada tentativa tem IDs próprios. O artefato inclui apenas JSON.
+individuais. Cada tentativa tem IDs próprios. Se um processo do diagnóstico
+falhar, consulte `failure-<id>.json` para identificar rodada, par, lado e,
+quando disponíveis, o último turno concedido ao processo e a localização
+no código de medição. O arquivo omite a mensagem e a saída bruta. A rodada
+interrompida permanece `incomplete`. O artefato inclui apenas JSON.
 Compare fases e dispersão dentro da mesma máquina. Uma confirmação favorável
 não substitui o resultado final de `decision.json`.
 
@@ -399,8 +412,66 @@ do workflow apenas com o contêiner PostgreSQL criado para o ensaio. O
 duas CPUs lógicas permitidas. Confira a CPU do serviço em `/proc/1/status`
 dentro do contêiner e informe o número em `DATASET_POSTGRES_CPU`. A variável
 sozinha não fixa a CPU. No plano, `affinity` representa os processos Node,
-`blockSize` indica o tamanho do bloco e `postgresCpu` fica como `unverified`
-quando a CPU do banco não foi informada.
+`blockSize` indica o tamanho padrão e `postgresCpu` fica como `unverified`
+quando a CPU do banco não foi informada. No diagnóstico, use
+`profileBlockOffsets` na [ordem do catálogo](../../tests/performance/dataset_bench_report.ts)
+para localizar o começo de cada bloco a partir do aquecimento, com índice
+inicial zero. O último valor (352) marca a barreira final. O executor
+confere os turnos dos dois lados contra esses pontos.
+
+##### Estoque/1.000 na revisão `5d95082`
+
+No [diagnóstico do GitHub](https://github.com/cesar-carlos/plug_server/actions/runs/52825289494),
+a aplicação tinha a mesma impressão digital nos dois lados. O p95 de
+Estoque/1.000 variou −0,42% na primeira série e +6,91% na segunda
+(12,437 → 13,296 ms). A mediana dos pares da segunda série subiu 6,54%.
+O p95 das duas séries juntas variou +2,93% e o limite superior com o
+controle A/A chegou a +5,13%. A confirmação (+0,31%) preservou a decisão
+`inconclusive`.
+
+Nos 64 relatórios, 4.171 de 4.444 intervalos entre extrações com coleta de
+memória (GC) duraram exatamente quatro extrações. Com blocos fixos de quatro,
+as 36 retomadas em segundo lugar por processo sempre caíam na mesma posição
+desse ciclo. Na segunda série A/B da rodada inicial, 281 extrações da base
+e 283 da candidata coincidiram com GC. Dessas, 5 e 42, respectivamente,
+ocorreram na retomada. O par 11 também teve aumento de p95 sem nenhuma
+dessas coincidências. O desequilíbrio explica um risco da medição, sem
+estabelecer uma causa única para a variação.
+
+O [teste de regressão](../../tests/unit/performance/dataset_bench_linux.test.ts)
+simula coletas em posições distintas e confirma que um atraso sustentado
+de 5,1% ainda reprova. Nenhuma amostra histórica foi corrigida ou descartada.
+
+Na validação local, os dois lados usaram a aplicação de `5d95082` em
+Linux x64 sobre WSL2, com Node 26.15.1 na CPU 0 e PostgreSQL 16.13
+descartável na CPU 2. Uma tentativa inicial parou no par 6 sem indicar a
+causa. O par completou em isolamento. Os números abaixo vêm apenas da
+execução completa com registro de falhas, com 32 pares, 73.728 extrações
+medidas nos quatro perfis e 48 controles sintéticos conferidos.
+
+| Estoque/1.000 | p95 base → candidata | Variação do p95 conjunto | Variação da vazão | 1ª série, p95 conjunto / mediana dos pares | 2ª série, p95 conjunto / mediana dos pares |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rodada inicial | 33,128 → 32,184 ms | −2,85% | +0,13% | +3,56% / +1,26% | −2,06% / +0,65% |
+| Confirmação | 40,598 → 39,686 ms | −2,25% | +0,30% | −2,06% / −3,33% | −0,15% / +5,46% |
+
+Para conferir a distribuição, conte por lado as retomadas em segundo lugar
+com `gcMs` positivo em pelo menos uma das duas páginas. Use os turnos
+medidos, excluindo apenas o preparo e o aquecimento. A diferença absoluta
+média entre os lados caiu de 16,22 no ensaio local anterior com blocos fixos
+para 1,72 por par. A máxima caiu de 36 para 9. Isso mede o equilíbrio
+das retomadas. O tempo de GC continua integralmente no p95.
+
+Estoque/1.000 passou na rodada inicial. Vendas/250 e Estoque/250 exigiram
+confirmação. Nesta, a segunda série de Estoque/1.000 ficou bloqueada pela
+mediana de +5,46%. Nos pares 13 e 14, o p95 subiu 24,74% e 12,28%.
+Em ambos houve 10 retomadas com GC na base e 9 na candidata. A duração
+das pausas ainda variou. No par 13, a sobreposição com GC passou de 10 ms
+em uma extração da base e em 12 da candidata.
+
+A decisão final permanece `inconclusive`. Os dois lados executaram o mesmo
+código e a medição local levou cerca de 42 minutos. A próxima validação
+deve conferir a dispersão e a duração no executor Linux do GitHub,
+preservando os limites, as duas séries e a confirmação única.
 
 ##### Estoque/250 na revisão `6efff91`
 
