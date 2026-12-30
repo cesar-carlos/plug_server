@@ -134,9 +134,11 @@ export interface DatasetProbe {
   page(at: number): void;
 }
 
-// Small synthetic tables are scanned completely by ANALYZE. Check the actual
-// clone, including grants added since the previous profile, before timing.
-async function analyzeFixtures(expectedGrants?: number): Promise<void> {
+// Populate the whole clone before either paired mode rotates the profiles.
+export async function preparePairedFixtures(): Promise<Fixture[]> {
+  const fixtures: Fixture[] = [];
+  for (const profile of datasetProfiles) fixtures.push(await seed(profile));
+  const expectedGrants = datasetProfiles.reduce((sum, p) => sum + p.grants, 0);
   await db.$executeRaw`ANALYZE users, agents, agent_identities, clients,
     client_agent_accesses, dataset_credentials, datasets, dataset_publications, dataset_grants`;
   const rows = await db.$queryRaw<{ ready: boolean; grants: number }[]>`
@@ -149,15 +151,7 @@ async function analyzeFixtures(expectedGrants?: number): Promise<void> {
       'clients'::regclass, 'client_agent_accesses'::regclass, 'dataset_credentials'::regclass,
       'datasets'::regclass, 'dataset_publications'::regclass, 'dataset_grants'::regclass)`;
   assert.equal(rows[0]?.ready, true, "Missing or stale dataset planner statistics before warmup");
-  if (expectedGrants !== undefined)
-    assert.equal(rows[0]?.grants, expectedGrants, "Incomplete diagnostic grant population");
-}
-
-// Keep the clone contents independent of which workload is timed first.
-export async function prepareDiagnostic(): Promise<Fixture[]> {
-  const fixtures: Fixture[] = [];
-  for (const profile of datasetProfiles) fixtures.push(await seed(profile));
-  await analyzeFixtures(datasetProfiles.reduce((sum, p) => sum + p.grants, 0));
+  assert.equal(rows[0]?.grants, expectedGrants, "Incomplete paired grant population");
   return fixtures;
 }
 
@@ -176,9 +170,9 @@ export async function measure(
 ): Promise<DatasetBenchReport["profiles"][number]> {
   const { dataset, pageSize } = profile;
   const { fixture, probe, warmups = defaultWarmups, samples = defaultSamples, turns } = options;
+  if (turns) assert.ok(fixture, "Paired measurement requires a prepared fixture");
   const { agentId, token, jwt, credential, tokens } = fixture ?? (await seed(profile));
   overrideEnv("datasetTokens", tokens);
-  if (turns && !fixture) await analyzeFixtures();
   const pages = [0, 1].map((index) =>
     Array.from({ length: pageSize }, (_, offset) => ({
       id: index * pageSize + offset + 1,

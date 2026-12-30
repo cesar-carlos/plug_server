@@ -28,6 +28,7 @@ it("keeps gate, preparation, warmup and all other diagnostic block boundaries fi
     Array.from({ length: total / size + 1 }, (_, i) => i * size);
   for (const i of datasetProfiles.keys()) {
     expect([...datasetBlocks(i, "gate").keys()]).toEqual(fixed(16, 352));
+    expect([...datasetBlocks(i, "gate", "prime").keys()]).toEqual(fixed(16, 80));
     expect([...datasetBlocks(i, "diagnostic", "prime").keys()]).toEqual(fixed(4, 80));
     const offsets = [...datasetBlocks(i, "diagnostic").keys()];
     const end = i === stock ? 64 : 352;
@@ -78,6 +79,16 @@ it("separates different GC phases from a sustained p95 regression in Estoque/100
   expect(compareDistributions(reference, panel(0, 1.051), 1000).status).toBe("failed");
 });
 
+it("should prepare the same four fixtures before Estoque/250 in every gate rotation", () => {
+  const prime = Array.from({ length: 24 }, (_, i) => "prime:" + i);
+  for (const pair of datasetSchedule().filter((p) => p.group === "change")) {
+    const original = pair.order.flatMap((index) =>
+      Array.from({ length: 23 }, (_, i) => "profile:" + (index * 23 + i)),
+    );
+    expect(datasetStages(pair.order, "gate")).toEqual([...prime, ...original]);
+  }
+});
+
 it("should prime all four workloads before timing even when Estoque/250 opens the pair", () => {
   const pair = datasetSchedule().find((p) => p.order[0] === 1)!;
   const stages = datasetStages(pair.order, "diagnostic");
@@ -88,7 +99,6 @@ it("should prime all four workloads before timing even when Estoque/250 opens th
   const preparation = stages.slice(0, firstProfile);
   for (const p of datasetSchedule()) {
     expect(datasetStages(p.order, "diagnostic").slice(0, firstProfile)).toEqual(preparation);
-    expect(datasetStages(p.order, "gate").some((s) => s.startsWith("prime:"))).toBe(false);
   }
   const turns = stages.flatMap((stage, i) =>
     (Boolean(i % 2) === pair.reverse ? ["base", "head"] : ["head", "base"]).map((label) => ({
@@ -113,16 +123,21 @@ it("shortens the diagnostic alternating window while preserving every extraction
     4 * ((shadowSamples + shadowWarmups) / 4 + 1),
   );
   expect(new Set(steps).size).toBe(steps.length);
-  const legacy = datasetStages(pair.order);
-  expect(legacy).toHaveLength(92);
-  const oldTurns = legacy.flatMap((stage, i) =>
+  const gate = datasetStages(pair.order);
+  const gateTurns = gate.flatMap((stage, i) =>
     (i % 2 ? ["head", "base"] : ["base", "head"]).map((label) => ({
       label,
       stage,
       completedAt: "done",
     })),
   );
-  expect(() => verifyTurns(pair, oldTurns, "diagnostic")).toThrow();
+  expect(() => verifyTurns(pair, gateTurns, "diagnostic")).toThrow();
+  expect(() =>
+    verifyTurns(
+      pair,
+      gateTurns.filter((t) => !t.stage.startsWith("prime:")),
+    ),
+  ).toThrow();
 });
 
 it("should separate PostgreSQL from the measurement CPU, preferring a different core", async () => {

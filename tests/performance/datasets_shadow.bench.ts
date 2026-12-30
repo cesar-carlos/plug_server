@@ -4,7 +4,7 @@ import { it } from "vitest";
 import { env } from "../../src/shared/config/env";
 import { overrideEnv } from "../helpers/override_env";
 import { createTestServer } from "../helpers/test_server";
-import { measure, prepareDiagnostic } from "./dataset_bench_workload";
+import { measure, preparePairedFixtures } from "./dataset_bench_workload";
 import { datasetProfiles } from "./dataset_bench_report";
 import {
   shadowWarmups,
@@ -36,23 +36,21 @@ it("records both verified pages with all three live permission checks", async ()
   });
   observer.observe({ entryTypes: ["gc"] });
   try {
-    const fixtures = mode === "diagnostic" ? await prepareDiagnostic() : undefined;
-    if (fixtures) {
-      for (const [index, profile] of datasetProfiles.entries()) {
-        const probe = await observeGrants();
-        try {
-          preparation.push(
-            await measure(server.getUrl(), profile, {
-              fixture: fixtures[index]!,
-              probe,
-              warmups: 0,
-              samples: preparationSamples,
-              turns: { stages: datasetBlocks(index, mode, "prime"), wait },
-            }),
-          );
-        } finally {
-          probe.close();
-        }
+    const fixtures = await preparePairedFixtures();
+    for (const [index, profile] of datasetProfiles.entries()) {
+      const probe = await observeGrants();
+      try {
+        preparation.push(
+          await measure(server.getUrl(), profile, {
+            fixture: fixtures[index]!,
+            probe,
+            warmups: 0,
+            samples: preparationSamples,
+            turns: { stages: datasetBlocks(index, mode, "prime"), wait },
+          }),
+        );
+      } finally {
+        probe.close();
       }
     }
     for (const index of pair.order) {
@@ -60,7 +58,7 @@ it("records both verified pages with all three live permission checks", async ()
       const probe = await observeGrants();
       try {
         const result = await measure(server.getUrl(), profile, {
-          ...(fixtures ? { fixture: fixtures[index]! } : {}),
+          fixture: fixtures[index]!,
           probe,
           warmups: shadowWarmups,
           samples: shadowSamples,
@@ -94,7 +92,7 @@ it("records both verified pages with all three live permission checks", async ()
       node: process.version,
       platform: process.platform,
       arch: process.arch,
-      ...(mode === "diagnostic" ? { preparation } : {}),
+      preparation,
       profiles,
       warmups: shadowWarmups,
       samples: shadowSamples,

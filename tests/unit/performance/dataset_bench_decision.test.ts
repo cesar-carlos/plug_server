@@ -10,13 +10,14 @@ import {
 } from "../../performance/dataset_bench_decision";
 import {
   datasetSchedule,
+  measurementPairs,
   preparationSamples,
   shadowSamples,
   shadowWarmups,
 } from "../../performance/dataset_bench_schedule";
 import { datasetProfiles } from "../../performance/dataset_bench_report";
 
-function trial(order: number[], official: boolean): ShadowPair["base"] {
+function trial(order: number[]): ShadowPair["base"] {
   const preparation = datasetProfiles.map((p) => ({
     ...p,
     dispatches: preparationSamples * 2,
@@ -31,7 +32,7 @@ function trial(order: number[], official: boolean): ShadowPair["base"] {
     arch: process.arch,
     warmups: shadowWarmups,
     samples: shadowSamples,
-    ...(official ? {} : { preparation }),
+    preparation,
     profiles: order.map((index) => {
       const profile = datasetProfiles[index]!;
       return {
@@ -54,9 +55,9 @@ function trial(order: number[], official: boolean): ShadowPair["base"] {
   };
 }
 function round(official = false): ShadowPair[] {
-  return datasetSchedule().map((s) => ({
-    base: trial(s.order, official),
-    head: trial(s.order, official),
+  return measurementPairs(official).map((s) => ({
+    base: trial(s.order),
+    head: trial(s.order),
   }));
 }
 const ratios = (latency = 1, rate = 1): { latency: number; rate: number }[] =>
@@ -109,11 +110,36 @@ it("blocks contradictory evidence, including a three-to-one vote with noisy cont
   expect(() => classifyProfile([], ratios())).toThrow();
   expect(() => classifyProfile(ratios(), ratios(NaN))).toThrow();
 });
+it("should reject an unprepared gate even when Estoque/250 timings are identical", () => {
+  const pairs = round(true);
+  for (const pair of pairs) {
+    Reflect.deleteProperty(pair.head, "preparation");
+    Reflect.deleteProperty(pair.base, "preparation");
+  }
+  expect(() => assessDatasetRound(pairs, new Set(), true)).toThrow(/preparation/);
+});
+
+it("should keep the Estoque/250 gate inconclusive if only pooled p95 exceeds 105%", () => {
+  const pairs = round(true);
+  for (const [i, pair] of pairs.entries()) {
+    pair.base.preparation[1]!.extractionMs.fill(500);
+    const stock = pair.head.profiles.find((p) => p.dataset === "estoque" && p.pageSize === 250)!;
+    // 58 slow samples reach the pooled p95 but only one pair's own p95.
+    for (let j = 0; j < (i === 0 ? 16 : 14); j++) {
+      stock.extractionMs[j] = 105.27;
+      stock.pages[2 * (shadowWarmups + j)]!.page += 5.27;
+    }
+  }
+  const result = assessDatasetRound(pairs, new Set(), true);
+  const stock = result.profiles[1]!;
+  expect(stock.pooled).toMatchObject({ samples: 1152, baseP95: 100, headP95: 105.27 });
+  expect(stock.status).toBe("inconclusive");
+  expect(result.status).toBe("inconclusive");
+});
+
 it("requires exactly the four matched revision pairs in the official gate", () => {
-  const schedule = datasetSchedule();
-  const pairs = round(true)
-    .slice(0, 8)
-    .filter((_, i) => schedule[i]!.group === "change");
+  const pairs = round(true);
+  expect(pairs).toHaveLength(4);
   expect(assessDatasetRound(pairs, new Set(), true).status).toBe("passed");
   expect(verifyControls(pairs, true)).toHaveLength(24);
   expect(() => assessDatasetRound(round(), new Set(), true)).toThrow();
@@ -123,7 +149,7 @@ it("requires exactly the four matched revision pairs in the official gate", () =
 }, 15000);
 it("should reject an unprimed diagnostic even with perfectly equal timed samples", () => {
   const data = round();
-  delete data[0]!.head.preparation;
+  Reflect.deleteProperty(data[0]!.head, "preparation");
   expect(() => assessDatasetRound(data)).toThrow(/preparation/);
 });
 
@@ -132,7 +158,7 @@ it("should keep the Estoque/250 panel breach visible after priming both revision
   const schedule = datasetSchedule();
   for (const [i, pair] of data.entries()) {
     // A slow preparation must not inflate the reference p95.
-    pair.base.preparation![1]!.extractionMs.fill(500);
+    pair.base.preparation[1]!.extractionMs.fill(500);
     if (schedule[i]!.group !== "change") continue;
     const stock = pair.head.profiles[schedule[i]!.order.indexOf(1)]!;
     const delay = i < 8 ? 5.46 : 0.71;
@@ -157,10 +183,10 @@ it("never accepts an incomplete, corrupt, duplicated or misplaced trial", () => 
   expect(() => assessDatasetRound(data, seen)).toThrow();
   expect(() => assessDatasetRound(data.slice(1))).toThrow();
   for (const corrupt of [
-    (r: ReturnType<typeof trial>) => r.preparation!.reverse(),
-    (r: ReturnType<typeof trial>) => r.preparation![1]!.extractionMs.pop(),
-    (r: ReturnType<typeof trial>) => r.preparation![1]!.dispatches--,
-    (r: ReturnType<typeof trial>) => r.preparation![1]!.rows--,
+    (r: ReturnType<typeof trial>) => r.preparation.reverse(),
+    (r: ReturnType<typeof trial>) => r.preparation[1]!.extractionMs.pop(),
+    (r: ReturnType<typeof trial>) => r.preparation[1]!.dispatches--,
+    (r: ReturnType<typeof trial>) => r.preparation[1]!.rows--,
     (r: ReturnType<typeof trial>) => r.profiles.reverse(),
     (r: ReturnType<typeof trial>) => r.profiles[0]!.dispatches--,
     (r: ReturnType<typeof trial>) => (r.profiles[0]!.extractionMs[1] = 105),

@@ -72,7 +72,7 @@ const trial = z.strictObject({
   arch: z.literal(process.arch),
   warmups: z.literal(shadowWarmups),
   samples: z.literal(shadowSamples),
-  preparation: preparation.optional(),
+  preparation,
   profiles: z.array(profileSchema).length(datasetProfiles.length),
 });
 const pair = z.strictObject({ base: trial, head: trial });
@@ -88,9 +88,6 @@ export function readDatasetRound(
   const pairs = z.array(pair).length(schedule.length).parse(input);
   for (const [i, p] of pairs.entries())
     for (const report of [p.base, p.head]) {
-      const prepared = report.preparation !== undefined;
-      if (official ? prepared : !prepared)
-        throw new Error("Unexpected dataset preparation for benchmark mode");
       if (seen.has(report.run)) throw new Error("Reused trial");
       if (report.affinity !== pairs[0]!.base.affinity)
         throw new Error("Workers ran on different CPUs");

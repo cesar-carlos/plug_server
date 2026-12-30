@@ -106,7 +106,7 @@ save("plan", {
     : {
         profileBlockOffsets: datasetProfiles.map((_, i) => [...datasetBlocks(i, mode).keys()]),
       }),
-  preparationPerProfile: official ? 0 : preparationSamples,
+  preparationPerProfile: preparationSamples,
   postgresCpu: postgresCpu ?? "unverified",
   sources,
   schedule,

@@ -317,14 +317,13 @@ As duas séries são obrigatórias e formam uma só rodada de diagnóstico.
    por lado em cada par. Não descarte os picos.
    No diagnóstico do GitHub, o PostgreSQL descartável usa outra CPU lógica,
    de preferência em outro núcleo. O workflow confere a afinidade do banco
-   antes e depois. A comparação obrigatória carrega um perfil por vez e
-   executa `ANALYZE` nas nove tabelas de autorização antes de cada aquecimento.
-   O diagnóstico carrega os quatro perfis na ordem do catálogo, executa
-   `ANALYZE` e confere as estimativas e as 402 concessões do clone antes de
-   começar. Cada agente simulado mantém uma ou 200 concessões, conforme o perfil.
+   antes e depois. Os dois ensaios carregam os quatro perfis na ordem do
+   catálogo, executam `ANALYZE` nas nove tabelas de autorização e conferem
+   as estimativas e as 402 concessões de cada clone antes de começar.
+   Cada agente simulado mantém uma ou 200 concessões, conforme o perfil.
    As consultas de autorização continuam dentro do tempo medido.
 
-   Somente o diagnóstico faz uma passagem inicial de 80 extrações por
+   Ambos fazem uma passagem inicial de 80 extrações por
    perfil em ordem fixa, com os mesmos agentes da medição. Cada processo
    completa 320 extrações antes de começar a sequência rotativa. Com os
    64 aquecimentos e as 288 medições, cada agente usa 864 das 960 páginas
@@ -332,7 +331,11 @@ As duas séries são obrigatórias e formam uma só rodada de diagnóstico.
    ficam separados da medição. Ao reutilizar o agente, o ensaio espera o Hub
    retirar o registro anterior. Recusa de registro interrompe a coleta sem
    reenvio. A coleta exige a passagem completa nos dois lados e não remove
-   nenhuma extração da série medida.
+   nenhuma extração da série medida. Na comparação obrigatória, os
+   24 turnos de preparação por lado (cinco blocos e uma barreira por
+   perfil) preservam a ordem e a prioridade dos 92 turnos seguintes.
+   Para reavaliar artefatos antigos sem `preparation`, use o comparador
+   da revisão que os produziu.
 
    Em Estoque/1.000, após os 64 aquecimentos, o diagnóstico repete nove
    vezes a sequência fixa de blocos `3, 3, 3, 4, 5, 5, 5, 4`. Cada ciclo
@@ -418,6 +421,47 @@ quando a CPU do banco não foi informada. No diagnóstico, use
 para localizar o começo de cada bloco a partir do aquecimento, com índice
 inicial zero. O último valor (352) marca a barreira final. O executor
 confere os turnos dos dois lados contra esses pontos.
+
+##### Estoque/250 na comparação obrigatória de `1c6e8d3`
+
+Na [CI obrigatória](https://github.com/cesar-carlos/plug_server/actions/runs/52841823756/job/163577139247),
+base e candidata tinham a mesma impressão digital da aplicação. O p95
+conjunto de Estoque/250 subiu 5,27% (9,456 → 9,955 ms), a mediana dos
+pares subiu 3,94% e a vazão caiu 0,41%. A confirmação (+1,01% de p95)
+preservou a decisão `inconclusive`. O [diagnóstico separado](https://github.com/cesar-carlos/plug_server/actions/runs/52841823638)
+passou na primeira rodada, inclusive em Estoque/1.000. Os executores eram
+diferentes e os tempos absolutos não são diretamente comparáveis.
+
+Na comparação obrigatória, a ordem dos perfis determinava a população do
+clone. Os pares 1, 2, 4 e 7 mediam Estoque/250 com 2, 1, 402 e 202 concessões,
+respectivamente. Quando o perfil abria o processo, o p95 dos dois lados juntos
+foi 11,477 ms nas primeiras 96 medições e 9,555 ms nas últimas 96. Nas outras
+posições, foi 10,086 e 9,059 ms. A preparação fixa separa a partida do processo
+da rotação e mantém o mesmo conjunto de concessões em todas as posições.
+
+Os [testes dos turnos](../../tests/unit/performance/dataset_bench_linux.test.ts)
+conferem os blocos de 16 e a sequência completa. Os [testes de decisão](../../tests/unit/performance/dataset_bench_decision.test.ts)
+rejeitam relatórios sem preparo e preservam o bloqueio se apenas o p95
+conjunto exceder 105% da base.
+
+Na reprodução local com o comando `--gate`, os dois lados usaram a aplicação
+de `1c6e8d3`, Linux x64 em Docker sobre WSL2 e Node 26.15.1 na CPU 0.
+O PostgreSQL 16.13 descartável ficou na CPU 2, conferida no contêiner.
+O workflow obrigatório do GitHub não fixa a CPU do banco. Cada execução
+local mediu 9.216 extrações e verificou 24 controles sintéticos.
+
+| Estoque/250 | p95 base → candidata | Variação do p95 conjunto | Mediana dos pares | Variação da vazão | Decisão do perfil |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Preparo por perfil | 16,486 → 17,376 ms | +5,40% | −2,06% | −1,70% | Inconclusiva |
+| Preparo fixo | 26,713 → 25,913 ms | −3,00% | +3,88% | −3,67% | Aprovada |
+
+A execução anterior reprovou no conjunto por Vendas/1.000. Com preparo
+fixo, os quatro perfis passaram na primeira rodada, com 928 turnos
+conferidos e 2.560 extrações de preparo separadas das medições.
+Em Estoque/250, as variações individuais de p95 ainda foram de −3,74%
+a +11,93%. As execuções ocorreram em momentos distintos, com duração
+aproximada de 180 e 291 segundos. Esses resultados não demonstram ganho
+de velocidade. Falta validar a comparação corrigida no GitHub Actions.
 
 ##### Estoque/1.000 na revisão `5d95082`
 
