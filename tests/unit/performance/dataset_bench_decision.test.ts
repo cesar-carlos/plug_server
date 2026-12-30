@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { deepStrictEqual } from "node:assert";
 import { expect, it, vi } from "vitest";
-import { verifyControls } from "../../performance/dataset_bench_controls";
+import { verifyControls, verifyProfileControls } from "../../performance/dataset_bench_controls";
 import type { ShadowPair } from "../../performance/dataset_bench_evidence";
 import {
   assessDatasetRound,
@@ -149,12 +149,21 @@ it("confirms only uncertainty once, without promotion or retries after an error"
   expect(aborted).toHaveBeenCalledTimes(1);
 });
 
-it("calibrates every profile independently on copies, including a throughput-only stall", () => {
-  const data = round();
-  const original = structuredClone(data);
-  const checks = verifyControls(data);
-  expect(checks.filter((c) => c.status === "passed")).toHaveLength(8);
-  expect(checks.filter((c) => c.status === "failed")).toHaveLength(16);
-  // Compare the entire nested report without per-field matcher overhead.
-  deepStrictEqual(data, original);
-}, 15000);
+it.each(datasetProfiles.map((profile, index) => ({ ...profile, index })))(
+  "calibrates $dataset/$pageSize independently on copies, including a throughput-only stall",
+  ({ dataset, pageSize, index }) => {
+    const data = round();
+    const original = structuredClone(data);
+    const checks = verifyProfileControls(data, index);
+    expect(checks).toEqual(
+      ["equal", "within", "over", "eight", "ten", "stall"].map((mode) => ({
+        target: dataset + "/" + pageSize,
+        mode,
+        status: mode === "equal" || mode === "within" ? "passed" : "failed",
+      })),
+    );
+    // Compare the entire nested report without per-field matcher overhead.
+    deepStrictEqual(data, original);
+  },
+  15000,
+);

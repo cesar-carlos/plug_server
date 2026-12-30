@@ -32,26 +32,38 @@ export function injectDelay(
   return copy;
 }
 
-export function verifyControls(
+interface ControlCheck {
+  mode: Mode;
+  target: string;
+  status: string;
+}
+
+export function verifyProfileControls(
   pairs: ShadowPair[],
+  index: number,
   official = false,
-): { mode: Mode; target: string; status: string }[] {
+): ControlCheck[] {
+  const profile = datasetProfiles[index];
+  if (!profile) throw new Error("Unknown dataset control profile");
+  const target = profile.dataset + "/" + profile.pageSize;
   const checks = [];
-  for (const [index, { dataset, pageSize }] of datasetProfiles.entries()) {
-    for (const mode of Object.keys(modes) as Mode[]) {
-      const result = assessDatasetRound(
-        injectDelay(pairs, index, mode, official),
-        new Set(),
-        official,
-      );
-      const expected = mode === "equal" || mode === "within" ? "passed" : "failed";
-      if (
-        result.status !== expected ||
-        result.profiles.some((p, j) => p.status !== (index === j ? expected : "passed"))
-      )
-        throw new Error("Dataset control mismatch: " + dataset + "/" + pageSize + " " + mode);
-      checks.push({ mode, target: dataset + "/" + pageSize, status: result.status });
-    }
+  for (const mode of Object.keys(modes) as Mode[]) {
+    const result = assessDatasetRound(
+      injectDelay(pairs, index, mode, official),
+      new Set(),
+      official,
+    );
+    const expected = mode === "equal" || mode === "within" ? "passed" : "failed";
+    if (
+      result.status !== expected ||
+      result.profiles.some((p, j) => p.status !== (index === j ? expected : "passed"))
+    )
+      throw new Error("Dataset control mismatch: " + target + " " + mode);
+    checks.push({ mode, target, status: result.status });
   }
   return checks;
+}
+
+export function verifyControls(pairs: ShadowPair[], official = false): ControlCheck[] {
+  return datasetProfiles.flatMap((_, index) => verifyProfileControls(pairs, index, official));
 }
