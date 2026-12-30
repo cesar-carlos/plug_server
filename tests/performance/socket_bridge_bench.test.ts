@@ -115,6 +115,13 @@ describe("socket bridge performance bench", () => {
       );
     }
     for (const scenario of report.scenarios) {
+      if (scenario.name === "relay_loopback_stream") {
+        // Keep at least 25 observations above the nearest-rank p95 in each repetition.
+        expect(
+          scenario.samples - Math.ceil(0.95 * scenario.samples),
+          scenario.name,
+        ).toBeGreaterThanOrEqual(25);
+      }
       // A nearest-rank p95 needs at least 20 observations to differ from the maximum.
       expect(scenario.samples, scenario.name).toBeGreaterThanOrEqual(20);
       expect(scenario.chunksLost, scenario.name).toBe(0);

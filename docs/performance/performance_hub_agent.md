@@ -144,6 +144,16 @@ microbenchmark. Atualizar o fixture requer revisao explicita via
 confirmar que o relatorio em `tmp/` e representativo (rodar isolado, sem outras
 cargas no host). O update le o relatorio do Vitest para manter comparavel o
 heap do fixture; o script standalone tem outro custo de memoria.
+
+No cenário `relay_loopback_stream`, a versão 7 do
+[benchmark Socket](../../tests/performance/socket_bridge_bench_harness.ts) aquece
+256 fluxos e mede 512 por repetição. Com 128 fluxos, havia só seis observações
+acima do p95 pelo método do posto mais próximo. Com 512, há 25. O teste exige
+essa amostragem em cada rodada. O consumidor lento mantém a carga anterior.
+A base e a candidata usam o mesmo código de medição, nove repetições e três
+rodadas cada. O limite de p95 do loopback continua em 5% com piso de 0,03 ms,
+o de vazão em 85% e o de crescimento do heap em 10%.
+
 A [CI](../../.github/workflows/ci.yml) guarda os relatórios das rodadas
 pareadas em `tmp/socket-trials/`. A etapa de comentário no PR é opcional.
 O resultado final exige sucesso dos jobs de benchmark quando executados.

@@ -7,7 +7,7 @@ import {
 } from "../../performance/socket_bridge_bench_harness";
 
 const trial = (p95Ms: number, chunksLost = 0): SocketBridgeBenchReport => ({
-  harnessVersion: 6,
+  harnessVersion: 7,
   configFingerprint: "fixture",
   config: SOCKET_BRIDGE_BENCH_CI_OPTIONS,
   nodeVersion: process.version,

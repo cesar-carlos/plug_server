@@ -440,7 +440,7 @@ export const runSocketBridgeBench = async (options?: {
   await runUnary(warmup, true);
   await runStream(warmup, streamChunks, false);
   await runStream(Math.max(2, Math.floor(warmup / 8)), streamChunks, true);
-  await runLoopbackRelayBench(Math.max(2, Math.floor(warmup / 8)), streamChunks, false);
+  await runLoopbackRelayBench(Math.max(2, warmup), streamChunks, false);
   await runLoopbackRelayBench(Math.max(2, Math.floor(warmup / 8)), streamChunks, true);
   global.gc?.();
   measuredHeapBaselineBytes = getHeapStatistics().used_heap_size;
@@ -454,8 +454,8 @@ export const runSocketBridgeBench = async (options?: {
       runStream(Math.max(2, Math.floor(iterations / 8)), streamChunks, true),
     ),
     await repeatMeasured(repeats, () =>
-      // At 128 observations the p95 has six observations above it, versus one at 32.
-      runLoopbackRelayBench(Math.max(2, Math.floor(iterations / 2)), streamChunks, false),
+      // 512 streams leave 25 observations above p95, compared with six at 128.
+      runLoopbackRelayBench(Math.max(2, iterations * 2), streamChunks, false),
     ),
     await repeatMeasured(repeats, () =>
       runLoopbackRelayBench(Math.max(2, Math.floor(iterations / 8)), streamChunks, true),
@@ -463,7 +463,7 @@ export const runSocketBridgeBench = async (options?: {
   ];
   resetBenchState();
   return {
-    harnessVersion: 6,
+    harnessVersion: 7,
     // Hash only runtime numeric/boolean settings; never include URLs, signing keys or credentials.
     configFingerprint: createHash("sha256")
       .update(

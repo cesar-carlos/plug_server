@@ -6,6 +6,8 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- A CI amplia de 128 para 512 os fluxos medidos por repetição no [benchmark Socket](docs/performance/performance_hub_agent.md) de loopback sem atraso. A comparação mantém os mesmos limites nas duas revisões.
+
 - REST 2.7.0 permite distinguir o [vínculo atual do histórico de aprovação](docs/api/management_mcp.md#pedidos-de-acesso-no-console). O primeiro pedido pode recusar reenvios implícitos. Reenvio e reabertura aceitam a situação e a revisão esperadas. A caixa do proprietário localiza um pedido pelo ID em qualquer página.
 
 - [Controle de vazão de Datasets](docs/integrations/datasets.md#controle-de-vazão-por-agente) limita as leituras a 960 páginas por minuto por agente na réplica. O hub preserva o cursor quando recusa a página antes do despacho e traduz o erro RPC `-32013` em HTTP 429 com `Retry-After`, sem reenviar a consulta.
