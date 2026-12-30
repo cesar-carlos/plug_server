@@ -1,5 +1,5 @@
 import { assessDatasetRound } from "./dataset_bench_decision";
-import { datasetSchedule, shadowWarmups } from "./dataset_bench_schedule";
+import { measurementPairs, shadowWarmups } from "./dataset_bench_schedule";
 import { datasetProfiles } from "./dataset_bench_report";
 import type { ShadowPair } from "./dataset_bench_evidence";
 
@@ -14,7 +14,7 @@ export function injectDelay(
   mode: Mode,
   official = false,
 ): ShadowPair[] {
-  const schedule = datasetSchedule().filter((p) => !official || p.group === "change");
+  const schedule = measurementPairs(official);
   const copy = structuredClone(pairs);
   for (const [i, pair] of copy.entries()) {
     pair.head.profiles = structuredClone(pair.base.profiles);

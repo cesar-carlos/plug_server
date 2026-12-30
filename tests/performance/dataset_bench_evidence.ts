@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { datasetProfiles } from "./dataset_bench_report";
 import { pageSchema } from "./dataset_bench_phases";
-import { datasetSchedule, shadowSamples, shadowWarmups } from "./dataset_bench_schedule";
+import { measurementPairs, shadowSamples, shadowWarmups } from "./dataset_bench_schedule";
 
 const pageCount = 2 * (shadowWarmups + shadowSamples);
 const profileSchema = z
@@ -46,7 +46,7 @@ export function readDatasetRound(
   seen: Set<string>,
   official = false,
 ): ShadowPair[] {
-  const schedule = datasetSchedule().filter((p) => !official || p.group === "change");
+  const schedule = measurementPairs(official);
   const pairs = z.array(pair).length(schedule.length).parse(input);
   for (const [i, p] of pairs.entries())
     for (const report of [p.base, p.head]) {

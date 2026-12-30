@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { deepStrictEqual } from "node:assert";
 import { expect, it, vi } from "vitest";
 import { verifyControls } from "../../performance/dataset_bench_controls";
 import type { ShadowPair } from "../../performance/dataset_bench_evidence";
@@ -99,7 +100,9 @@ it("blocks contradictory evidence, including a three-to-one vote with noisy cont
 });
 it("requires exactly the four matched revision pairs in the official gate", () => {
   const schedule = datasetSchedule();
-  const pairs = round().filter((_, i) => schedule[i]!.group === "change");
+  const pairs = round()
+    .slice(0, 8)
+    .filter((_, i) => schedule[i]!.group === "change");
   expect(assessDatasetRound(pairs, new Set(), true).status).toBe("passed");
   expect(verifyControls(pairs, true)).toHaveLength(24);
   expect(() => assessDatasetRound(round(), new Set(), true)).toThrow();
@@ -152,5 +155,6 @@ it("calibrates every profile independently on copies, including a throughput-onl
   const checks = verifyControls(data);
   expect(checks.filter((c) => c.status === "passed")).toHaveLength(8);
   expect(checks.filter((c) => c.status === "failed")).toHaveLength(16);
-  expect(data).toEqual(original);
+  // Compare the entire nested report without per-field matcher overhead.
+  deepStrictEqual(data, original);
 }, 15000);

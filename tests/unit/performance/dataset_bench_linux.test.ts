@@ -8,6 +8,33 @@ import {
 } from "../../performance/dataset_bench_schedule";
 import { compareDistributions } from "../../performance/dataset_bench_decision";
 
+it("shortens the diagnostic alternating window while preserving every extraction and the gate", () => {
+  const pair = datasetSchedule()[0]!;
+  const steps = datasetStages(pair.order, "diagnostic");
+  expect(steps).toHaveLength(4 * ((shadowSamples + shadowWarmups) / 4 + 1));
+  expect(new Set(steps).size).toBe(steps.length);
+  const legacy = datasetStages(pair.order);
+  expect(legacy).toHaveLength(92);
+  const oldTurns = legacy.flatMap((stage, i) =>
+    (i % 2 ? ["head", "base"] : ["base", "head"]).map((label) => ({
+      label,
+      stage,
+      completedAt: "done",
+    })),
+  );
+  expect(() => verifyTurns(pair, oldTurns, "diagnostic")).toThrow();
+});
+
+it("should separate PostgreSQL from the measurement CPU, preferring a different core", async () => {
+  const { chooseDatabaseCpu } = await import("../../performance/dataset_bench_cpu");
+  expect(chooseDatabaseCpu("0-3", "0-1")).toBe("2");
+  expect(chooseDatabaseCpu("2,6-7", "2,6")).toBe("7");
+  expect(chooseDatabaseCpu("0-1", "0-1")).toBe("1");
+  expect(() => chooseDatabaseCpu("0", "0")).toThrow();
+  expect(() => chooseDatabaseCpu("0-3", "1,3")).toThrow();
+  expect(() => chooseDatabaseCpu("0-3", "0,x")).toThrow();
+});
+
 it("pairs all short blocks without omitting slow extractions or accepting the wrong side", () => {
   const pair = datasetSchedule()[0]!;
   const stages = datasetStages(pair.order);
@@ -33,6 +60,21 @@ it("pairs all short blocks without omitting slow extractions or accepting the wr
 
 const times = (value: number): number[] => Array.from({ length: shadowSamples }, () => value);
 const four = (value: number): number[][] => Array.from({ length: 4 }, () => times(value));
+
+it("requires both predeclared panels and never hides a failing half behind a faster half", () => {
+  const schedule = datasetSchedule();
+  expect(schedule).toHaveLength(16);
+  for (const [i, pair] of schedule.slice(0, 8).entries())
+    expect(schedule[15 - i]).toEqual({ ...pair, reverse: !pair.reverse });
+  const base = [...four(100), ...four(100)];
+  const head = [...four(100), ...four(100)];
+  for (const trial of head.slice(0, 4)) trial.fill(106, 0, 18);
+  const result = compareDistributions(base, head);
+  expect(result.pooled.headP95).toBe(100);
+  expect(result.status).not.toBe("passed");
+  expect(compareDistributions(base, head.reverse()).status).not.toBe("passed");
+  expect(() => compareDistributions(base, head.slice(1))).toThrow();
+});
 
 it("distinguishes a noisy isolated process p95 from a sustained regression", () => {
   const base = four(100),

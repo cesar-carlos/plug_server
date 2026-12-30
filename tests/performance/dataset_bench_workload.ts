@@ -132,6 +132,21 @@ export interface DatasetProbe {
   agent(): void;
   page(at: number): void;
 }
+
+// Small synthetic tables are scanned completely by ANALYZE. Check the actual
+// clone, including grants added since the previous profile, before timing.
+async function verifyPlannerStatistics(): Promise<void> {
+  const rows = await db.$queryRaw<{ ready: boolean }[]>`
+    SELECT count(*) = 9 AND bool_and(reltuples > 0)
+      AND min(reltuples) FILTER (WHERE relname = 'dataset_grants')
+        = (SELECT count(*) FROM dataset_grants) AS ready
+    FROM pg_class
+    WHERE oid IN ('users'::regclass, 'agents'::regclass, 'agent_identities'::regclass,
+      'clients'::regclass, 'client_agent_accesses'::regclass, 'dataset_credentials'::regclass,
+      'datasets'::regclass, 'dataset_publications'::regclass, 'dataset_grants'::regclass)`;
+  assert.equal(rows[0]?.ready, true, "Missing or stale dataset planner statistics before warmup");
+}
+
 export async function measure(
   base: string,
   profile: DatasetProfile,
@@ -142,6 +157,13 @@ export async function measure(
 ): Promise<DatasetBenchReport["profiles"][number]> {
   const { dataset, pageSize } = profile;
   const { agentId, token, jwt, credential } = await seed(profile);
+  if (turns) {
+    // Clones accumulate different grant counts as the profiles rotate. Avoid
+    // racing autoanalyze on just one side of a pair during the timed blocks.
+    await db.$executeRaw`ANALYZE users, agents, agent_identities, clients,
+      client_agent_accesses, dataset_credentials, datasets, dataset_publications, dataset_grants`;
+    await verifyPlannerStatistics();
+  }
   const pages = [0, 1].map((index) =>
     Array.from({ length: pageSize }, (_, offset) => ({
       id: index * pageSize + offset + 1,

@@ -5,13 +5,19 @@ import {
   readRestBenchCpuAffinity,
   startRestBenchCoordinator,
 } from "./rest_api_bench_coordination.ts";
-import { verifyTurns } from "./dataset_bench_schedule.ts";
+import { preferredDatabaseCpu } from "./dataset_bench_cpu.ts";
 import { mkdirSync, readFileSync, writeFileSync, renameSync, statSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve, join } from "node:path";
 import { cpus, freemem, loadavg, release } from "node:os";
 import pg from "pg";
-import { datasetSchedule, validateTemplate } from "./dataset_bench_schedule.ts";
+import {
+  blockSize,
+  datasetSchedule,
+  measurementPairs,
+  validateTemplate,
+  verifyTurns,
+} from "./dataset_bench_schedule.ts";
 import { assessDatasetRound, confirmDatasetRound } from "./dataset_bench_decision.ts";
 import { verifyControls } from "./dataset_bench_controls.ts";
 
@@ -25,6 +31,7 @@ if (process.argv[2] !== "--base" || !process.argv[3])
 const roots = { base: resolve(process.argv[3]), head: process.cwd() };
 const config = "tests/config/vitest.datasets-shadow-perf.config.mjs";
 const official = process.argv[4] === "--gate";
+const mode = official ? "gate" : "diagnostic";
 const output = resolve(official ? "tmp/datasets-bench" : "tmp/datasets-shadow", randomUUID());
 mkdirSync(output, { recursive: true });
 console.log("Dataset diagnostics:", output);
@@ -78,14 +85,19 @@ function checkInputs() {
   }
 }
 const allPairs = datasetSchedule();
-const schedule = allPairs.filter((p) => !official || p.group === "change");
+const schedule = measurementPairs(official, allPairs);
 const allowedCpus = process.platform === "linux" ? readRestBenchCpuAffinity() : "unbound";
 const affinity = process.platform === "linux" ? allowedCpus.match(/^\d+/)?.[0] : "unbound";
 if (!affinity) throw new Error("Cannot identify a permitted CPU");
+const postgresCpu = !official ? process.env.DATASET_POSTGRES_CPU : undefined;
+if (postgresCpu !== undefined && postgresCpu !== preferredDatabaseCpu())
+  throw new Error("Unexpected PostgreSQL CPU assignment");
 save("plan", {
   runner,
   harness,
   official,
+  blockSize: blockSize(mode),
+  postgresCpu: postgresCpu ?? "unverified",
   sources,
   schedule,
   pairIndices: schedule.map((pair) => allPairs.indexOf(pair)),
@@ -126,6 +138,7 @@ async function trial(root, index, side, coordinator, url, round) {
         DATASETS_BENCH_REPORT_PATH: path,
         DATASET_PAIR: String(index),
         DATASET_TRIAL: run,
+        DATASET_BENCH_MODE: mode,
         REST_BENCH_ISOLATED_DATABASE: "true",
         REST_BENCH_COORDINATOR_URL: coordinator.url,
         REST_BENCH_COORDINATOR_TOKEN: coordinator.token,
@@ -174,7 +187,7 @@ async function measurePair(pair, round) {
     for (const result of results) if (result.status === "rejected") throw result.reason;
     const { turns, completed } = coordinator.coordinator;
     if (!completed) throw new Error("Incomplete dataset coordination");
-    verifyTurns(pair, turns);
+    verifyTurns(pair, turns, mode);
     save("turns-" + round + "-" + index, turns);
     console.log("Verified dataset pair", round, index, pair.group, turns.length);
     return { base: results[0].value, head: results[1].value };

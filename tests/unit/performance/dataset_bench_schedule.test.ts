@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { datasetSchedule, validateTemplate } from "../../performance/dataset_bench_schedule";
 it("pairs identical sources and candidates with balanced orders and positions", () => {
-  const schedule = datasetSchedule();
+  const schedule = datasetSchedule().slice(0, 8);
   expect(schedule).toHaveLength(8);
   for (const group of ["control", "change"]) {
     const pairs = schedule.filter((p) => p.group === group);

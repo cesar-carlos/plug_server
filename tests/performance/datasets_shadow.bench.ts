@@ -24,9 +24,11 @@ it("records both verified pages with all three live permission checks", async ()
   if (!process.env.REST_BENCH_COORDINATOR_URL)
     throw new Error("Paired measurement requires a coordinator");
   const wait = createRestBenchTurnWaiter();
-  const stages = datasetStages(pair.order);
+  const mode = process.env.DATASET_BENCH_MODE;
+  if (mode !== "gate" && mode !== "diagnostic") throw new Error("Missing dataset benchmark mode");
+  const stages = datasetStages(pair.order, mode);
   let stage = 0;
-  const turns = { size: blockSize, next: (): Promise<void> => wait(stages[stage++]!) };
+  const turns = { size: blockSize(mode), next: (): Promise<void> => wait(stages[stage++]!) };
   const previous = env.datasetTokens;
   const server = await createTestServer();
   const profiles = [];

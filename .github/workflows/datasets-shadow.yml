@@ -61,7 +61,22 @@ jobs:
           cp tests/setup/vitest.{rate_limits,uploads_dir}.ts datasets-base/tests/setup/
           npm run db:migrate:deploy
       - name: Measure controls and changes with at most one confirmation
-        run: node --import tsx tests/performance/run_dataset_comparison.mjs --base datasets-base
+        env:
+          PG_SERVICE: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          [[ "$PG_SERVICE" =~ ^[0-9a-f]{64}$ ]]
+          DATASET_POSTGRES_CPU=$(node --require tsx/cjs -p 'require("./tests/performance/dataset_bench_cpu.ts").preferredDatabaseCpu()')
+          export DATASET_POSTGRES_CPU
+          docker update --cpuset-cpus "$DATASET_POSTGRES_CPU" "$PG_SERVICE"
+          check_affinity() {
+            test "$(docker exec "$PG_SERVICE" awk '/^Cpus_allowed_list:/ {print $2}' /proc/1/status)" = "$DATASET_POSTGRES_CPU"
+          }
+          check_affinity
+          status=0
+          node --import tsx tests/performance/run_dataset_comparison.mjs --base datasets-base || status=$?
+          check_affinity
+          exit "$status"
       - name: Record the diagnostic verdict
         if: always()
         run: |

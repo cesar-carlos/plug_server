@@ -1,9 +1,13 @@
 export const shadowWarmups = 64;
 export const shadowSamples = 288;
-export const blockSize = 16;
+type Mode = "gate" | "diagnostic";
 
-export function datasetStages(order: number[]): string[] {
-  const blocks = (shadowWarmups + shadowSamples) / blockSize;
+export function blockSize(mode: Mode): number {
+  return mode === "diagnostic" ? 4 : 16;
+}
+
+export function datasetStages(order: number[], mode: Mode = "gate"): string[] {
+  const blocks = (shadowWarmups + shadowSamples) / blockSize(mode);
   return order.flatMap((profile) =>
     Array.from({ length: blocks + 1 }, (_, i) => "profile:" + (profile * (blocks + 1) + i)),
   );
@@ -12,8 +16,9 @@ export function datasetStages(order: number[]): string[] {
 export function verifyTurns(
   pair: Pair,
   turns: readonly { label: string; stage: string; completedAt?: string | undefined }[],
+  mode: Mode = "gate",
 ): void {
-  const stages = datasetStages(pair.order);
+  const stages = datasetStages(pair.order, mode);
   if (
     turns.length !== 2 * stages.length ||
     turns.some((turn, i) => {
@@ -32,14 +37,26 @@ interface Pair {
   order: number[];
 }
 
-// Rotate all profiles through every position. Only the process order changes within a pair.
+// Fix both panels before collecting any samples. Mirror time and starting
+// side so every position gets a fresh process pair with opposite priority.
 export function datasetSchedule(): Pair[] {
-  return [false, true, true, false].flatMap((reverse, index) => {
+  const panel = [false, true, true, false].flatMap((reverse, index) => {
     const order = [0, 1, 2, 3].map((i) => (i + index) % 4);
     const control: Pair = { group: "control", reverse, order };
     const change: Pair = { group: "change", reverse, order };
     return reverse ? [change, control] : [control, change];
   });
+  return [
+    ...panel,
+    ...panel
+      .slice()
+      .reverse()
+      .map((p) => ({ ...p, reverse: !p.reverse })),
+  ];
+}
+
+export function measurementPairs(official: boolean, schedule = datasetSchedule()): Pair[] {
+  return official ? schedule.slice(0, 8).filter((p) => p.group === "change") : schedule;
 }
 
 export function validateTemplate(

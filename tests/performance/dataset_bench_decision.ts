@@ -1,5 +1,5 @@
 import { percentile } from "../../src/shared/utils/percentile";
-import { datasetSchedule, shadowWarmups, shadowSamples } from "./dataset_bench_schedule";
+import { measurementPairs, shadowWarmups, shadowSamples } from "./dataset_bench_schedule";
 import { datasetProfiles } from "./dataset_bench_report";
 import { readDatasetRound, type ShadowProfile } from "./dataset_bench_evidence";
 
@@ -30,6 +30,7 @@ interface Range {
   upper: number;
 }
 interface Result {
+  panels?: (Result & { pooled: Distribution })[];
   latency: Range;
   rate: Range;
   stable: boolean;
@@ -101,7 +102,8 @@ interface Ratio {
 // second signal is paired by process so a single noisy trial cannot decide p95.
 function center(ratios: Ratio[], key: keyof Ratio): number {
   const sorted = ratios.map((r) => r[key]).sort((a, b) => a - b);
-  return (sorted[1]! + sorted[2]!) / 2;
+  const middle = sorted.length / 2;
+  return (sorted[middle - 1]! + sorted[middle]!) / 2;
 }
 
 export function classifyProfile(
@@ -112,7 +114,8 @@ export function classifyProfile(
 ): Result {
   for (const group of [change, ...(control ? [control] : [])]) {
     if (
-      group.length !== 4 ||
+      (group.length !== 4 && group.length !== 8) ||
+      group.length !== change.length ||
       group.some((r) => ![r.latency, r.rate].every((n) => Number.isFinite(n) && n > 0))
     )
       throw new Error("Invalid paired ratios");
@@ -160,7 +163,8 @@ function relative(head: number, base: number, limit: number): number {
 function distribution(base: number[][], head: number[][], pageSize: number): Distribution {
   const stats = (sets: number[][]): { p95: number; rate: number } => {
     if (
-      sets.length !== 4 ||
+      (sets.length !== 4 && sets.length !== 8) ||
+      sets.length !== base.length ||
       sets.some(
         (values) =>
           values.length !== shadowSamples || values.some((v) => !Number.isFinite(v) || v <= 0),
@@ -168,7 +172,9 @@ function distribution(base: number[][], head: number[][], pageSize: number): Dis
     )
       throw new Error("Missing or invalid paired samples");
     const values = sets.flat();
-    const total = sets.map((s) => s.reduce((sum, x) => sum + x, 0)).reduce((sum, t) => sum + t, 0);
+    const totals = sets.map((s) => s.reduce((sum, x) => sum + x, 0));
+    const total =
+      totals.slice(0, 4).reduce((s, t) => s + t, 0) + totals.slice(4).reduce((s, t) => s + t, 0);
     const rate = (values.length * 2 * pageSize * 1000) / total;
     if (!Number.isFinite(rate) || rate <= 0) throw new Error("Invalid extraction rate");
     return { p95: percentile(values, 95), rate };
@@ -176,7 +182,7 @@ function distribution(base: number[][], head: number[][], pageSize: number): Dis
   const a = stats(base),
     b = stats(head);
   return {
-    samples: shadowSamples * 4,
+    samples: shadowSamples * base.length,
     baseP95: a.p95,
     headP95: b.p95,
     baseRate: a.rate,
@@ -201,7 +207,24 @@ export function compareDistributions(
       rate: relative(speed(target), speed(times), rateFloor),
     };
   });
-  return { pooled, ...classifyProfile(calibration?.ratios, ratios, pooled, calibration?.pooled) };
+  const result = classifyProfile(calibration?.ratios, ratios, pooled, calibration?.pooled);
+  if (base.length === 4) return { pooled, ...result };
+  // Each half must independently meet the official limits. A faster half
+  // cannot compensate for a real regression in the other half.
+  const panels = [0, 4].map((start) => {
+    const subset = distribution(
+      base.slice(start, start + 4),
+      head.slice(start, start + 4),
+      pageSize,
+    );
+    return {
+      pooled: subset,
+      ...classifyProfile(undefined, ratios.slice(start, start + 4), subset),
+    };
+  });
+  if (result.status === "passed" && panels.some((p) => p.status !== "passed"))
+    result.status = "inconclusive";
+  return { pooled, ...result, panels };
 }
 
 export function assessDatasetRound(
@@ -210,7 +233,7 @@ export function assessDatasetRound(
   official = false,
 ): Assessment {
   const pairs = readDatasetRound(input, seen, official);
-  const schedule = datasetSchedule().filter((p) => !official || p.group === "change");
+  const schedule = measurementPairs(official);
   const profiles = datasetProfiles.map(({ dataset, pageSize }, index) => {
     const observations = pairs.map((p, i) => {
       const position = schedule[i]!.order.indexOf(index);

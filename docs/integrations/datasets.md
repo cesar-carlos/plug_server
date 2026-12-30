@@ -300,16 +300,27 @@ O [workflow de diagnóstico](../../.github/workflows/datasets-shadow.yml) roda
 separadamente nos envios à `main`. A decisão oficial continua em `Datasets bench`.
 Ambos usam a [mesma carga](../../tests/performance/dataset_bench_workload.ts)
 e registram os tempos por página. A comparação obrigatória usa quatro pares
-A/B entre a revisão anterior e a nova. O diagnóstico intercala mais quatro
-pares A/A da revisão anterior para estimar a variação com código idêntico.
+A/B entre a revisão anterior e a nova. O diagnóstico define de antemão
+duas séries de oito pares. Cada série intercala quatro pares A/B e quatro
+pares A/A da revisão anterior para medir a variação com código idêntico.
+A segunda percorre os pares em ordem inversa e troca o lado que começa.
+As duas séries são obrigatórias e formam uma só rodada de diagnóstico.
 
 1. Cada par usa processos independentes e dois clones novos do banco modelo.
    Em Linux, `taskset` fixa os dois processos na mesma CPU lógica permitida.
    O executor confere a afinidade efetiva e a [ordem](../../tests/performance/dataset_bench_schedule.ts)
-   dos blocos de 16 extrações. Os lados alternam a prioridade a cada bloco.
+   dos blocos. São 16 extrações por bloco na comparação obrigatória e quatro
+   no diagnóstico paralelo. Os lados alternam a prioridade a cada bloco.
    A espera pela vez fica fora da medição. Cada perfil ocupa cada posição uma
-   vez nos quatro pares e usa 64 aquecimentos e 288 extrações medidas por lado
-   em cada par. Não descarte os picos.
+   vez por grupo de quatro pares e usa 64 aquecimentos e 288 extrações medidas
+   por lado em cada par. Não descarte os picos.
+   No diagnóstico do GitHub, o PostgreSQL descartável usa outra CPU lógica,
+   de preferência em outro núcleo. O workflow confere a afinidade do banco
+   antes e depois. Após carregar cada perfil, os dois ensaios pareados executam
+   `ANALYZE` nas nove tabelas de autorização e verificam as estimativas antes
+   de aquecer. Isso reduz o risco de o PostgreSQL atualizar as estatísticas
+   de apenas um clone durante o ensaio. As consultas de autorização continuam
+   dentro do tempo medido.
 2. Compare a página inicial e a continuação. `initial`, `before` e `after` medem
    as consultas de permissão no ingresso, antes do despacho e após a resposta.
    `postgres` mede o tempo com conexão alocada **dentro** dessas consultas.
@@ -318,20 +329,24 @@ pares A/A da revisão anterior para estimar a variação com código idêntico.
    resposta. Essas janelas incluem trabalho local. Evite somar os percentis ou
    interpretar sobreposição com GC como prova de causa.
 3. O [comparador](../../tests/performance/dataset_bench_decision.ts) calcula
-   por perfil o p95 e a vazão das 1.152 extrações de cada revisão, além da
-   mediana das quatro razões candidata/base por par. Para aprovar, os dois
+   por perfil o p95 e a vazão das 1.152 extrações de cada revisão por série,
+   além da mediana das quatro razões candidata/base por par. Para aprovar, os dois
    sinais devem respeitar **p95 ≤ 105% da base e vazão ≥ 85%**. Cada par
    também deve manter o piso de vazão. Uma violação isolada do p95 de um
    processo fica registrada e suas amostras continuam no cálculo conjunto.
    Se os dois sinais ultrapassarem o limite de p95, ou a vazão conjunta
    ficar abaixo do piso, a comparação obrigatória reprova. Divergência de
    p95 ou queda de vazão isolada gera `inconclusive`.
-   No diagnóstico, o maior desvio A/A entre os dois sinais, em qualquer
+   No diagnóstico, as duas séries A/B precisam passar individualmente por
+   esse critério. Consulte `profiles[].panels` em `round-*.json`. O diagnóstico
+   também calcula os dois sinais com 2.304 extrações por lado e a mediana
+   dos oito pares de cada grupo. O maior desvio A/A entre os dois sinais, em qualquer
    direção, amplia a faixa A/B de cada métrica. Divide-se o menor sinal por
    esse fator e multiplica-se o maior por ele. É uma faixa empírica, sem
    nível de confiança estatística atribuído. Um controle instável impede
    aprovação. Não há compensação entre perfis.
-4. Só uma decisão inconclusiva permite uma confirmação completa. Ela pode
+4. Só uma decisão inconclusiva permite uma confirmação completa, também com
+   duas séries no diagnóstico. Ela pode
    confirmar falha ou manter o bloqueio. Uma segunda rodada favorável isolada
    não aprova. Falha de integridade, interrupção ou amostras faltantes deixam
    `incomplete`. O processo retorna 0 para aprovação, 2 para reprovação ou
@@ -361,7 +376,60 @@ individuais. Cada tentativa tem IDs próprios. O artefato inclui apenas JSON.
 Compare fases e dispersão dentro da mesma máquina. Uma confirmação favorável
 não substitui o resultado final de `decision.json`.
 
-##### Controle em Linux de 29/12/2026
+Para reproduzir o isolamento do diagnóstico em Linux, siga a etapa de medição
+do workflow apenas com o contêiner PostgreSQL criado para o ensaio. O
+[seletor de CPU](../../tests/performance/dataset_bench_cpu.ts) exige ao menos
+duas CPUs lógicas permitidas. Confira a CPU do serviço em `/proc/1/status`
+dentro do contêiner e informe o número em `DATASET_POSTGRES_CPU`. A variável
+sozinha não fixa a CPU. No plano, `affinity` representa os processos Node,
+`blockSize` indica o tamanho do bloco e `postgresCpu` fica como `unverified`
+quando a CPU do banco não foi informada.
+
+##### Diagnóstico paralelo de 30/12/2026
+
+O [diagnóstico de `c920696`](https://github.com/cesar-carlos/plug_server/actions/runs/52626404633)
+terminou inconclusivo. Na confirmação, os controles A/A de Estoque/1.000
+apresentaram fator de ruído de 1,0964. Na reprodução local, com 401 concessões
+em cada clone, apenas um já tinha recebido estatísticas automáticas durante
+a medição. A verificação anterior ao aquecimento também detectou estimativas
+ausentes em ambos os clones com 400 concessões.
+
+Ensaios locais com a mesma aplicação de `c920696` nos dois lados, Linux x64
+em Docker sobre WSL2, Node 26.15.1, PostgreSQL 16.13 e dados sintéticos.
+Com blocos de quatro e PostgreSQL na CPU 2, separado dos processos Node na
+CPU 0, a mediana do desvio absoluto do p95 dos pares A/A foi 6,64% e 3,72%
+nas duas rodadas. Com estatísticas preparadas, foi 2,53% e 3,46%. Ambos os
+ensaios ficaram inconclusivos. A coleta final com duas séries espelhadas
+obteve 2,29% nas 32 comparações A/A (oito pares × quatro perfis),
+com máximo de 8,46%.
+
+| Perfil | p95 da primeira série | p95 da segunda série | p95 conjunto | Vazão conjunta |
+| --- | ---: | ---: | ---: | ---: |
+| Vendas/250 | −1,30% | −0,31% | −3,19% | +2,00% |
+| Estoque/250 | −2,64% | −1,22% | −1,87% | +1,02% |
+| Vendas/1.000 | +1,24% | +0,89% | +2,11% | −0,96% |
+| Estoque/1.000 | +0,95% | +4,95% | +1,69% | −1,14% |
+
+As variações são relativas à base. O p95 conjunto é recalculado sobre
+as amostras das duas séries. A rodada final passou sem confirmação em cerca
+de dez minutos, com 36.864 extrações medidas e 24 controles automáticos.
+Em 192 verificações adicionais com cópias dos tempos, os 96 casos até 5%
+passaram. Acima de 5%, 48 atrasos uniformes reprovaram e 48 concentrados
+a partir do p95 bloquearam a aprovação por incerteza. A coleta maior custa
+mais tempo de CI. Os resultados locais medem estabilidade e sensibilidade
+do diagnóstico. A execução no GitHub continua necessária para avaliar
+a variação no ambiente hospedado.
+
+No caminho obrigatório, sem a preparação de estatísticas, Vendas/1.000
+reprovou (+7,48%) e Estoque/1.000 ficou inconclusivo (+15,16%).
+Após aplicar a mesma preparação aos dois clones desse ensaio, os quatro
+perfis passaram na primeira rodada. As variações foram −6,01% e +0,04%
+em Vendas e Estoque de 250 linhas, e −0,28% e −1,23% nos mesmos modelos
+de 1.000 linhas. O ensaio manteve quatro pares, blocos de 16 e os limites
+originais. As medições ocorreram em momentos diferentes e não isolam
+o efeito de cada mudança.
+
+##### Controle em Linux de 29/12/2026 com o protocolo anterior
 
 Na [CI de `390e833`](https://github.com/cesar-carlos/plug_server/actions/runs/52619396350/job/162829734929),
 Estoque/250 variou de 11,816 para 13,264 ms (+12,25%) sem mudança no código
