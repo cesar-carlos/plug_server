@@ -96,13 +96,10 @@
       "effect": "3.22.5"
     },
     "deepmerge-ts": "8.0.2",
-    "engine.io-client": {
-      "ws": "8.23.1"
-    },
     "mysql2": "3.25.0",
-    "minimatch": "11.0.12",
+    "minimatch": "11.0.33",
     "swagger-jsdoc": {
-      "glob": "14.0.9"
+      "glob": "15.0.21"
     },
     "gcp-metadata": {
       "gaxios": "7.3.1"
