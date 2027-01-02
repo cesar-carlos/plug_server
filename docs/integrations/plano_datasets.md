@@ -1,33 +1,42 @@
 # Plano de Datasets — revisão 6
 
-**Posição em 29/12/2026.** A primeira entrega do backend de leitura está na
-`main` do `plug_server`. A homologação completa permanece aberta. Não houve
-ativação em produção. Para configurar ou consumir a API, use o
-[guia de arquitetura, permissões e rotas](datasets.md).
+**Situação em 02/01/2027.** O backend de leitura está na `main`. Vendas
+passou pelo caminho HTTP → hub → agente → SQL Anywhere 16 com dados
+sintéticos. Faltam a conciliação do ERP, a validação de Estoque no driver
+e a importação pelo Power BI Desktop e pelo gateway. A existência das
+rotas e da migração não comprova ativação para um cliente. O módulo exige
+[configuração e autorização explícitas](datasets.md#segurança-e-fontes).
+
+| Fase da revisão 6 | Estado e evidência |
+| --- | --- |
+| 0 e 1 · Diagnóstico e prova de conceito | Leitura validada pela API. O catálogo é paginado. A lista de agentes ainda não tem paginação. A prova no Desktop depende do conector. |
+| 2 · Backend | Vendas e Estoque, concessões por integração, migração, limites por página e [controle de vazão](datasets.md#controle-de-vazão-por-agente) implementados. Novas projeções exigem modelos aprovados no servidor. |
+| 3 · Conector | Pendente. A entrega autorizada abrange backend, testes e documentação. Faltam código M, pacote `.mez`, navegação, conversão de tipos e `TestConnection`. |
+| 4 · Homologação | [Vendas sintéticas](#vendas-no-sql-anywhere-16) conciliadas. Os testes dos canais via HTTP não certificam os aplicativos consumidores. Consulte o [roteiro restante](#o-que-falta-para-homologar). |
+| 5 e 6 · Escrita e sessões | Entregas futuras da API externa e MCP. O transporte de `sql.operation.*` e as transações locais do driver não fornecem o catálogo de mutações nem sessões interativas. Power BI permanece somente leitura. |
+
+A autorização de produção de [persona-v2](../../contracts/persona-v2-release.json)
+permanece independente.
 
 ## O que foi entregue
 
-O planejamento conjunto tem três fases. A coluna da revisão 6 aponta para
-a numeração mais detalhada do plano de integração Power BI.
+O hub reutiliza a autenticação, o vínculo Client × agente e o transporte
+RPC. O histórico do módulo distingue quatro mudanças.
 
-| Fase conjunta | Revisão 6, seção 9 | Situação no servidor |
-| --- | --- | --- |
-| 1. Diagnóstico em paralelo | 0 e parte da 1 | Concluído para o hub. Em `24e7251` já existiam autenticação, vínculo Client × agente e despacho de RPC. Faltavam catálogo e publicação por integração. |
-| 2. Implementação após o driver e o agente | Parte da 1 e fase 2 | Backend concluído. [`59fb51c`](https://github.com/cesar-carlos/plug_server/commit/59fb51cc5ac99b37d82e99765fc6d69c8e480467) adicionou Datasets e REST 2.6.0. [`15e8d24`](https://github.com/cesar-carlos/plug_server/commit/15e8d2450cb2625cbbd8d464c8bfce03cf2b1f37) corrigiu a transição de banco. |
-| 3. Homologação ponta a ponta | 3 e 4 | Vendas passou pela [API até o SQL Anywhere 16](#vendas-no-sql-anywhere-16) com dados sintéticos, incluindo a [comparação com o agente em Release](#desempenho-com-o-agente-em-release). Faltam a validação de negócio do ERP e a importação pelos consumidores. |
-
-O escopo aprovado cobre o servidor, testes e documentação. O conector Power
-Query, o pacote `.mez` e o gateway pertencem à integração externa. Mutações,
-planos de escrita e sessões transacionais das fases 5 e 6 não fazem parte de
-Datasets. A autorização de produção de [persona-v2](../../contracts/persona-v2-release.json)
-permanece independente.
+| Revisão do hub | Entrega |
+| --- | --- |
+| `59fb51c` e `15e8d24` | REST 2.6.0, catálogo e publicação por canal, migração e correção da transição H01/H02. |
+| `e74cec0` | [Orçamento por página](datasets.md#limite-de-linhas-por-página) na primeira leitura e nas continuações. |
+| `971a794` | Otimizações de leitura e [benchmark de Vendas e Estoque](datasets.md#benchmark-de-datasets). |
+| `fbde3f4` | HTTP 429 com `Retry-After`, limite compartilhado na réplica e tratamento de `-32013`. |
 
 ## Contratos entre os projetos
 
-O agente [`58dffeb1`](https://github.com/cesar-carlos/plug_agente/commit/58dffeb19d1d0ea81233b9d2d8d6f8dc9ce787a8)
-usa [`odbc_fast` 5.3.1](https://github.com/cesar-carlos/plug_agente/blob/58dffeb19d1d0ea81233b9d2d8d6f8dc9ce787a8/pubspec.lock).
-O hub negocia capacidades com a sessão ativa. A versão instalada por si só
-não autoriza a leitura.
+A implementação inicial do agente `58dffeb1` usou `odbc_fast` 5.3.1.
+O agente [adotou 5.3.3 em `e0368bf3`](https://github.com/cesar-carlos/plug_agente/blob/e0368bf38b909f7a689ca85cbcd31f37c94896cc/pubspec.yaml).
+O hub exige `sqlReadOnly`, `sourceIdentity` e `sqlGuardedPagination` v1
+na sessão ativa, além da autorização da fonte. A versão instalada por si
+só não autoriza a leitura.
 
 | Etapa técnica | Resultado verificado no hub |
 | --- | --- |
@@ -175,6 +184,61 @@ não concedeu acesso a `agent.getHealth`.
    proteção do agente. As outras 986 leram 241.096 linhas, com 986 rollbacks
    e conexões fechadas. O hub terminou sem duplicações nem fila pendente.
 
+### Validação por versão do driver
+
+- **5.3.1** — Os ensaios de Vendas e HTTP 429 acima cobrem o caminho
+  completo pela API. A comparação em Release avaliou uma otimização
+  anterior à mudança das consultas de permissões.
+- **5.3.2** — Em 30/12, o mesmo agente Release alternou a verificação
+  padrão de papéis e permissões (A) e uma consulta combinada experimental
+  (B). As duas variantes verificaram identidade e permissões antes e
+  depois de cada página. Em oito rodadas, os 3.472 IDs foram únicos,
+  com 3.472 rollbacks e 1.400.560 linhas conferidas, incluindo aquecimento.
+- **5.3.3** — Os [controles do agente](https://github.com/cesar-carlos/plug_agente/blob/main/docs/testing/e2e_odbc.md#datasets-and-sql-anywhere)
+  verificaram paginação nativa e streaming separadamente. Falta repetir
+  a comparação HTTP de Datasets com essa versão e a DLL correspondente.
+
+#### Estabilidade da consulta combinada
+
+A primeira comparação de 5.3.2 avaliou várias alterações do agente juntas.
+O p95 excedeu a margem em três perfis. A tabela mostra a contraprova
+desses perfis com os mesmos dois binários e, em seguida, a repetição com
+um único binário e apenas a opção de consulta alterada. C1 significa uma extração por vez e C2, duas simultâneas.
+A afinidade restringiu os núcleos usados pelo ensaio, mas a máquina continuou
+compartilhada. As duas séries incluem todas as medições após aquecimento.
+
+| Linhas por página e concorrência | Contraprova anterior | Repetição com afinidade | Extrações por variante na repetição |
+| --- | ---: | ---: | ---: |
+| 1.000 C1 | +37,15% | −61,27% | 48 |
+| 1.000 C2 | +30,07% | −24,13% | 96 |
+| 250 C2 | +38,77% | −16,59% | 96 |
+
+**Decisão em aberto.** A carga externa elevou a referência em 1.000 C1.
+No último par de 1.000 C2 o p95 subiu 9,36%. O resultado agregado
+favorável não comprova estabilidade. Manter as consultas separadas por
+padrão. O [diagnóstico Linux](datasets.md#diagnóstico-pareado-de-datasets)
+mede o hub com outra carga e não substitui este ensaio.
+
+Para confirmar em máquina exclusiva, fixar hub, fonte, limites, DLL e
+um único executável Release para A e B. Executar A1, B1, B2, A2, B3, A3,
+A4 e B4. Inverter a ordem dos perfis a cada par, aguardar 62 s entre pares
+e usar duas ondas de aquecimento e 12 medidas por perfil e rodada.
+Conferir 434 leituras por rodada, chaves, totais, autorização e rollbacks.
+Calcular o p95 pelo posto mais próximo sem arredondamento e exigir
+`p95(B) ≤ 1,05 × p95(A)` em cada perfil. Registrar interferências e manter
+a decisão pendente se o ambiente comprometer a comparação.
+
+### Controle separado de streaming
+
+Na [bridge REST](../api/api_rest_bridge.md#fluxo-resumido), a correção
+local aceita blocos antecipados e preserva a recusa do agente quando há
+outro stream ativo. Em 30/12, com SQL Anywhere 16 e 5.3.2, houve 320
+chamadas, 162 streams entregues, 80 respostas materializadas e 78 recusas
+sem HTTP 503 ou entrega parcial. A reserva antecipada no agente evitou
+ler linhas nas 39 recusas da variante nova. Esse controle usou SQL comum
+e credencial própria. Datasets continua a usar páginas protegidas.
+A recusa de capacidade de streaming não é o HTTP 429 de Datasets.
+
 ## Evidências da revisão
 
 - A [primeira CI](https://github.com/cesar-carlos/plug_server/actions/runs/52391146913)
@@ -208,7 +272,9 @@ não concedeu acesso a `agent.getHealth`.
    O cursor não congela os dados. Validar uma fonte estável antes de conciliar
    valores financeiros. Repetir as medições com volume, rede e concorrência
    representativos do piloto.
-4. **Consumidores e operação.** Quando o conector estiver disponível, conferir
+4. **Desempenho.** Repetir a [comparação exclusiva](#estabilidade-da-consulta-combinada)
+   antes de decidir sobre a consulta experimental.
+5. **Consumidores e operação.** Quando o conector estiver disponível, conferir
    a mesma referência no Desktop e no gateway, inclusive após reinício e falha
    no meio da carga. Preservar a última importação válida. Ensaiar
    [suspensão e reversão](datasets.md#suspensão-e-reversão) antes do piloto.
