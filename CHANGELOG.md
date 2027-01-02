@@ -6,6 +6,9 @@ O formato segue orientacoes de [Keep a Changelog](https://keepachangelog.com/pt-
 
 ## [Unreleased]
 
+- O [bridge REST](docs/api/api_rest_bridge.md) passa a reunir blocos de `sql.execute` que chegam antes de `rpc:response`. Isso evita o 503 por perda de blocos no streaming nativo e preserva a confirmação do pedido, os limites de materialização e o prazo original.
+- Uma conclusão com falha antes do primeiro bloco preserva o erro JSON-RPC do agente sem disputar a vaga de outra consulta simultânea.
+
 - A [comparação obrigatória de Datasets](docs/integrations/datasets.md#diagnóstico-pareado-de-datasets) e o diagnóstico preparam os quatro perfis em ordem fixa antes da medição. Assim, Estoque/250 encontra as mesmas 402 concessões em qualquer posição. Em Estoque/1.000, apenas o diagnóstico varia o tamanho dos blocos para evitar que a retomada de um processo coincida sempre com a mesma fase da coleta de memória. Os dois ensaios isolam o tempo de conexão de cada verificação de permissão. Os critérios de aprovação e os limites de p95 e vazão permanecem iguais.
 
 - A CI amplia de 128 para 512 os fluxos medidos por repetição no [benchmark Socket](docs/performance/performance_hub_agent.md) de loopback sem atraso. A comparação mantém os mesmos limites nas duas revisões.

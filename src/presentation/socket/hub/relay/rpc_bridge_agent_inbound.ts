@@ -32,6 +32,7 @@ import type { ActiveStreamRoute } from "../registries/active_stream_registry";
 import {
   countOpenStreamRoutesForAgent,
   getActiveStreamRouteByRequestId,
+  getActiveStreamRouteByStreamId,
   removeActiveStreamRoute,
   resolveActiveStreamRoute,
   upsertActiveStreamRoute,
@@ -71,7 +72,9 @@ import {
   type AgentInboundGuardEvent,
 } from "./agent_inbound_ingress_guard";
 import type { RelayChunkRawForward } from "./relay_stream_flow_state";
+import { admitRelaySqlFrame, matchesEarlyRelayResponse } from "./relay_early_stream";
 import { forwardRelayRouteResponse } from "./relay_route_response_forwarder";
+import { admitEarlyRestFrame, handleEarlyRestResponse } from "./rest_early_stream";
 import { startRestStreamMaterialization } from "./rest_stream_materialize_handler";
 import { createRelayFailFastEmitters } from "./rpc_bridge_relay_fail_fast";
 
@@ -128,6 +131,7 @@ export const createRpcBridgeAgentInboundHandlers = (
   const {
     failFastUnexpectedAgentResponseError,
     failFastInvalidAgentResponseFrame,
+    rejectInvalidRelayResponse,
     failFastInvalidAgentStreamFrame,
     rejectRelayBatchResponse,
   } = createRelayFailFastEmitters({ emitToConsumer });
@@ -272,9 +276,13 @@ export const createRpcBridgeAgentInboundHandlers = (
             } else if (responseIds.length === 1 && responseIds[0] === frameRequestId) {
               candidateIds = responseIds;
             } else {
-              const idSet = new Set(responseIds);
-              idSet.add(frameRequestId);
-              candidateIds = Array.from(idSet);
+              // An echoed client ID is not a hub route. It can coincide with
+              // an unrelated pending REST command on the very same agent.
+              const wireRoute = getRelayRequestRoute(frameRequestId);
+              candidateIds =
+                wireRoute?.agentSocketId === socketId && !Array.isArray(decoded.data)
+                  ? [frameRequestId]
+                  : Array.from(new Set([...responseIds, frameRequestId]));
             }
 
             if (candidateIds.length === 0) {
@@ -286,6 +294,20 @@ export const createRpcBridgeAgentInboundHandlers = (
             const ioRelayRoute = candidateIds
               .map((id) => getRelayRequestRoute(id))
               .find((route) => route?.agentSocketId === socketId);
+            const existingStream = streamId ? getActiveStreamRouteByStreamId(streamId) : undefined;
+            if (
+              ioRelayRoute &&
+              ((existingStream && existingStream.requestId !== ioRelayRoute.requestId) ||
+                (ioRelayRoute.confirmStream &&
+                  !matchesEarlyRelayResponse(ioRelayRoute, decoded.data, frameRequestId, streamId)))
+            ) {
+              rejectInvalidRelayResponse(
+                socketId,
+                ioRelayRoute.requestId,
+                "Inconsistent SQL stream response",
+              );
+              return;
+            }
             const responseMethod = pendingRequest?.jsonRpcMethod ?? ioRelayRoute?.jsonRpcMethod;
             if (
               (pendingRequest?.guardedQuery ?? ioRelayRoute?.guardedQuery) &&
@@ -324,6 +346,8 @@ export const createRpcBridgeAgentInboundHandlers = (
               pendingRequest.latencyTrace?.markInboundArrival(inboundSyncStart);
               pendingRequest.latencyTrace?.recordInboundDecodeMs(decodeMs);
               const pendingRequestId = pendingRequest.primaryRequestId;
+              if (handleEarlyRestResponse(pendingRequest, decoded, frameRequestId, streamId))
+                return;
               const deferredRestStream =
                 Boolean(streamId) && pendingRequest.restStreamAggregate === true;
 
@@ -484,11 +508,18 @@ export const createRpcBridgeAgentInboundHandlers = (
   const resolveLiveStreamRoute = (
     socketId: string,
     data: Record<string, unknown>,
-    options?: { readonly noteMissingRoute?: boolean },
+    frameRequestId: string | null | undefined,
+    event: typeof socketEvents.rpcChunk | typeof socketEvents.rpcComplete,
   ): ActiveStreamRoute | null => {
+    const frame = { socketId, data, frameRequestId, event };
+    if (
+      !admitEarlyRestFrame({ ...frame, pull: emitRpcStreamPullForRoute }) ||
+      !admitRelaySqlFrame({ ...frame, emitToConsumer, reject: rejectInvalidRelayResponse })
+    )
+      return null;
     const route = resolveActiveStreamRoute(socketId, data);
     if (!route) {
-      if (options?.noteMissingRoute === true) {
+      if (event === socketEvents.rpcChunk) {
         noteAgentInboundChunkWithoutRoute();
       }
       return null;
@@ -520,7 +551,12 @@ export const createRpcBridgeAgentInboundHandlers = (
         };
       }
       return () => {
-        const route = resolveLiveStreamRoute(socketId, decoded.data, { noteMissingRoute: true });
+        const route = resolveLiveStreamRoute(
+          socketId,
+          decoded.data,
+          decoded.frame.requestId,
+          socketEvents.rpcChunk,
+        );
         if (!route) {
           return;
         }
@@ -605,7 +641,12 @@ export const createRpcBridgeAgentInboundHandlers = (
         };
       }
       return () => {
-        const route = resolveLiveStreamRoute(socketId, decoded.data);
+        const route = resolveLiveStreamRoute(
+          socketId,
+          decoded.data,
+          decoded.frame.requestId,
+          socketEvents.rpcComplete,
+        );
         if (!route) {
           return;
         }
@@ -629,7 +670,11 @@ export const createRpcBridgeAgentInboundHandlers = (
         try {
           route.onComplete(decoded.data);
         } finally {
-          removeActiveStreamRoute(route);
+          if (
+            !route.restMaterializeState?.confirmResponse &&
+            getActiveStreamRouteByRequestId(route.requestId) === route
+          )
+            removeActiveStreamRoute(route);
         }
       };
     });

@@ -54,6 +54,8 @@ export interface PendingRequest {
   readonly latencyTrace?: BridgeLatencyTraceSession;
   /** A pending entry can exist while waiting for dispatch capacity. */
   dispatched?: boolean;
+  /** Failed completion before any rows. Only a correlated RPC error may follow. */
+  earlyStreamFailed?: boolean;
   acked: boolean;
   ackRetryTimer?: NodeJS.Timeout | undefined;
   ackRetriesAttempted?: number | undefined;
@@ -85,12 +87,15 @@ export const registerRestPendingRequest = (pending: PendingRequest): void => {
   }
 };
 
-export const clearRestPendingRequest = (pending: PendingRequest): void => {
+export const cancelRestAckRetry = (pending: PendingRequest): void => {
   if (pending.ackRetryTimer !== undefined) {
     clearTimeout(pending.ackRetryTimer);
     delete pending.ackRetryTimer;
   }
+};
 
+export const clearRestPendingRequest = (pending: PendingRequest): void => {
+  cancelRestAckRetry(pending);
   let removed = false;
   for (const requestId of pending.correlationIds) {
     const existing = pendingByCorrelationId.get(requestId);

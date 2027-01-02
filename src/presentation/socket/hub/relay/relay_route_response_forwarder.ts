@@ -131,7 +131,7 @@ export const forwardRelayRouteResponse = (params: ForwardRelayRouteResponseParam
     }
   }
 
-  if (streamId) {
+  if (streamId && !relayRoute.confirmStream) {
     const effectivePolicy = agentRegistry.resolveEffectiveDispatchPolicy(relayRoute.agentId);
     const exceededAgentStreamLimit =
       countOpenStreamRoutesForAgent(socketId) >= effectivePolicy.maxConcurrentStreams;
@@ -190,7 +190,6 @@ export const forwardRelayRouteResponse = (params: ForwardRelayRouteResponseParam
       );
       return;
     }
-    relayRoute.latencyTrace?.markRelayStreamOpenWall();
     upsertActiveStreamRoute({
       requestId: responseId,
       agentSocketId: socketId,
@@ -198,6 +197,9 @@ export const forwardRelayRouteResponse = (params: ForwardRelayRouteResponseParam
       streamHandlers: createRelayStreamHandlers(relayRoute, emitToConsumer),
       streamId,
     });
+  }
+  if (streamId) {
+    relayRoute.latencyTrace?.markRelayStreamOpenWall();
     relayRoute.releaseAgentDispatchSlot?.();
     relayMetrics.streamDispatchSlotsReleasedOnOpen += 1;
     setRelayStreamFlowCredits(responseId, 0);
@@ -415,6 +417,7 @@ export const forwardRelayRouteResponse = (params: ForwardRelayRouteResponseParam
     },
   );
   if (queued.ok) {
+    if (streamId) relayRoute.confirmStream?.();
     return;
   }
   const existingStream = getActiveStreamRouteByRequestId(responseId);

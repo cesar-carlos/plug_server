@@ -380,7 +380,7 @@ const validateRpcBatchAck = (payload: unknown): ContractValidationFailure | null
   return null;
 };
 
-const validatePayloadForEvent = (
+export const validatePayloadForEvent = (
   eventName: AgentInboundContractEvent,
   payload: unknown,
   onSqlChunkInspected?: (inspection: ValidSqlChunkInspection) => void,

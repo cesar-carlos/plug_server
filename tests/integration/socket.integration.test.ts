@@ -2503,6 +2503,86 @@ describe("Socket namespaces", () => {
       }
     });
 
+    it("delivers automatic SQL frames sent before the response with client ID echo", async () => {
+      const client = await createClientAccessToken(baseUrl, ownerEmail);
+      await repositories.clientAgentAccess.addAccess(client.clientId, testAgentId, new Date());
+      const consumer = await connectConsumer(baseUrl, client.accessToken);
+      const agent = await connectAgent(baseUrl, agentAccessToken);
+      try {
+        await registerAgentAndWaitReady(agent, {
+          protocols: ["jsonrpc-v2"],
+          encodings: ["json"],
+          compressions: ["gzip", "none"],
+          extensions: { streamingResults: true, clientRequestIdEcho: "v1" },
+        });
+        const started = waitForEvent<{ conversationId: string }>(
+          consumer,
+          "relay:conversation.started",
+        );
+        consumer.emit("relay:conversation.start", { agentId: testAgentId });
+        const { conversationId } = await started;
+        const pending = waitForEvent<unknown>(agent, "rpc:request");
+        const id = "automatic-sql-500";
+        consumer.emit("relay:rpc.request", {
+          conversationId,
+          frame: encodePayloadFrame({
+            jsonrpc: "2.0",
+            id,
+            method: "sql.execute",
+            params: { sql: "SELECT 1", client_token: "fixture", options: { max_rows: 500 } },
+          }),
+        });
+        const command = decodeAgentsCommandWirePayload<{
+          id: string;
+          meta: { request_id: string };
+        }>(await pending);
+        expect(command.id).toBe(id);
+        const requestId = command.meta.request_id;
+        expect(requestId).not.toBe(id);
+        const stream_id = `stream-${requestId}`;
+        const ids = { stream_id, request_id: requestId };
+        const rows = [{ n: 1 }, { n: 2 }];
+        const response = waitForEvent<unknown>(consumer, "relay:rpc.response");
+        agent.emit(
+          "rpc:chunk",
+          encodePayloadFrame({ ...ids, chunk_index: 0, rows }, { requestId }),
+        );
+        agent.emit(
+          "rpc:complete",
+          encodePayloadFrame({ ...ids, total_rows: rows.length }, { requestId }),
+        );
+        agent.emit(
+          "rpc:response",
+          encodePayloadFrame(
+            { jsonrpc: "2.0", id, result: { rows: [], stream_id, row_count: 0 } },
+            { requestId },
+          ),
+        );
+        expect(decodeAgentsCommandWirePayload(await response)).toMatchObject({
+          id,
+          result: { stream_id },
+        });
+        const chunk = waitForEvent<unknown>(consumer, "relay:rpc.chunk");
+        const complete = waitForEvent<unknown>(consumer, "relay:rpc.complete");
+        consumer.emit("relay:rpc.stream.pull", {
+          conversationId,
+          frame: encodePayloadFrame({ ...ids, window_size: 1 }),
+        });
+        const [first, last] = await Promise.all([chunk, complete]);
+        expect(decodeAgentsCommandWirePayload(first)).toMatchObject({
+          ...ids,
+          chunk_index: 0,
+          rows,
+        });
+        expect(decodeAgentsCommandWirePayload(last)).toMatchObject({ ...ids, total_rows: 2 });
+      } finally {
+        agent.disconnect();
+        consumer.disconnect();
+        await repositories.clientAgentAccess.removeAccess(client.clientId, testAgentId);
+        container.agentAccessService.invalidateAccessCache("client", client.clientId, testAgentId);
+      }
+    });
+
     it("should support relay contract with gzip frames, ack and stream pull", async () => {
       const consumerSocket = await connectConsumer(baseUrl, accessToken);
       const agentSocket = await connectAgent(baseUrl, agentAccessToken);

@@ -615,6 +615,7 @@ export const createRpcBridgeRelayDispatch = (
           }
           assertActionIoDeadline(command, effectiveTimeoutMs, relayWallStart);
           readCancellation.markDispatched();
+          relayRoute.dispatched = true;
           agentSocket.emit(socketEvents.rpcRequest, wireFrame);
           const emitEnd = performance.now();
           trace?.markEmitComplete(emitEnd - tEmit, emitEnd);

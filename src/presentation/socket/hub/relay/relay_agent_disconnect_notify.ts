@@ -231,6 +231,14 @@ export const notifyConsumersForAgentRelayDisconnect = (
     if (!relayRoute || relayRoute.agentSocketId !== agentSocketId) {
       continue;
     }
+    if (relayRoute.confirmStream) {
+      removeActiveStreamRoute(activeStream);
+      // Until the opening response the consumer can only correlate a unary error.
+      if (emitRelayAgentDisconnectedUnary(relayRoute, emitToConsumer)) {
+        notifiedRequestIds.add(requestId);
+      }
+      continue;
+    }
     if (emitRelayAgentDisconnectedStream(relayRoute, activeStream, emitToConsumer)) {
       notifiedRequestIds.add(requestId);
     }

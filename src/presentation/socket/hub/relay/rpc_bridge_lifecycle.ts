@@ -114,7 +114,7 @@ export const cleanupPendingRequestsForAgentSocket = (agentSocketId: string): num
     clearRestPendingRequest(pending);
     const existingStream = getActiveStreamRouteByRequestId(pending.primaryRequestId);
     if (existingStream && existingStream.agentSocketId === agentSocketId) {
-      removeActiveStreamRoute(existingStream);
+      removeActiveStreamRoute(existingStream, { restMaterialize: "detach" });
     }
     registerAgentFailure(pending.agentId, "rest");
     pending.reject(

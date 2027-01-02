@@ -129,7 +129,10 @@ export const createPrepareAgentStreamPull = (
 
     const route = routeByStreamId ?? routeByRequestId;
 
-    if (!route) {
+    if (
+      !route ||
+      (route.mode === "relay" && getRelayRequestRoute(route.requestId)?.confirmStream)
+    ) {
       throw notFound("Stream route");
     }
 

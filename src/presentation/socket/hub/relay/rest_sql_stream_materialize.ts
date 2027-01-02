@@ -39,10 +39,11 @@ export const restSqlStreamMaterializeConsumeChunk = (
     creditsByRequestId.get(requestId),
     windowSize,
   );
+  // A failed pull can synchronously tear down the route and clear its credits.
+  creditsByRequestId.set(requestId, nextStoredCredits);
   if (shouldEmitPull) {
     emitPull();
   }
-  creditsByRequestId.set(requestId, nextStoredCredits);
 };
 
 export const restSqlStreamMaterializeClearRequest = (requestId: string): void => {

@@ -1912,6 +1912,187 @@ describe("Agents HTTP bridge", () => {
   });
 
   it.each([
+    { count: 2501, options: { prefer_db_streaming: true, max_rows: 3000 } },
+    { count: 2, options: { max_rows: 500 } },
+  ])(
+    "materializes native SQL chunks and complete sent before rpc:response for $count rows",
+    async ({ count, options }) => {
+      const socket = agentSocket;
+      if (!socket) throw new Error("Agent socket not initialized");
+      const id = randomUUID();
+      const stream_id = randomUUID();
+      const rows = Array.from({ length: count }, (_, i) => ({ id: i + 1 }));
+      const handled = waitForRpcRequestId(socket, id, {
+        label: "native stream before response",
+        onMatch: () => {
+          for (let i = 0; i * 500 < rows.length; i++)
+            socket.emit(
+              "rpc:chunk",
+              encodePayloadFrame(
+                {
+                  stream_id,
+                  request_id: id,
+                  chunk_index: i,
+                  rows: rows.slice(i * 500, (i + 1) * 500),
+                },
+                { requestId: id, compressionThreshold: 1 },
+              ),
+            );
+          socket.emit(
+            "rpc:complete",
+            encodePayloadFrame(
+              { stream_id, request_id: id, total_rows: rows.length },
+              { requestId: id },
+            ),
+          );
+          socket.emit(
+            "rpc:response",
+            encodePayloadFrame(
+              { jsonrpc: "2.0", id, result: { stream_id, rows: [], row_count: 0 } },
+              { requestId: id },
+            ),
+          );
+        },
+      });
+      const [response] = await Promise.all([
+        request(baseUrl)
+          .post("/api/v1/agents/commands")
+          .set("Authorization", `Bearer ${accessToken}`)
+          .send({
+            agentId: testAgentId,
+            timeoutMs: 3000,
+            command: {
+              jsonrpc: "2.0",
+              id,
+              method: "sql.execute",
+              params: { sql: "SELECT 1", options },
+            },
+          }),
+        handled,
+      ]);
+      expect(response.status).toBe(200);
+      expect(response.body.response.item.result).toEqual({
+        rows,
+        row_count: count,
+        total_rows: count,
+      });
+    },
+  );
+
+  it.each([
+    {
+      label: "legacy aborted terminal",
+      aborted: true,
+      error: { code: -32105, message: "Stream refused" },
+    },
+    {
+      label: "capacity refusal before ODBC",
+      aborted: false,
+      error: {
+        code: -32102,
+        message: "Stream capacity exceeded",
+        data: {
+          reason: "sql_execution_failed",
+          subreason: "stream_capacity_exceeded",
+          category: "sql",
+          retryable: false,
+        },
+      },
+    },
+    {
+      label: "SQL failure unrelated to stream capacity",
+      aborted: false,
+      error: {
+        code: -32102,
+        message: "SQL execution failed",
+        data: { reason: "sql_execution_failed", category: "sql", retryable: false },
+      },
+    },
+    {
+      label: "actual size limit",
+      aborted: false,
+      error: {
+        code: -32105,
+        message: "Result too large",
+        data: { reason: "result_too_large", category: "sql", retryable: false },
+      },
+    },
+  ])(
+    "preserves $label while another REST stream holds the only slot",
+    async ({ aborted, error }) => {
+      const socket = agentSocket;
+      if (!socket) throw new Error("Agent socket not initialized");
+      const owner = randomUUID();
+      const refused = randomUUID();
+      const stream_id = randomUUID();
+      const execute = (id: string): request.Test =>
+        request(baseUrl)
+          .post("/api/v1/agents/commands")
+          .set("Authorization", `Bearer ${accessToken}`)
+          .send({
+            agentId: testAgentId,
+            command: { jsonrpc: "2.0", id, method: "sql.execute", params: { sql: "SELECT 1" } },
+          });
+      const active = waitForEvent(socket, "rpc:stream.pull");
+      const opened = waitForRpcRequestId(socket, owner, {
+        label: "stream owner",
+        onMatch: () => {
+          socket.emit(
+            "rpc:response",
+            encodePayloadFrame({
+              jsonrpc: "2.0",
+              id: owner,
+              result: { stream_id, rows: [{ n: 1 }] },
+            }),
+          );
+        },
+      });
+      const rejected = waitForRpcRequestId(socket, refused, {
+        label: "concurrent refusal",
+        onMatch: () => {
+          if (aborted)
+            socket.emit(
+              "rpc:complete",
+              encodePayloadFrame(
+                {
+                  stream_id: randomUUID(),
+                  request_id: refused,
+                  total_rows: 0,
+                  terminal_status: "aborted",
+                },
+                { requestId: refused },
+              ),
+            );
+          socket.emit(
+            "rpc:response",
+            encodePayloadFrame({ jsonrpc: "2.0", id: refused, error }, { requestId: refused }),
+          );
+        },
+      });
+      const [first, second] = await Promise.all([
+        execute(owner),
+        active.then(async () => {
+          try {
+            return await execute(refused);
+          } finally {
+            socket.emit(
+              "rpc:complete",
+              encodePayloadFrame({ stream_id, request_id: owner, total_rows: 1 }),
+            );
+          }
+        }),
+        opened,
+        rejected,
+      ]);
+      expect(first.status).toBe(200);
+      expect(first.body.response.item.result.rows).toEqual([{ n: 1 }]);
+      expect(second.status).toBe(200);
+      expect(second.headers["retry-after"]).toBeUndefined();
+      expect(second.body.response.item).toEqual({ id: refused, success: false, error });
+    },
+  );
+
+  it.each([
     { label: "wrong total", indexes: [0], total: 3 },
     { label: "duplicate index", indexes: [0, 0], total: 3 },
     { label: "terminal error", indexes: [0], total: 2, terminal_status: "error" },

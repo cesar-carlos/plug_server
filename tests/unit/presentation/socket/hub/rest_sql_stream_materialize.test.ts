@@ -42,6 +42,15 @@ describe("rest_sql_stream_materialize", () => {
   });
 
   describe("mutable store helpers", () => {
+    it("does not resurrect credits if a pull synchronously removes the route", () => {
+      const pull = vi.fn();
+      restSqlStreamMaterializeConsumeChunk("closed", 12, () =>
+        restSqlStreamMaterializeClearRequest("closed"),
+      );
+      restSqlStreamMaterializeConsumeChunk("closed", 12, pull);
+      expect(pull).toHaveBeenCalledOnce();
+    });
+
     it("seeds credits for a request id", () => {
       restSqlStreamMaterializeSeedCredits("req-seed", 12);
       const emitPull = vi.fn();

@@ -42,6 +42,8 @@ export interface RelayRequestRoute {
   readonly clientRequestIdEcho?: boolean;
   readonly agentPhaseTimingsNegotiated?: boolean;
   readonly healthPiggybackNegotiated?: boolean;
+  dispatched?: boolean;
+  confirmStream?: () => void;
   acked?: boolean | undefined;
   ackRetryTimer?: NodeJS.Timeout | undefined;
   ackRetriesAttempted?: number | undefined;

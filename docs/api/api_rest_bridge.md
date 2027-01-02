@@ -693,8 +693,39 @@ Consumer (HTTP) <- plug_server (REST) <- plug_server (Socket bridge) <-
    O envio exige [prontidão na sessão atual](../configuration.md#registro-e-prontidão-do-agente).
    Com `protocolReadyAck`, aguarde `agent:ready`.
 7. Bridge aguarda `rpc:response` (timeout efetivo: veja `timeoutMs` abaixo).
-8. Se for `sql.execute` **unico** pelo REST e a resposta trouxer `stream_id`, o hub concede
-   creditos de entrega como no relay: um `rpc:stream.pull` inicial com
+8. Para `sql.execute` individual pelo REST, o agente pode enviar `rpc:chunk`
+   e até `rpc:complete` antes de `rpc:response`. Para agregar as linhas, o hub
+   reserva uma vaga de stream somente para o pedido já despachado ao mesmo
+   socket. O hub exige `request_id` e `stream_id` correspondentes nos eventos
+   antecipados, inclusive em modo `warn` ou `off`. Só entrega as linhas após
+   confirmar o ID do pedido e o `result.stream_id` na resposta e validar a
+   conclusão. Essa ordem não habilita streaming em consultas protegidas.
+   O prazo original continua valendo. Desconexão, cancelamento, expiração
+   ou erro descartam a agregação sem reenviar SQL.
+
+   Se o primeiro evento for `rpc:complete` com `terminal_status` igual a
+   `aborted` ou `error`, o hub não reserva vaga nem solicita blocos. Aguarda
+   o erro JSON-RPC do mesmo pedido e o preserva no envelope HTTP 200, mesmo
+   quando outra consulta ocupa a única vaga. O cliente deve verificar
+   `response.item.error` antes de ler o resultado. Outra conclusão, blocos
+   posteriores ou uma resposta de sucesso após a falha invalidam o pedido.
+   A ausência da resposta até o prazo mantém a falha de transporte.
+
+   Se o agente reservar a vaga **antes de abrir a consulta ODBC**, uma recusa
+   de capacidade chega diretamente em `rpc:response`, sem blocos ou terminal.
+   O hub mantém HTTP 200 e `response.item.success: false`. Para identificar
+   esse caso, confira **juntos** `error.code: -32102`,
+   `error.data.reason: "sql_execution_failed"` e
+   `error.data.subreason: "stream_capacity_exceeded"` no item. A categoria é
+   `sql` e `retryable` é `false`. O hub não envia `Retry-After` para essa
+   recusa nem reenvia o SQL. Outras falhas SQL também podem usar `-32102`.
+   Agentes antigos podem informar `-32105` após um terminal abortado. Esse
+   código também cobre resultados grandes demais e, sozinho, não identifica
+   falta de vaga. O limite de requisições por tempo continua usando `-32013`.
+
+   A resposta de abertura ou o primeiro bloco antecipado inicia uma única
+   janela de créditos. Uma conclusão antecipada sem blocos dispensa o pull.
+   O hub envia `rpc:stream.pull` com
    `window_size` baseado em `SOCKET_REST_STREAM_PULL_WINDOW_SIZE`, sempre
    limitado por `SOCKET_REST_STREAM_PULL_MAX_WINDOW_SIZE` e tambem **clampado**
    pelo menor teto anunciado pelo agente (`recommendedStreamPullWindowSize` /
@@ -716,6 +747,10 @@ Consumer (HTTP) <- plug_server (REST) <- plug_server (Socket bridge) <-
    Orçamento operacional: `SOCKET_REST_SQL_STREAM_MATERIALIZE_MAX_ROWS` (por defeito
    **1_000_000**; `0` desativa o teto de linhas) e opcionalmente
    `SOCKET_REST_SQL_STREAM_MATERIALIZE_MAX_CHUNKS` (`0` = sem limite de frames `rpc:chunk`).
+   Os streams iniciados antes da resposta usam os mesmos limites de linhas,
+   blocos e bytes expandidos desde o primeiro bloco. Nessa ordem, cada
+   limite configurado como zero usa o valor de proteção correspondente
+   (1.000.000 de linhas, 100.000 blocos ou 256 MiB).
    Se o agregado exceder o limite, o hub responde **`503`** de imediato, incrementa métricas
    `plug_rest_sql_stream_materialize_*_limit_exceeded_total` e recomenda o canal **Socket** para streams grandes.
 9. Serializer normaliza a resposta JSON-RPC para formato HTTP.

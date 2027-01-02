@@ -16,6 +16,9 @@ const toRecord = (value: unknown): Record<string, unknown> | null =>
 
 /** In-flight REST materialized `sql.execute` stream: fail-fast if route is torn down before `rpc:complete`. */
 export type RestMaterializeStreamState = {
+  /** Native streams can finish before the response confirms the stream id. */
+  readonly openedEarly?: boolean;
+  confirmResponse?: (data: unknown, bytes: number) => void;
   settled: boolean;
   timeoutHandle: NodeJS.Timeout;
   reject: (error: Error) => void;
@@ -293,6 +296,15 @@ export const resolveActiveStreamRoute = (
   }
   const route = byStream ?? byRequest;
   if (!route || route.agentSocketId !== socketId) {
+    return null;
+  }
+
+  if (
+    route.restMaterializeState &&
+    ((route.restMaterializeState.openedEarly && (!requestId || !streamId)) ||
+      (requestId && requestId !== route.requestId) ||
+      (streamId && streamId !== route.streamId))
+  ) {
     return null;
   }
 

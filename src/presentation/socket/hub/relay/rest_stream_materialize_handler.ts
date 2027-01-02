@@ -16,6 +16,7 @@ import {
   settleRestMaterializeSuccess,
   upsertActiveStreamRoute,
   type ActiveStreamRoute,
+  type RestMaterializeStreamState,
 } from "../registries/active_stream_registry";
 import {
   observeAgentLatency,
@@ -29,6 +30,7 @@ import {
   restSqlStreamMaterializeSeedCredits,
 } from "./rest_sql_stream_materialize";
 import {
+  cancelRestAckRetry,
   clearRestPendingRequest,
   type PendingRequest,
   type StreamEventHandlers,
@@ -41,7 +43,7 @@ import {
 export interface RestStreamMaterializeParams {
   readonly socketId: string;
   readonly pendingRequest: PendingRequest;
-  readonly decoded: { readonly data: unknown; readonly frame: { readonly originalSize: number } };
+  readonly decoded?: { readonly data: unknown; readonly frame: { readonly originalSize: number } };
   readonly streamId: string;
   readonly emitRpcStreamPullForRoute: (route: ActiveStreamRoute, windowSize: number) => void;
 }
@@ -49,18 +51,20 @@ export interface RestStreamMaterializeParams {
 /**
  * Materializes a deferred REST SQL stream into a single aggregated response.
  *
- * Opens an active stream route whose chunk/complete handlers accumulate rows
- * server-side (enforcing the configured row/chunk/byte caps), then resolves the
- * original REST pending request with the merged envelope. Extracted verbatim
- * from `handleAgentRpcResponse` (which had grown past 500 lines) so this
- * self-contained sub-flow is isolated and independently reasoned about.
+ * The first verified frame reserves capacity. Early rows share the normal accumulator,
+ * deadline and pull window. Only the matching response can release the dispatch
+ * slot and authorize merging, even if completion was already received.
  */
 export const startRestStreamMaterialization = (params: RestStreamMaterializeParams): void => {
   const { socketId, pendingRequest, decoded, streamId, emitRpcStreamPullForRoute } = params;
-  const initialJson = decoded.data;
+  let initialJson: unknown = decoded?.data;
+  let terminal: Record<string, unknown> | undefined;
   const timeoutHandle = pendingRequest.timeoutHandle;
   const resolveOnce = pendingRequest.resolve;
-  const rejectOnce = pendingRequest.reject;
+  const rejectOnce = (error: Error): void => {
+    clearRestPendingRequest(pendingRequest);
+    pendingRequest.reject(error);
+  };
   const primaryRequestId = pendingRequest.primaryRequestId;
   let streamedRows: unknown[] = [];
   // The requested window is the configured REST size. The resolver still clamps
@@ -70,9 +74,12 @@ export const startRestStreamMaterialization = (params: RestStreamMaterializePara
     env.socketRestStreamPullWindowSize,
     env.socketRestStreamPullWindowSize,
   );
-  const materializeMaxRows = env.socketRestSqlStreamMaterializeMaxRows;
-  const materializeMaxChunks = env.socketRestSqlStreamMaterializeMaxChunks;
-  const materializeMaxBytes = env.socketRestSqlStreamMaterializeMaxBytes;
+  // An unconfirmed stream must remain bounded even with legacy zero (unlimited) settings.
+  const materializeMaxRows = env.socketRestSqlStreamMaterializeMaxRows || (decoded ? 0 : 1_000_000);
+  const materializeMaxChunks =
+    env.socketRestSqlStreamMaterializeMaxChunks || (decoded ? 0 : 100_000);
+  const materializeMaxBytes =
+    env.socketRestSqlStreamMaterializeMaxBytes || (decoded ? 0 : 256 * 1024 * 1024);
   const effectivePolicy = agentRegistry.resolveEffectiveDispatchPolicy(pendingRequest.agentId);
   if (countOpenStreamRoutesForAgent(socketId) >= effectivePolicy.maxConcurrentStreams) {
     relayMetrics.restMaterializeActiveStreamLimitExceeded += 1;
@@ -90,7 +97,7 @@ export const startRestStreamMaterialization = (params: RestStreamMaterializePara
   let aggregatedByteCount = 0;
   const sequence = new SqlStreamSequence();
   if (materializeMaxBytes > 0) {
-    aggregatedByteCount = decoded.frame.originalSize;
+    aggregatedByteCount = decoded?.frame.originalSize ?? 0;
   }
 
   if (materializeMaxRows > 0 && aggregatedRowCount > materializeMaxRows) {
@@ -106,7 +113,8 @@ export const startRestStreamMaterialization = (params: RestStreamMaterializePara
     return;
   }
 
-  const restMaterializeState = {
+  const restMaterializeState: RestMaterializeStreamState = {
+    openedEarly: !decoded,
     settled: false,
     timeoutHandle,
     reject: rejectOnce,
@@ -147,12 +155,42 @@ export const startRestStreamMaterialization = (params: RestStreamMaterializePara
     if (route) emitRpcStreamPullForRoute(route, pullWindow);
   };
 
+  const confirm = (data: unknown, bytes: number): void => {
+    const rows = countSqlExecuteResultRowsInEnvelope(data);
+    if (materializeMaxRows && aggregatedRowCount + rows > materializeMaxRows) {
+      relayMetrics.restMaterializeRowLimitExceeded++;
+      rejectStream("REST SQL stream materialization exceeded configured row limit");
+      return;
+    }
+    if (materializeMaxBytes && aggregatedByteCount + bytes > materializeMaxBytes) {
+      relayMetrics.restMaterializeByteLimitExceeded++;
+      rejectStream("REST SQL stream materialization exceeded configured byte limit");
+      return;
+    }
+    aggregatedRowCount += rows;
+    aggregatedByteCount += bytes;
+    initialJson = data;
+    delete restMaterializeState.confirmResponse;
+    promote();
+    if (terminal) {
+      streamHandlers.onComplete(terminal);
+      const route = getActiveStreamRouteByRequestId(primaryRequestId);
+      if (route) removeActiveStreamRoute(route);
+    }
+  };
+  const promote = (): void => {
+    registerAgentSuccess(pendingRequest.agentId, "rest");
+    observeAgentLatency(pendingRequest.agentId, Date.now() - pendingRequest.createdAtMs);
+    clearRestPendingRequest(pendingRequest);
+    pendingRequest.onStreamMaterializeStarted?.();
+  };
   const streamHandlers: StreamEventHandlers = {
     consumerSocketId: REST_STREAM_AGGREGATE_CONSUMER_ID,
     mode: "legacy",
     admitNormalizedChunk,
     onChunk: (payload, metadata?: StreamChunkMetadata) => {
       if (restMaterializeState.settled) return;
+      if (terminal) return rejectStream("SQL stream chunk after completion");
       const chunkRows = countSqlStreamChunkRows(payload);
       const chunkBytes =
         materializeMaxBytes > 0 ? resolveStreamChunkOriginalSizeBytes(payload, metadata, 0) : 0;
@@ -169,6 +207,11 @@ export const startRestStreamMaterialization = (params: RestStreamMaterializePara
     },
     onComplete: (payload) => {
       if (restMaterializeState.settled) return;
+      if (restMaterializeState.confirmResponse) {
+        if (terminal) return rejectStream("Duplicate SQL stream completion");
+        terminal = { total_rows: payload.total_rows, terminal_status: payload.terminal_status };
+        return;
+      }
       const active = getActiveStreamRouteByRequestId(primaryRequestId);
       if (active) {
         settleRestMaterializeSuccess(active);
@@ -204,7 +247,8 @@ export const startRestStreamMaterialization = (params: RestStreamMaterializePara
     },
   };
 
-  upsertActiveStreamRoute({
+  if (!decoded) restMaterializeState.confirmResponse = confirm;
+  const route = upsertActiveStreamRoute({
     requestId: primaryRequestId,
     agentSocketId: socketId,
     agentId: pendingRequest.agentId,
@@ -212,14 +256,14 @@ export const startRestStreamMaterialization = (params: RestStreamMaterializePara
     streamId,
     restMaterializeState,
   });
-  registerAgentSuccess(pendingRequest.agentId, "rest");
-  observeAgentLatency(pendingRequest.agentId, Date.now() - pendingRequest.createdAtMs);
-  clearRestPendingRequest(pendingRequest);
-  pendingRequest.onStreamMaterializeStarted?.();
-
-  const route = getActiveStreamRouteByRequestId(primaryRequestId);
-  if (route) {
-    emitRpcStreamPullForRoute(route, pullWindow);
+  if (decoded) {
+    promote();
     restSqlStreamMaterializeSeedCredits(primaryRequestId, pullWindow);
+    emitRpcStreamPullForRoute(route, pullWindow);
+  } else {
+    // The first accepted chunk consumes the unseeded window and triggers pull.
+    // Completion without chunks never needs credit.
+    // Cancel retries without manufacturing a transport ACK.
+    cancelRestAckRetry(pendingRequest);
   }
 };

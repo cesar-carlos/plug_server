@@ -1,3 +1,4 @@
+import { SqlStreamSequence } from "../../../../application/agent_commands/merge_sql_stream_rpc_response";
 import { isActionMutationMethod } from "../../../../application/agent_commands/action_io_method_policy";
 import { recordSocketAuditEvent } from "../../../../application/services/socket_audit.service";
 import { observeBridgeRpcMethod } from "../../../../application/services/bridge_rpc_method_metrics.service";
@@ -64,10 +65,12 @@ export type EmitToConsumerFn = (
 export const createRelayStreamHandlers = (
   route: RelayRequestRoute,
   emitToConsumer: EmitToConsumerFn,
+  rejectBeforeOpen?: (reason: string) => void,
 ): StreamEventHandlers => {
   let drainScheduled = false;
   let terminalEmitted = false;
   let completeReceived = false;
+  const sequence = rejectBeforeOpen ? new SqlStreamSequence() : undefined;
 
   const isRouteActive = (): boolean => {
     return getRelayRequestRoute(route.requestId) === route;
@@ -83,6 +86,10 @@ export const createRelayStreamHandlers = (
       return;
     }
     terminalEmitted = true;
+    if (route.confirmStream && rejectBeforeOpen) {
+      rejectBeforeOpen(reason);
+      return;
+    }
     relayMetrics.streamTerminalCompletions += 1;
     const streamId =
       toRequestId(payload?.stream_id) ?? getActiveStreamRouteByRequestId(route.requestId)?.streamId;
@@ -145,21 +152,23 @@ export const createRelayStreamHandlers = (
     });
   };
 
-  registerRelayStreamTimeouts(route.requestId, (timeoutReason) => {
-    if (timeoutReason === "idle") {
-      relayMetrics.streamIdleTimeouts += 1;
-    } else {
-      relayMetrics.streamLifetimeTimeouts += 1;
-    }
-    emitRelayTerminalComplete(
-      "error",
-      timeoutReason === "idle" ? "relay_stream_idle_timeout" : "relay_stream_lifetime_timeout",
-      undefined,
-      "RELAY_STREAM_TIMEOUT",
-    );
-  });
+  const startTimers = (): void =>
+    registerRelayStreamTimeouts(route.requestId, (timeoutReason) => {
+      if (timeoutReason === "idle") {
+        relayMetrics.streamIdleTimeouts += 1;
+      } else {
+        relayMetrics.streamLifetimeTimeouts += 1;
+      }
+      emitRelayTerminalComplete(
+        "error",
+        timeoutReason === "idle" ? "relay_stream_idle_timeout" : "relay_stream_lifetime_timeout",
+        undefined,
+        "RELAY_STREAM_TIMEOUT",
+      );
+    });
 
   const scheduleDrainAndFlush = (): void => {
+    if (route.confirmStream) return;
     scheduleRelayStreamDrain({
       route: {
         requestId: route.requestId,
@@ -193,6 +202,18 @@ export const createRelayStreamHandlers = (
     });
   };
 
+  if (rejectBeforeOpen) {
+    // The dispatch deadline owns the provisional stream. No consumer credits
+    // or completion can be processed until the response is queued first.
+    route.confirmStream = () => {
+      delete route.confirmStream;
+      startTimers();
+      scheduleDrainAndFlush();
+    };
+  } else {
+    startTimers();
+  }
+
   return {
     consumerSocketId: route.consumerSocketId,
     conversationId: route.conversationId,
@@ -204,6 +225,10 @@ export const createRelayStreamHandlers = (
           requestId: route.requestId,
           conversationId: route.conversationId,
         });
+        return;
+      }
+      if (sequence && !sequence.accept(payload)) {
+        emitRelayTerminalComplete("error", "invalid_sql_chunk_sequence", payload);
         return;
       }
       touchRelayStreamTimeout(route.requestId);
@@ -243,6 +268,10 @@ export const createRelayStreamHandlers = (
       scheduleDrainAndFlush();
     },
     onComplete: (payload, rawForward) => {
+      if (sequence && !sequence.complete && payload.terminal_status === undefined) {
+        emitRelayTerminalComplete("error", "incomplete_sql_stream", payload);
+        return;
+      }
       completeReceived = true;
       touchRelayStreamTimeout(route.requestId);
       setRelayStreamPendingComplete(route.requestId, payload, rawForward);

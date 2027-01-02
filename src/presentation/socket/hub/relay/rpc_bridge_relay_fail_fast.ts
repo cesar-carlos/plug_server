@@ -1,3 +1,4 @@
+import { dispatchedRestSql } from "./rest_early_stream";
 import { recordSocketAuditEvent } from "../../../../application/services/socket_audit.service";
 import { socketEvents } from "../../../../shared/constants/socket_events";
 import { serviceUnavailable } from "../../../../shared/errors/http_errors";
@@ -47,6 +48,11 @@ export interface RelayFailFastEmitters {
     socketId: string,
     rawPayload: unknown,
     reasonMessage: string,
+  ) => void;
+  readonly rejectInvalidRelayResponse: (
+    socketId: string,
+    requestId: string,
+    reason: string,
   ) => void;
   /** Emits a terminal stream-error `rpc:complete` for a relay-mode stream route. */
   readonly emitRelayTerminalFailure: (
@@ -176,6 +182,14 @@ export const createRelayFailFastEmitters = (deps: {
       );
     }
 
+    rejectInvalidRelayResponse(socketId, requestId, reasonMessage);
+  };
+
+  const rejectInvalidRelayResponse = (
+    socketId: string,
+    requestId: string,
+    reasonMessage: string,
+  ): void => {
     const relayRoute = getRelayRequestRoute(requestId);
     if (!relayRoute || relayRoute.agentSocketId !== socketId) {
       return;
@@ -195,6 +209,11 @@ export const createRelayFailFastEmitters = (deps: {
     if (bodyId !== requestId) {
       noteRelayBodyIdEcho();
     }
+    const existingStream = getActiveStreamRouteByRequestId(requestId);
+    if (existingStream?.mode === "relay" && existingStream.agentSocketId === socketId) {
+      removeActiveStreamRoute(existingStream);
+    }
+    removeRelayRequestRoute(requestId);
     enqueueRelayOutbound(
       requestId,
       async () => {
@@ -203,11 +222,6 @@ export const createRelayFailFastEmitters = (deps: {
           requestId,
         );
         emitToConsumer(relayRoute.consumerSocketId, socketEvents.relayRpcResponse, frame);
-        const existingStream = getActiveStreamRouteByRequestId(requestId);
-        if (existingStream && existingStream.agentSocketId === socketId) {
-          removeActiveStreamRoute(existingStream);
-        }
-        removeRelayRequestRoute(requestId);
       },
       { consumerSocketId: relayRoute.consumerSocketId, priority: "control" },
     );
@@ -287,14 +301,30 @@ export const createRelayFailFastEmitters = (deps: {
     }
 
     const route = getActiveStreamRouteByRequestId(requestId);
+    const relay = getRelayRequestRoute(requestId);
+    if (
+      relay?.agentSocketId === socketId &&
+      relay.dispatched &&
+      !relay.settled &&
+      relay.jsonRpcMethod === "sql.execute"
+    ) {
+      rejectInvalidRelayResponse(socketId, requestId, reasonMessage);
+      return;
+    }
     if (!route || route.agentSocketId !== socketId) {
+      const pending = dispatchedRestSql(socketId, requestId);
+      if (pending) {
+        clearTimeout(pending.timeoutHandle);
+        clearRestPendingRequest(pending);
+        registerAgentFailure(pending.agentId, "rest");
+        pending.reject(serviceUnavailable("Invalid REST SQL stream frame"));
+      }
       return;
     }
 
     const failureMessage = `Failed to decode agent ${eventName} frame: ${reasonMessage}`;
     if (route.restMaterializeState && !route.restMaterializeState.settled) {
-      route.restMaterializeState.settled = true;
-      clearTimeout(route.restMaterializeState.timeoutHandle);
+      // Detach owns the timer, settled flag and in-flight gauge.
       registerAgentFailure(route.restMaterializeState.agentId, "rest");
       removeActiveStreamRoute(route, { restMaterialize: "detach" });
       route.restMaterializeState.reject(serviceUnavailable(failureMessage));
@@ -409,6 +439,7 @@ export const createRelayFailFastEmitters = (deps: {
   return {
     failFastUnexpectedAgentResponseError,
     failFastInvalidAgentResponseFrame,
+    rejectInvalidRelayResponse,
     emitRelayTerminalFailure,
     failFastInvalidAgentStreamFrame,
     rejectRelayBatchResponse,
